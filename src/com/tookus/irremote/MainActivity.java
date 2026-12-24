@@ -2994,12 +2994,10 @@ public class MainActivity extends Activity {
         LinearLayout heroText = new LinearLayout(this);
         heroText.setOrientation(LinearLayout.VERTICAL);
         heroText.setPadding(dp(14), 0, 0, 0);
-        heroText.addView(text("Your home, locally", 20, INK, true));
-        heroText.addView(text("Lights, speakers, displays, Cast "
-                + "TVs and Matter devices on this Wi-Fi — found "
-                + "and controlled here, no Google sign-in. "
-                + "Cloud bulbs (EcoSmart/Hubspace) sign in once "
-                + "under Bulb accounts below.", 14, SUB, false));
+        heroText.addView(text("Your home, locally", 22, INK, true));
+        heroText.addView(text("Lights, speakers, TVs & Matter on "
+                + "this Wi-Fi \u2014 no Google sign-in needed.",
+                14, SUB, false));
         heroText.setLayoutParams(new LinearLayout.LayoutParams(
                 0, -2, 1));
         heroHead.addView(heroText);
@@ -3045,6 +3043,13 @@ public class MainActivity extends Activity {
         actions.addView(openApp);
         hero.addView(actions, lp(-1, -2, 14));
         l.addView(hero, lp(-1, -2, 14));
+        // v7.41 redo: Google Home-style search pill on top, then
+        // account cards, then room-style grouped tiles below.
+        EditText ghSearch = setupInput("Search devices\u2026", false);
+        ghSearch.setContentDescription("Search Google Home devices");
+        ghSearch.setBackground(round(CHIP, 99));
+        ghSearch.setPadding(dp(20), dp(14), dp(20), dp(14));
+        l.addView(ghSearch, lp(-1, -2, 14));
         l.addView(universalBulbCard(), lp(-1, -2, 14));
         l.addView(hubspaceCard(), lp(-1, -2, 14));
         long scanAt = prefs.getLong("google_home_scan_at", 0);
@@ -3071,6 +3076,14 @@ public class MainActivity extends Activity {
                     14, SUB, false), lp(-1, -2, 8));
             l.addView(card, lp(-1, -2, 16));
         } else {
+            LinearLayout ghList = new LinearLayout(this);
+            ghList.setOrientation(LinearLayout.VERTICAL);
+            l.addView(ghList);
+            Runnable renderGh = () -> {
+            ghList.removeAllViews();
+            String gq = ghSearch.getText().toString().trim()
+                    .toLowerCase(java.util.Locale.US);
+            int ghShown = 0;
             // Grouped by what they are (v7.30), Google Home
             // section titles with count pills (v7.34).
             String[][] sections = {
@@ -3084,7 +3097,12 @@ public class MainActivity extends Activity {
             for (String[] sec : sections) {
                 List<JSONObject> inSec = new ArrayList<>();
                 for (JSONObject d : googleHomeDevices)
-                    if (sec[0].equals(GoogleHomeProtocol.castCategory(
+                    if ((gq.isEmpty() || (d.optString("name") + " "
+                            + d.optString("model") + " "
+                            + d.optString("detail") + " "
+                            + d.optString("brand"))
+                            .toLowerCase(java.util.Locale.US).contains(gq))
+                            && sec[0].equals(GoogleHomeProtocol.castCategory(
                             d.optString("kind"), d.optString("name"),
                             d.optString("model"), d.optString("detail"))))
                         inSec.add(d);
@@ -3099,10 +3117,22 @@ public class MainActivity extends Activity {
                         new LinearLayout.LayoutParams(-2, -2);
                 ctp.leftMargin = dp(8); count.setLayoutParams(ctp);
                 secHead.addView(count);
-                l.addView(secHead, lp(-1, -2, 20));
-                for (JSONObject d : inSec)
-                    l.addView(googleHomeCard(d), lp(-1, -2, 10));
+                ghList.addView(secHead, lp(-1, -2, 20));
+                for (JSONObject d : inSec) {
+                    ghShown++;
+                    ghList.addView(googleHomeCard(d), lp(-1, -2, 10));
+                }
             }
+            if (ghShown == 0) ghList.addView(text(
+                    "No device matches that search.", 14, SUB, false),
+                    lp(-1, -2, 16));
+            };
+            ghSearch.addTextChangedListener(new TextWatcher() {
+                public void beforeTextChanged(CharSequence c, int a, int b, int d) {}
+                public void onTextChanged(CharSequence c, int a, int b, int d) {}
+                public void afterTextChanged(Editable e) { renderGh.run(); }
+            });
+            renderGh.run();
         }
         // Honest limits, in the open -- not buried.
         LinearLayout limits = new LinearLayout(this);
@@ -3110,7 +3140,7 @@ public class MainActivity extends Activity {
         limits.setBackground(ghCardBg());
         limits.setPadding(dp(22), dp(22), dp(22), dp(22));
         limits.addView(text("About signing in to Google Home", 17, INK, true));
-        limits.addView(text("Google doesn't offer a general \"sign in and "
+        final TextView limitsBody = text("Google doesn't offer a general \"sign in and "
                 + "control my whole Google Home\" API for apps like this. "
                 + "The official Home APIs need a Google developer project, "
                 + "OAuth approval, Google's downloadable SDK, Play "
@@ -3137,7 +3167,16 @@ public class MainActivity extends Activity {
                 + "account sign-in at "
                 + "all (no Play services) — local Cast/Matter viewing is "
                 + "the route there too.",
-                14, SUB, false), lp(-1, -2, 8));
+                14, SUB, false);
+        limitsBody.setVisibility(View.GONE);
+        Button limitsToggle = btn("Why no Google sign-in?", CHIP, INK, 99);
+        limitsToggle.setOnClickListener(v -> {
+            boolean show = limitsBody.getVisibility() != View.VISIBLE;
+            limitsBody.setVisibility(show ? View.VISIBLE : View.GONE);
+            limitsToggle.setText(show ? "Hide" : "Why no Google sign-in?");
+        });
+        limits.addView(limitsToggle, lp(-1, dp(48), 10));
+        limits.addView(limitsBody, lp(-1, -2, 10));
         l.addView(limits, lp(-1, -2, 20));
         setContentView(scroll(l));
     }
@@ -4932,6 +4971,19 @@ public class MainActivity extends Activity {
             smart.add(b);
         }
         remaining.set(smart.size());
+        // v7.41: Checking can never stick. ADB/Fire probes can
+        // block far longer than a card should spin (Lucas's TV /
+        // SkyWorth sat on Checking in Justin's video), so any card
+        // still Checking after 7s flips to amber No reply; a late
+        // real answer still overwrites it when it lands.
+        for (PowerBinding b : smart) {
+            final PowerBinding wb = b;
+            ui.postDelayed(() -> {
+                if (gen != powerProbeGen) return;
+                Integer cur = powerStateCache.get(wb.key);
+                if (cur != null && cur == -1) setPowerState(wb.key, -2);
+            }, 7000);
+        }
         if (manual && smart.isEmpty()) toast("No smart devices to check");
         for (PowerBinding b : smart) {
             final PowerBinding fb = b;
@@ -5535,7 +5587,7 @@ public class MainActivity extends Activity {
         // Updates from GitHub releases (UpdateProtocol.REPO_SLUG).
         LinearLayout updates = settingCard(l, "UPDATES");
         updates.addView(text("Current version: " + currentVersionName(), 17, INK, false));
-        updates.addView(text("What's new in 7.40:\n\u2022 Cold-start crash fixed: fully closing and reopening no longer crashes first.\n\u2022 Light themes end cleanly if the app is killed, instead of crashing the next launch.", 14, SUB, false), lp(-1, -2, 10));
+        updates.addView(text("What's new in 7.41:\n\u2022 Google Home section redone: new house mark, room-style tiles.\n\u2022 Checking never sticks, bulb brands searchable, power log collapses.", 14, SUB, false), lp(-1, -2, 10));
         updates.addView(text("New versions are published as GitHub releases ("
                 + UpdateProtocol.REPO_SLUG + "). Downloading an update "
                 + "installs it over this copy — your devices and settings stay.",
@@ -5636,9 +5688,25 @@ public class MainActivity extends Activity {
             });
             powerCard.addView(wakeTest, lp(-1, -2, 10));
             String wl = storedWakeLog(sm);
-            if (wl != null)
-                powerCard.addView(text("Power log — " + r.optString("name")
-                        + ":\n" + wl, 12, SUB, false), lp(-1, -2, 6));
+            if (wl != null) {
+                // v7.41: collapsed by default -- the full log is
+                // pages long and buried Report/About in Settings.
+                final TextView logView = text("Power log \u2014 "
+                        + r.optString("name") + ":\n" + wl,
+                        12, SUB, false);
+                logView.setVisibility(View.GONE);
+                Button logToggle = btn("Show power log: "
+                        + r.optString("name"), CHIP, SUB, 99);
+                logToggle.setTextSize(13);
+                logToggle.setOnClickListener(v -> {
+                    boolean show = logView.getVisibility() != View.VISIBLE;
+                    logView.setVisibility(show ? View.VISIBLE : View.GONE);
+                    logToggle.setText((show ? "Hide" : "Show")
+                            + " power log: " + r.optString("name"));
+                });
+                powerCard.addView(logToggle, lp(-1, dp(44), 6));
+                powerCard.addView(logView, lp(-1, -2, 6));
+            }
         }
         // v7.39 Report an issue: prominent, right before About.
         LinearLayout reportCard = settingCard(l, "REPORT AN ISSUE");
@@ -5671,7 +5739,7 @@ public class MainActivity extends Activity {
                     .getPackageInfo(getPackageName(), 0).versionName;
             if (v != null && !v.isEmpty()) return v;
         } catch (Exception ignored) {}
-        return "7.40";
+        return "7.41";
     }
     String lastCheckedText() {
         long at = prefs.getLong("update_last_checked", 0);
@@ -8185,12 +8253,28 @@ public class MainActivity extends Activity {
         accounts.addView(accMid);
         accounts.setOnClickListener(v -> showBulbAccounts());
         l.addView(accounts, lp(-1, -2, 12));
+        // v7.41: search the 60+ brand list instead of scrolling it.
+        EditText bulbSearch = setupInput("Search bulb brands\u2026", false);
+        bulbSearch.setContentDescription("Search bulb brands");
+        l.addView(bulbSearch, lp(-1, -2, 14));
+        LinearLayout bulbList = new LinearLayout(this);
+        bulbList.setOrientation(LinearLayout.VERTICAL);
         l.addView(text("Every bulb app there is: direct local brands, "
                 + "the Tuya/Smart Life and Hubspace white-label apps, "
                 + "Zigbee bulbs through a Hue Bridge, and cloud-only "
                 + "apps via the Google Home tab (labelled honestly).",
                 14, SUB, false), lp(-1, -2, 8));
+        l.addView(bulbList);
+        Runnable renderBulbs = () -> {
+        bulbList.removeAllViews();
+        String q = bulbSearch.getText().toString().trim()
+                .toLowerCase(java.util.Locale.US);
+        int shown = 0;
         for (String[] row : BulbProtocol.CATALOG) {
+            if (!q.isEmpty() && !(row[0] + " " + row[1] + " " + row[2])
+                    .toLowerCase(java.util.Locale.US).contains(q))
+                continue;
+            shown++;
             LinearLayout card = row(); card.setGravity(Gravity.CENTER_VERTICAL);
             card.setBackground(round(CARD, 22)); card.setPadding(dp(18), dp(16), dp(18), dp(16));
             IconView icon = new IconView(this, "light", accentInk(), TINT, 16, null);
@@ -8217,8 +8301,18 @@ public class MainActivity extends Activity {
                     showGoogleHome();
                 } else showGenericLanSetup(brand, engine);
             });
-            l.addView(card, lp(-1, -2, 12));
+            bulbList.addView(card, lp(-1, -2, 12));
         }
+        if (shown == 0) bulbList.addView(text(
+                "No bulb brand matches \u2014 try Govee, Hue, WiZ, "
+                + "Tuya or Hubspace.", 14, SUB, false), lp(-1, -2, 12));
+        };
+        bulbSearch.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence c, int a, int b, int d) {}
+            public void onTextChanged(CharSequence c, int a, int b, int d) {}
+            public void afterTextChanged(Editable e) { renderBulbs.run(); }
+        });
+        renderBulbs.run();
         setContentView(scroll(l));
     }
     LinearLayout setupCard(LinearLayout l, String title, String body) {
@@ -9775,8 +9869,8 @@ tintSeek(temp, BLUE, BLUE);
 
     /** Layout params for the circular D-pad disc: fixed square, centered. */
     LinearLayout.LayoutParams dpadParams() {
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(224), dp(224));
-        p.topMargin = dp(22); p.gravity = Gravity.CENTER_HORIZONTAL;
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(236), dp(236));
+        p.topMargin = dp(18); p.gravity = Gravity.CENTER_HORIZONTAL;
         return p;
     }
     CircularDpadView circularDpad(Runnable up, Runnable left, Runnable ok,
@@ -9810,7 +9904,7 @@ tintSeek(temp, BLUE, BLUE);
             float r = Math.min(getWidth(), getHeight()) / 2f;
             double dist = Math.hypot(dx, dy);
             if (dist > r) return -1;
-            if (dist <= r * 0.43f) return 4; // OK center
+            if (dist <= r * 0.42f) return 4; // OK center
             if (Math.abs(dx) > Math.abs(dy)) return dx > 0 ? 1 : 3;
             return dy > 0 ? 2 : 0;
         }
@@ -9896,7 +9990,7 @@ tintSeek(temp, BLUE, BLUE);
                 cv.drawArc(disc, start, 90f, true, p);
             }
             // diagonal quadrant separators, OK edge to disc edge
-            float okR = r * 0.415f;
+            float okR = r * 0.40f;
             p.setStyle(Paint.Style.STROKE);
             p.setStrokeWidth(Math.max(1, dpRaw(1)));
             p.setColor(oledMode ? 0xFF2E2E2E
@@ -9916,7 +10010,7 @@ tintSeek(temp, BLUE, BLUE);
             float inset = p.getStrokeWidth() / 2f;
             cv.drawCircle(cx, cy, r - inset, p);
             // direction triangles at quadrant centers
-            float triR = r * 0.70f, triS = r * 0.145f;
+            float triR = r * 0.725f, triS = r * 0.13f;
             tri(cv, cx, cy - triR, triS, 0);
             tri(cv, cx + triR, cy, triS, 1);
             tri(cv, cx, cy + triR, triS, 2);
@@ -10150,28 +10244,41 @@ tintSeek(temp, BLUE, BLUE);
                     line(cv,cx-s,cy+s*0.12f,cx+s,cy+s*0.12f);
                     fill(); cv.drawCircle(cx,cy+s*0.12f,s*0.13f,p); break;
                 case "googlehome": {
-                    // Google Home house mark, drawn in its four
-                    // colors: blue roof-left, red roof-right,
-                    // yellow wall-left, green wall-right.
-                    float lw = Math.max(dp(3), s * 0.34f);
+                    // v7.41 redo of the Google Home house mark:
+                    // one continuous rounded outline (roof meets
+                    // walls, corners rounded like the real mark),
+                    // four colours meeting at the peak and at the
+                    // middle of the floor -- blue roof-left, red
+                    // roof-right, yellow wall-left + floor-left,
+                    // green wall-right + floor-right. The old
+                    // drawing had detached walls and an all-green
+                    // floor, so it read as a generic house.
+                    float lw = Math.max(dp(3), s * 0.36f);
                     p.setStyle(Paint.Style.STROKE);
                     p.setStrokeWidth(lw);
                     p.setStrokeCap(Paint.Cap.ROUND);
                     p.setStrokeJoin(Paint.Join.ROUND);
-                    p.setColor(0xFF4285F4); // blue
-                    line(cv, cx - s * 0.88f, cy - s * 0.08f, cx,
-                            cy - s * 0.92f);
-                    p.setColor(0xFFEA4335); // red
-                    line(cv, cx, cy - s * 0.92f, cx + s * 0.88f,
-                            cy - s * 0.08f);
-                    p.setColor(0xFFFBBC04); // yellow
-                    line(cv, cx - s * 0.62f, cy - s * 0.34f,
-                            cx - s * 0.62f, cy + s * 0.88f);
-                    p.setColor(0xFF34A853); // green
-                    line(cv, cx + s * 0.62f, cy - s * 0.34f,
-                            cx + s * 0.62f, cy + s * 0.88f);
-                    line(cv, cx - s * 0.62f, cy + s * 0.88f,
-                            cx + s * 0.62f, cy + s * 0.88f);
+                    float peakY = cy - s * 0.92f;
+                    float eaveX = s * 0.90f, eaveY = cy - s * 0.10f;
+                    float wallX = s * 0.64f, floorY = cy + s * 0.90f;
+                    p.setColor(0xFF4285F4); // blue roof-left
+                    line(cv, cx - eaveX, eaveY, cx, peakY);
+                    p.setColor(0xFFEA4335); // red roof-right
+                    line(cv, cx, peakY, cx + eaveX, eaveY);
+                    p.setColor(0xFFFBBC04); // yellow wall+floor left
+                    Path left = new Path();
+                    left.moveTo(cx - wallX, cy - s * 0.36f);
+                    left.lineTo(cx - wallX, floorY - s * 0.18f);
+                    left.quadTo(cx - wallX, floorY, cx - wallX + s * 0.18f, floorY);
+                    left.lineTo(cx, floorY);
+                    cv.drawPath(left, p);
+                    p.setColor(0xFF34A853); // green wall+floor right
+                    Path right = new Path();
+                    right.moveTo(cx + wallX, cy - s * 0.36f);
+                    right.lineTo(cx + wallX, floorY - s * 0.18f);
+                    right.quadTo(cx + wallX, floorY, cx + wallX - s * 0.18f, floorY);
+                    right.lineTo(cx, floorY);
+                    cv.drawPath(right, p);
                     break; }
                 default: fill(); // spark
                     Path st=new Path();
