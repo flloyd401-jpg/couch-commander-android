@@ -28,6 +28,20 @@ grid, brand search, test-key wizard) with original code and artwork.
 - **All buttons** shows every button in the code set. Long-press a device on
   the home screen to rename/delete. Red power button on each home card blasts Power without opening the remote. Gear (top right) opens Settings: Light/Dark/OLED (true black, battery-saving on OLED screens)/System theme, full RGB accent color wheel (drag anywhere with live preview + clear selection marker; color commits app-wide when you lift your finger, brightness slider likewise, hex/RGB readout, preset quick picks, reset to default blue; auto contrast text), button size (Compact/Comfortable/Large), haptic feedback and button sound toggles — all saved and applied instantly.
 
+## LAN first for known Smart TVs (v7.16)
+Linked IR remotes (and embedded smart links) send every command
+with a LAN equivalent over the network first -- volume, mute,
+channel, D-pad, OK, back, home, menu, input, info, guide,
+play/pause/stop, next/prev as ff/rew, digits (number pad and
+All buttons included via canonical button names) -- with IR only
+as fallback when LAN doesn't answer. Capability is checked
+against each platform's real key map (SmartTvProtocol.lanAction);
+no-LAN-equivalent functions (Bass/Treble, presets, fan/AC) stay
+IR-only. Power was LAN-first since v7.7. A throttled toast names
+the carrying path in-app and from widgets; LAN keys run serially
+so rapid taps keep order. Wizard testing still blasts IR.
+Roku Input over LAN jumps to HDMI 1 (no ECP input-cycle key).
+
 ## TV screen grab (v7.15)
 Smart TV pads (and IR pads linked to a Smart TV) show a TV screen card:
 Fire TV / Android TV get a real ADB screenshot, LG webOS uses SSAP

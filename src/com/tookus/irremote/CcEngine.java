@@ -52,6 +52,9 @@ final class CcEngine {
     final ConsumerIrManager ir;
     final UsbManager usbManager;
     final Map<String, Long> cloudLastCmd = new HashMap<>();
+    /** Which transport carried the last command ("LAN"/"IR"...),
+     *  for the widget route toast (v7.16). */
+    String lastRoute = "";
 
     CcEngine(Context c) {
         ctx = c.getApplicationContext();
@@ -173,8 +176,10 @@ final class CcEngine {
                         + (assumedOn ? "OFF" : "ON") + " failed ("
                         + e.getMessage() + ") -> IR fallback blast");
                 irBlast(ir, "Power");
+                lastRoute = "IR (LAN didn't answer)";
                 return;
             }
+            lastRoute = "LAN";
             smart.put("on", !assumedOn);
             List<JSONObject> all = saved();
             for (int i = 0; i < all.size(); i++)
@@ -192,6 +197,7 @@ final class CcEngine {
         String key = action.equals("playpause") ? "play" : action;
         try {
             smartTvKeyBlocking(smart, key);
+            lastRoute = "LAN";
         } catch (Exception e) {
             // v7.14: network failed -> IR fallback via reverse link.
             JSONObject ir = irRemoteForSmartTv(dev);
@@ -202,6 +208,7 @@ final class CcEngine {
                 if ("Play".equals(fn)) irBlast(ir, "Pause");
                 else throw e;
             }
+            lastRoute = "IR (LAN didn't answer)";
         }
     }
     /** IR remote linked TO this Smart TV (reverse link), or null. */
@@ -264,6 +271,7 @@ final class CcEngine {
                 boolean assumedOn = fst != null && fst == 1;
                 try {
                     smartTvPowerBlocking(smart, assumedOn);
+                    lastRoute = "LAN";
                     smart.put("on", !assumedOn);
                     return;
                 } catch (Exception e) {
@@ -290,18 +298,35 @@ final class CcEngine {
                 fn = hasFunction(dev, "Play") ? "Play" : "Pause"; break;
             default: throw new Exception("no widget action " + action);
         }
-        try {
-            irBlast(dev, fn);
-        } catch (Exception e) {
-            // v7.14 vice versa: IR couldn't go out (no code/blaster/
-            // transmit error) -> network key on the linked Smart TV.
-            JSONObject smart = linkedSmartOf(dev);
-            String netAction = SmartTvProtocol
-                    .irFunctionToNetworkAction(fn);
-            if (smart == null || netAction == null
-                    || "power".equals(netAction)) throw e;
-            smartTvKeyBlocking(smart, netAction);
+        // LAN first (v7.16): known Smart TV linked to this IR
+        // device + a LAN key for the function -> network carries
+        // it, IR only if LAN fails. Power already went LAN-first
+        // above (and only reaches here after LAN power failed).
+        JSONObject smart = "power".equals(action) ? null
+                : linkedSmartOf(dev);
+        String netAction = smart == null
+                || smart.optString("ip").isEmpty() ? null
+                : SmartTvProtocol.lanAction(
+                        smart.optString("platform"), fn);
+        if (netAction != null) {
+            try {
+                smartTvKeyBlocking(smart, netAction);
+                lastRoute = "LAN";
+                return;
+            } catch (Exception lanErr) {
+                try {
+                    irBlast(dev, fn);
+                    lastRoute = "IR (LAN didn't answer)";
+                    return;
+                } catch (Exception irErr) {
+                    throw new Exception(fn + " failed over LAN ("
+                            + lanErr.getMessage() + ") and IR ("
+                            + irErr.getMessage() + ")");
+                }
+            }
         }
+        irBlast(dev, fn);
+        lastRoute = smart != null ? "IR (no LAN key)" : "IR";
     }
 
     /** Room power: explicit target state (v7.12). Room OFF always
@@ -346,8 +371,10 @@ final class CcEngine {
                         + (turnOn ? "ON" : "OFF") + " failed ("
                         + e.getMessage() + ") -> IR fallback blast");
                 irBlast(ir, "Power");
+                lastRoute = "IR (LAN didn't answer)";
                 return;
             }
+            lastRoute = "LAN";
             try { smart.put("on", turnOn); } catch (Exception ignored) {}
             List<JSONObject> all = saved();
             for (int i = 0; i < all.size(); i++)
@@ -369,6 +396,7 @@ final class CcEngine {
         if (smart != null) {
             try {
                 smartTvPowerBlocking(smart, !turnOn);
+                lastRoute = "LAN";
                 try { smart.put("on", turnOn); } catch (Exception ignored) {}
                 return;
             } catch (Exception e) {
@@ -378,6 +406,7 @@ final class CcEngine {
                         + ") -> IR fallback blast");
             }
             irBlast(dev, "Power");
+            lastRoute = "IR (LAN didn't answer)";
             return;
         }
         boolean assumed = prefs.getBoolean("widget_state_" + memberKey, false);
@@ -451,6 +480,16 @@ final class CcEngine {
         String want = norm(function);
         Iterator<String> it = btns.keys();
         while (it.hasNext()) { String k = it.next(); if (norm(k).equals(want)) return btns.optJSONArray(k); }
+        if (function.length() == 1
+                && Character.isDigit(function.charAt(0))) {
+            String[] digitNames = {function, "digit" + function,
+                    "num" + function, "key" + function};
+            for (String dn : digitNames) {
+                it = btns.keys();
+                while (it.hasNext()) { String k = it.next();
+                    if (norm(k).equals(dn)) return btns.optJSONArray(k); }
+            }
+        }
         String[] aliases = ALIASES.get(function);
         if (aliases != null) for (String a : aliases) {
             // for Vol+/Temp+ the bare "up"/"temp" alias is ambiguous; only accept if no real Vol code exists (handled by order)

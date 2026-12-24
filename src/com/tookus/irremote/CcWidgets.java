@@ -503,11 +503,13 @@ final class CcWidgets {
         final AppWidgetProvider.PendingResult pending = provider.goAsync();
         Executors.newSingleThreadExecutor().execute(() -> {
             String error = null;
+            String route = "";
             try {
                 CcEngine engine = new CcEngine(app);
                 if (action.equals("room_on")) engine.roomPower(roomId, true);
                 else if (action.equals("room_off")) engine.roomPower(roomId, false);
                 else engine.execute(member, action);
+                route = engine.lastRoute;
             } catch (Exception e) {
                 error = e.getMessage() == null ? "couldn't reach it" : e.getMessage();
             }
@@ -530,6 +532,20 @@ final class CcWidgets {
                 final String msg = error;
                 new Handler(Looper.getMainLooper()).post(() ->
                         Toast.makeText(app, msg, Toast.LENGTH_SHORT).show());
+            } else if (route != null && !route.isEmpty()
+                    && !action.startsWith("room_")) {
+                // Route toast (v7.16), throttled per member+path so
+                // repeated widget Vol+ taps don't stack toasts.
+                android.content.SharedPreferences wp = prefs(app);
+                String rk = "route_toast_" + member + "|" + route;
+                long now = System.currentTimeMillis();
+                if (now - wp.getLong(rk, 0) >= 4000) {
+                    wp.edit().putLong(rk, now).apply();
+                    final String msg = action + " via " + route;
+                    new Handler(Looper.getMainLooper()).post(() ->
+                            Toast.makeText(app, msg,
+                                    Toast.LENGTH_SHORT).show());
+                }
             }
             pending.finish();
         });

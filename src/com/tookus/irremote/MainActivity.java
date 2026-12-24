@@ -342,6 +342,12 @@ public class MainActivity extends Activity {
     final java.util.concurrent.ExecutorService powerProbePool =
             Executors.newCachedThreadPool();
     volatile int powerProbeGen = 0;
+    // LAN keys run serially (v7.16): rapid Vol+/D-pad taps keep
+    // their order and never contend on one ADB/SSAP session.
+    final java.util.concurrent.ExecutorService lanKeyPool =
+            Executors.newSingleThreadExecutor();
+    String lastRouteKey = "";
+    long lastRouteToastAt = 0;
     final Runnable powerPeriodic = new Runnable() {
         @Override public void run() {
             if (backAction == null && !powerBindings.isEmpty())
@@ -562,48 +568,87 @@ public class MainActivity extends Activity {
             else throw e1;
         }
     }
+    /** Route toast (v7.16): say which transport carried the command,
+     *  throttled per device+path so holding Vol+ doesn't stack a
+     *  toast per tap. Fallbacks always toast (force=true). */
+    void toastRoute(JSONObject remote, String function, String path,
+            boolean force) {
+        String key = remote.optString("ccId") + "|" + path;
+        long now = System.currentTimeMillis();
+        if (!force && key.equals(lastRouteKey)
+                && now - lastRouteToastAt < 4000) return;
+        lastRouteKey = key; lastRouteToastAt = now;
+        toast(function + " via " + path + " \u2014 "
+                + remote.optString("name"));
+    }
+    void pressFeedback() {
+        if (haptics) {
+            try {
+                Vibrator v = (Vibrator) getSystemService(VIBRATOR_SERVICE);
+                if (v != null) {
+                    if (Build.VERSION.SDK_INT >= 26)
+                        v.vibrate(VibrationEffect.createOneShot(18,
+                                VibrationEffect.DEFAULT_AMPLITUDE));
+                    else v.vibrate(18);
+                }
+            } catch (Exception ignored) {}
+        }
+        if (pressSound) {
+            AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+            if (am != null) am.playSoundEffect(AudioManager.FX_KEY_CLICK, 0.6f);
+        }
+    }
     boolean send(JSONObject remote, String function) {
-        // Linked IR TV: Power goes over the NETWORK first (works from
-        // another room); IR is only the fallback. v7.7 fix -- before,
-        // linked power was IR-only, so a Bedroom TV would turn off
-        // in range but never back on from the couch.
+        // Power on a linked IR TV: network first since v7.7.
         if ("Power".equals(function) && saved.contains(remote)
                 && !"Smart TV".equals(remote.optString("type"))
                 && hasNetLink(remote)) {
             linkedPower(remote, null);
             return true;
         }
-        JSONArray code = findButton(remote, function);
-        // v7.14 vice-versa fallback: IR first on the IR pad, but if
-        // there's no code / no blaster / the transmit throws and this
-        // device is linked to a Smart TV, send it over the network
-        // instead. (IR has no readback, so a blast that "succeeded"
-        // into a cushion can't be detected -- only real send
-        // failures fall back.)
-        JSONObject smart = hasNetLink(remote) ? linkedSmart(remote) : null;
-        String netAction = smart == null ? null
-                : SmartTvProtocol.irFunctionToNetworkAction(function);
-        boolean canFallback = netAction != null
-                && !smart.optString("ip").isEmpty();
-        boolean ok = code != null && sendCode(code, canFallback);
-        if (!ok && canFallback) {
-            bg(() -> {
+        // LAN first (v7.16): a known Smart TV (linked IR remote or
+        // embedded smart link) with a LAN equivalent for this
+        // function gets the command over the network; IR is only
+        // the fallback when LAN fails. Functions with no LAN
+        // equivalent (Bass/Treble, fan/AC, presets) stay IR-only.
+        // Unsaved wizard remotes have no link, so testing a code
+        // set still blasts IR exactly as before.
+        JSONObject smart = saved.contains(remote)
+                && !"Smart TV".equals(remote.optString("type"))
+                && hasNetLink(remote) ? linkedSmart(remote) : null;
+        String netAction = smart == null
+                || smart.optString("ip").isEmpty() ? null
+                : SmartTvProtocol.lanAction(
+                        smart.optString("platform"), function);
+        if (netAction != null && !"power".equals(netAction)) {
+            JSONArray code = findButton(remote, function);
+            lanKeyPool.execute(() -> {
                 String err = null;
-                try {
-                    if ("power".equals(netAction)) {
-                        Integer st = probeSmartOn(smart);
-                        smartTvPowerBlocking(smart, st != null && st == 1);
-                    } else smartTvKeyBlocking(smart, netAction);
-                } catch (Exception e) { err = e.getMessage(); }
+                try { smartTvKeyBlocking(smart, netAction); }
+                catch (Exception e) { err = e.getMessage(); }
                 final String fe = err;
-                onUi(() -> toast(fe == null
-                        ? "IR didn't go — sent " + function + " over network to "
-                                + remote.optString("name")
-                        : function + " failed over IR and network: " + fe));
+                onUi(() -> {
+                    if (fe == null) {
+                        pressFeedback();
+                        toastRoute(remote, function, "LAN", false);
+                    } else if (code != null && sendCode(code, true)) {
+                        toastRoute(remote, function,
+                                "IR (LAN didn't answer)", true);
+                    } else {
+                        toast(function + " failed over LAN"
+                                + (code == null
+                                        ? " and no IR code in this remote: "
+                                        : " and IR: ") + fe);
+                    }
+                });
             });
             return true;
         }
+        JSONArray code = findButton(remote, function);
+        boolean ok = code != null && sendCode(code);
         if (code == null) { toast("No " + function + " code in this remote"); return false; }
+        if (ok && smart != null)
+            toastRoute(remote, function, "IR (no LAN key)", false);
         // IR has no readback: a successful Power blast flips the
         // persisted assumed state (shared with widgets via the same
         // widget_state_ pref), so home/pad/room/widget stay in sync.
@@ -648,7 +693,7 @@ public class MainActivity extends Activity {
             } else target = true;
             final boolean ftarget = target;
             onUi(() -> toast((ftarget ? "Waking " : "Turning off ")
-                    + remote.optString("name") + "…"));
+                    + remote.optString("name") + " via LAN…"));
             String err = null;
             try {
                 if (lt != null) {
@@ -675,7 +720,7 @@ public class MainActivity extends Activity {
                             + " failed (" + fe + ") -> IR fallback blast");
                     JSONArray code = findButton(remote, "Power");
                     boolean blasted = code != null && sendCode(code);
-                    toast(blasted ? "Network didn't answer — sent IR power to "
+                    toast(blasted ? "LAN didn't answer — Power via IR to "
                             + remote.optString("name")
                             : "Power: " + fe);
                 }
@@ -687,7 +732,7 @@ public class MainActivity extends Activity {
                         if (st == null || st != 1) {
                             JSONArray code = findButton(remote, "Power");
                             if (code != null && sendCode(code)) {
-                                toast("Still waking — sent IR power to "
+                                toast("Still waking — Power via IR to "
                                         + remote.optString("name"));
                                 ui.postDelayed(() -> refreshPowerStates(false), 2500);
                             }
@@ -781,6 +826,16 @@ public class MainActivity extends Activity {
         String want = norm(function);
         Iterator<String> it = btns.keys();
         while (it.hasNext()) { String k = it.next(); if (norm(k).equals(want)) return btns.optJSONArray(k); }
+        if (function.length() == 1
+                && Character.isDigit(function.charAt(0))) {
+            String[] digitNames = {function, "digit" + function,
+                    "num" + function, "key" + function};
+            for (String dn : digitNames) {
+                it = btns.keys();
+                while (it.hasNext()) { String k = it.next();
+                    if (norm(k).equals(dn)) return btns.optJSONArray(k); }
+            }
+        }
         String[] aliases = ALIASES.get(function);
         if (aliases != null) for (String a : aliases) {
             // for Vol+/Temp+ the bare "up"/"temp" alias is ambiguous; only accept if no real Vol code exists (handled by order)
@@ -3440,7 +3495,7 @@ public class MainActivity extends Activity {
                     .getPackageInfo(getPackageName(), 0).versionName;
             if (v != null && !v.isEmpty()) return v;
         } catch (Exception ignored) {}
-        return "7.15";
+        return "7.16";
     }
     String lastCheckedText() {
         long at = prefs.getLong("update_last_checked", 0);
@@ -4984,10 +5039,8 @@ public class MainActivity extends Activity {
             for (int i = 0; i < 3; i++) {
                 final String n = rowNums[i];
                 Button b = btn(n, CARD, INK, 99); b.setTextSize(19);
-                b.setOnClickListener(v -> {
-                    JSONArray code = findButton(r, n.equals("Enter") ? "OK" : n);
-                    if (code != null) sendCode(code); else toast("No " + n + " code");
-                });
+                b.setOnClickListener(v -> send(r,
+                        n.equals("Enter") ? "OK" : n));
                 LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(56), 1);
                 if (i > 0) p.leftMargin = dp(12);
                 b.setLayoutParams(p); row.addView(b);
@@ -5049,7 +5102,11 @@ public class MainActivity extends Activity {
             if (i % 3 == 0) { grid = row(); l.addView(grid, lp(-1, -2, 10)); }
             final String name = names.get(i);
             Button b = btn(name.replace("_", " "), CARD, INK, 18); b.setTextSize(14);
-            b.setOnClickListener(v -> sendCode(btns.optJSONArray(name)));
+            b.setOnClickListener(v -> {
+                String fn = SmartTvProtocol.canonicalIrFunction(name);
+                if (fn != null) send(r, fn);
+                else sendCode(btns.optJSONArray(name));
+            });
             LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(54), 1);
             if (i % 3 > 0) p.leftMargin = dp(10);
             b.setLayoutParams(p); grid.addView(b);
@@ -8411,19 +8468,28 @@ tintSeek(temp, BLUE, BLUE);
         JSONObject r = saved.get(idx);
         JSONObject smart = r.optJSONObject("smart");
         if (smart == null) { showLinkTv(idx); return; }
-        bg(() -> {
+        // Smart TV pad/rooms are LAN by definition; IR only if the
+        // LAN key fails (v7.14). Serial queue keeps tap order.
+        lanKeyPool.execute(() -> {
             String err = null;
             try { smartTvKeyBlocking(smart, action); }
             catch (Exception e) { err = e.getMessage(); }
-            if (err != null) {
-                final String fe = err;
-                // v7.14: network failed -> IR fallback via reverse link.
-                onUi(() -> toast(irFallbackForNetwork(r, action)
-                        ? "Network didn't answer — sent IR "
-                                + SmartTvProtocol.networkActionToIrFunction(action)
-                                + " to " + r.optString("name")
-                        : "TV said no: " + fe));
-            }
+            final String fe = err;
+            onUi(() -> {
+                if (fe == null) {
+                    pressFeedback();
+                    String fn = SmartTvProtocol
+                            .networkActionToIrFunction(action);
+                    toastRoute(r, fn != null ? fn : action, "LAN", false);
+                } else {
+                    toast(irFallbackForNetwork(r, action)
+                            ? "LAN didn't answer — "
+                                    + SmartTvProtocol
+                                            .networkActionToIrFunction(action)
+                                    + " via IR to " + r.optString("name")
+                            : "TV said no: " + fe);
+                }
+            });
         });
     }
     void sendTvText(int idx, String text) {
@@ -8535,8 +8601,8 @@ tintSeek(temp, BLUE, BLUE);
             Integer fst = probeSmartOn(smart);
             boolean assumedOn = target != null ? !target
                     : fst != null && fst == 1;
-            onUi(() -> toast(assumedOn ? "Turning off " + r.optString("name") + "…"
-                    : "Waking " + r.optString("name") + "…"));
+            onUi(() -> toast((assumedOn ? "Turning off " : "Waking ")
+                    + r.optString("name") + " via LAN…"));
             String err = null;
             try {
                 smartTvPowerBlocking(smart, assumedOn);
@@ -8552,7 +8618,7 @@ tintSeek(temp, BLUE, BLUE);
                     // v7.14: network power failed -> IR Power blast
                     // via the reverse-linked IR remote, if any.
                     if (irFallbackForNetwork(r, "power")) {
-                        toast("Network didn't answer — sent IR power to "
+                        toast("LAN didn't answer — Power via IR to "
                                 + r.optString("name"));
                         ui.postDelayed(() -> refreshPowerStates(false), 2500);
                     } else {

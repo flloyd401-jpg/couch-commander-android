@@ -187,6 +187,8 @@ public final class SmartTvProtocol {
             case "Prev": return "prev";
             default:
                 if (fn.startsWith("digit")) return fn;
+                if (fn.length() == 1 && Character.isDigit(fn.charAt(0)))
+                    return "digit" + fn;
                 return null;
         }
     }
@@ -221,6 +223,103 @@ public final class SmartTvProtocol {
             default:
                 if (action.startsWith("digit")) return action;
                 return null;
+        }
+    }
+
+    // ---------- LAN-first routing (v7.16) ----------
+    /** Network action to try FIRST for an IR function on a known
+     *  Smart TV, or null when this platform has no LAN equivalent
+     *  (then IR is the only path, not a fallback). Capability is
+     *  checked against the platform's real key map, so e.g. Next/
+     *  Prev route to ff/rew (the keys every platform actually has)
+     *  instead of a "next" action no TV accepts. Digits arrive as
+     *  "1".."0" from the number pad or "digit1" from All buttons. */
+    public static String lanAction(String platform, String irFunction) {
+        if (platform == null || platform.isEmpty() || irFunction == null)
+            return null;
+        String fn = irFunction.trim();
+        String action;
+        if (fn.length() == 1 && Character.isDigit(fn.charAt(0)))
+            action = "digit" + fn;
+        else switch (fn) {
+            case "Next": action = "ff"; break;
+            case "Prev": action = "rew"; break;
+            default: action = irFunctionToNetworkAction(fn); break;
+        }
+        if (action == null) return null;
+        return platformSupportsLan(platform, action) ? action : null;
+    }
+    /** Does this platform's LAN key map actually accept the action? */
+    public static boolean platformSupportsLan(String platform,
+            String action) {
+        if (platform == null || action == null) return false;
+        switch (platform) {
+            case "roku": return rokuKey(action) != null;
+            case "samsung": return samsungKey(action) != null;
+            case "lg": return lgSsapUri(action) != null
+                    || lgPointerButton(action) != null
+                    || "power".equals(action);
+            default: return adbKeyCode(action) >= 0; // fire/android
+        }
+    }
+    /** Raw code-set button name ("VOL_UP", "ChannelUp", "KEY_3",
+     *  "Play/Pause"...) -> canonical IR function send() understands,
+     *  or null when it has no standard equivalent (Bass, presets,
+     *  fan/AC functions stay IR-only). Used by All buttons so those
+     *  taps route LAN-first too. */
+    public static String canonicalIrFunction(String rawName) {
+        if (rawName == null) return null;
+        String n = rawName.toLowerCase(java.util.Locale.US)
+                .replaceAll("[^a-z0-9]", "");
+        if (n.length() == 1 && Character.isDigit(n.charAt(0))) return n;
+        if (n.startsWith("digit") && n.length() == 6
+                && Character.isDigit(n.charAt(5)))
+            return n.substring(5);
+        if ((n.startsWith("key") || n.startsWith("num"))
+                && n.length() == 4 && Character.isDigit(n.charAt(3)))
+            return n.substring(3);
+        switch (n) {
+            case "power": case "powertoggle": case "onoff":
+            case "poweronoff": case "standby": case "onstandby":
+                return "Power";
+            case "volup": case "volumeup": case "volplus":
+                return "Vol+";
+            case "voldn": case "voldown": case "volumedown":
+            case "vdown": case "volminus": return "Vol-";
+            case "mute": return "Mute";
+            case "input": case "source": case "tvvideo":
+            case "inputsource": return "Input";
+            case "chnext": case "chup": case "channelup":
+            case "progup": case "prup": return "Ch+";
+            case "chprev": case "chdn": case "chdown":
+            case "channeldown": case "progdown": case "prdown":
+                return "Ch-";
+            case "up": case "directionup": case "navup":
+            case "arrowup": case "cursorup": return "Up";
+            case "down": case "directiondown": case "navdn":
+            case "navdown": case "arrowdown": case "cursordown":
+                return "Down";
+            case "left": case "directionleft": case "navleft":
+            case "arrowleft": return "Left";
+            case "right": case "directionright": case "navright":
+            case "arrowright": return "Right";
+            case "ok": case "enter": case "select": case "confirm":
+                return "OK";
+            case "back": case "return": case "exit": case "prevmenu":
+                return "Back";
+            case "menu": case "setup": case "settings": return "Menu";
+            case "home": return "Home";
+            case "info": case "display": return "Info";
+            case "guide": case "epg": return "Guide";
+            case "play": return "Play";
+            case "pause": return "Pause";
+            case "playpause": return "Play";
+            case "stop": return "Stop";
+            case "next": case "skipnext": case "ff":
+            case "fastforward": return "Next";
+            case "prev": case "previous": case "skipprev":
+            case "rew": case "rewind": return "Prev";
+            default: return null;
         }
     }
 

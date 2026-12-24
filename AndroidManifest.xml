@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.tookus.irremote" android:versionCode="58" android:versionName="7.15">
+    package="com.tookus.irremote" android:versionCode="59" android:versionName="7.16">
     <uses-sdk android:minSdkVersion="19" android:targetSdkVersion="34"/>
     <uses-permission android:name="android.permission.TRANSMIT_IR"/>
     <uses-permission android:name="android.permission.INTERNET"/>
