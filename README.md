@@ -4,6 +4,16 @@ Universal IR remote for HONOR Magic8 Pro (any Android phone with an IR blaster).
 UI modeled on HONOR Smart Remote / MagicOS (light theme, #256FFF accent, device
 grid, brand search, test-key wizard) with original code and artwork.
 
+## Screenshots
+
+| Home (OLED) | Rooms | Room controls | Roku pad |
+|---|---|---|---|
+| ![Home](screenshots/01-home-oled.png) | ![Rooms](screenshots/02-home-rooms.png) | ![Room controls](screenshots/03-room-expanded-controls.png) | ![Roku pad](screenshots/04-roku-pad.png) |
+| **Streaming** | **Light control** | **Light segments** | **Themes & scenes** |
+| ![Streaming](screenshots/05-streaming.png) | ![Light control](screenshots/06-light-control.png) | ![Segments](screenshots/07-light-segments.png) | ![Themes](screenshots/08-themes-scenes.png) |
+| **Add Smart TV** | **Settings** | **Widget 4x2** | **Widget config** |
+| ![Add Smart TV](screenshots/09-add-smart-tv-discovery.png) | ![Settings](screenshots/10-settings.png) | ![Widget](screenshots/11-widget-4x2.png) | ![Widget config](screenshots/12-widget-config.png) |
+
 ## Install
 1. Copy `tookus-ir-remote.apk` to the phone and tap it.
 2. Allow "install unknown apps" for your file manager/browser when prompted.
