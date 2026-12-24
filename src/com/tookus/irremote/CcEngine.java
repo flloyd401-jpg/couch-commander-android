@@ -427,6 +427,8 @@ final class CcEngine {
             sig = IrEncoder.encode(code.optString(0), code.optLong(1), code.optLong(2));
         }
         if (sig == null) throw new Exception("Unsupported code format");
+        // v7.28 carrier-variant code sets carry carrierHz on the remote.
+        sig = IrEncoder.withCarrier(sig, dev.optInt("carrierHz", 0));
         transmitAny(sig);
     }
 

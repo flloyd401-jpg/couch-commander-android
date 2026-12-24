@@ -30,6 +30,15 @@ public final class IrEncoder {
             pattern = new int[p.size()];
             for (int i = 0; i < p.size(); i++) pattern[i] = p.get(i);
         }
+        Signal(int hz, int[] p) { carrierHz = hz; pattern = p; }
+    }
+
+    /** Same timings, different carrier (v7.28 carrier-variant code sets:
+     *  e.g. an NEC set retried at 36/40 kHz, an RC5 set at 38 kHz). */
+    public static Signal withCarrier(Signal sig, int carrierHz) {
+        if (sig == null || carrierHz <= 0 || carrierHz == sig.carrierHz)
+            return sig;
+        return new Signal(carrierHz, sig.pattern);
     }
 
     public static Signal encode(String protocol, long address, long command) {

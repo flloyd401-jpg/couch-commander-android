@@ -61,6 +61,20 @@ public class TestEncoder {
         s = IrEncoder.encode("Samsung32", 0x07, 0x02);
         check("Samsung leader", s.pattern[0] == 4500 && s.pattern[1] == 4500);
         check("Samsung bytes 07 07 02 FD", Arrays.equals(necDecode(s), new int[]{0x07, 0x07, 0x02, 0xFD}));
+        // v7.28 carrier variants: same timings, carrier swapped
+        IrEncoder.Signal nec = IrEncoder.encode("NEC", 64, 18);
+        IrEncoder.Signal v36 = IrEncoder.withCarrier(nec, 36000);
+        check("withCarrier NEC 36k", v36.carrierHz == 36000
+                && Arrays.equals(v36.pattern, nec.pattern));
+        check("withCarrier NEC 40k",
+                IrEncoder.withCarrier(nec, 40000).carrierHz == 40000);
+        check("withCarrier 0 = unchanged", IrEncoder.withCarrier(nec, 0) == nec);
+        check("withCarrier same = unchanged",
+                IrEncoder.withCarrier(nec, 38000) == nec);
+        check("withCarrier null", IrEncoder.withCarrier(null, 36000) == null);
+        IrEncoder.Signal rc5 = IrEncoder.encode("RC5", 16, 76);
+        check("withCarrier RC5 38k", IrEncoder.withCarrier(rc5, 38000).carrierHz == 38000
+                && Arrays.equals(IrEncoder.withCarrier(rc5, 38000).pattern, rc5.pattern));
         // SIRC12 Sony TV power addr 1 cmd 0x15
         s = IrEncoder.encode("SIRC", 1, 0x15);
         check("SIRC carrier 40k leader", s.carrierHz == 40000 && s.pattern[0] == 2400);

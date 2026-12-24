@@ -284,6 +284,10 @@ public class MainActivity extends Activity {
 
     Runnable backAction = null; // null = home (back exits)
     ConsumerIrManager ir;
+    // v7.28 diagnostics: last IR send, shown in the wizard + share sheet
+    // so a tester can prove which output/carrier actually transmitted.
+    String lastIrDiag = "";
+    int lastCarrierUsed = 0;
     List<JSONObject> db = new ArrayList<>();
     List<JSONObject> saved = new ArrayList<>();
     List<JSONObject> lights = new ArrayList<>(); // saved Govee smart lights
@@ -539,7 +543,8 @@ public class MainActivity extends Activity {
     boolean hasIr() { try { return ir != null && ir.hasIrEmitter(); } catch (Exception e) { return false; } }
     // Standard ConsumerIrManager only; clamp carrier to device ranges, fall back
     // to 38kHz, and trim over-long patterns (API limit: under 2 seconds).
-    void transmitCompat(IrEncoder.Signal sig) throws Exception {
+    /** Returns the carrier actually transmitted (after range clamping). */
+    int transmitCompat(IrEncoder.Signal sig) throws Exception {
         int carrier = sig.carrierHz > 0 ? sig.carrierHz : 38000;
         try {
             ConsumerIrManager.CarrierFrequencyRange[] ranges = ir.getCarrierFrequencies();
@@ -564,11 +569,65 @@ public class MainActivity extends Activity {
             System.arraycopy(pattern, 0, trimmed, 0, trimmed.length);
             pattern = trimmed;
         }
-        try { ir.transmit(carrier, pattern); }
+        try { ir.transmit(carrier, pattern); return carrier; }
         catch (Exception e1) {
-            if (carrier != 38000) ir.transmit(38000, pattern); // manufacturer quirk fallback
-            else throw e1;
+            if (carrier != 38000) { // manufacturer quirk fallback
+                ir.transmit(38000, pattern); return 38000;
+            }
+            throw e1;
         }
+    }
+    /** v7.28: one-line effective-output diagnostic for the wizard,
+     *  Settings and Share diagnostics. Names the output that will
+     *  actually transmit (not just the stored setting) plus the
+     *  built-in emitter's carrier ranges when present. */
+    String irOutputDiagLine() {
+        String mode = irOutputMode();
+        String out = DongleProtocol.resolveIrOutput(mode, hasIr(),
+                findDongle() != null, ir != null);
+        String via;
+        switch (out) {
+            case "builtin": via = "Built-in IR blaster"; break;
+            case "usb": via = "USB IR dongle"; break;
+            case "audio1": via = "Audio IR adapter 1"; break;
+            case "audio2": via = "Audio IR adapter 2"; break;
+            default: via = "NONE (no blaster/dongle found)"; break;
+        }
+        StringBuilder sb = new StringBuilder("Sending via: ").append(via)
+                .append(" (setting: ").append(mode).append(")");
+        if (hasIr()) {
+            try {
+                ConsumerIrManager.CarrierFrequencyRange[] ranges =
+                        ir.getCarrierFrequencies();
+                if (ranges != null && ranges.length > 0) {
+                    sb.append(" • carrier ");
+                    for (int i = 0; i < ranges.length; i++) {
+                        if (i > 0) sb.append(", ");
+                        sb.append(ranges[i].getMinFrequency() / 1000)
+                          .append("-")
+                          .append(ranges[i].getMaxFrequency() / 1000)
+                          .append("kHz");
+                    }
+                }
+            } catch (Exception ignored) {}
+        }
+        return sb.toString();
+    }
+    /** v7.28 blaster self-test: Samsung32 Power (addr 7, cmd 2) is the
+     *  most widely compatible TV code there is. If a Samsung TV toggles
+     *  or another phone's camera sees the LED flash, the blaster path
+     *  works and a non-responding TV means wrong code set, not output. */
+    void blasterSelfTest() {
+        boolean ok = false;
+        try {
+            ok = sendCode(new JSONArray(
+                    Arrays.asList("Samsung32", 7, 2)));
+        } catch (Exception ignored) {}
+        toast(ok ? "Self-test sent (Samsung Power) via "
+                        + irOutputDiagLine().replace("Sending via: ", "")
+                        + " — Samsung TV should toggle; or watch the "
+                        + "blaster through another phone's camera"
+                : "Self-test FAILED to send — " + lastIrDiag);
     }
     /** Route toast (v7.16): say which transport carried the command,
      *  throttled per device+path so holding Vol+ doesn't stack a
@@ -633,7 +692,8 @@ public class MainActivity extends Activity {
                     if (fe == null) {
                         pressFeedback();
                         toastRoute(remote, function, "LAN", false);
-                    } else if (code != null && sendCode(code, true)) {
+                    } else if (code != null && sendCode(code, true,
+                            remote.optInt("carrierHz", 0))) {
                         toastRoute(remote, function,
                                 "IR (LAN didn't answer)", true);
                     } else {
@@ -647,7 +707,8 @@ public class MainActivity extends Activity {
             return true;
         }
         JSONArray code = findButton(remote, function);
-        boolean ok = code != null && sendCode(code);
+        boolean ok = code != null && sendCode(code, false,
+                remote.optInt("carrierHz", 0));
         if (code == null) { toast("No " + function + " code in this remote"); return false; }
         if (ok && smart != null)
             toastRoute(remote, function, "IR (no LAN key)", false);
@@ -721,7 +782,8 @@ public class MainActivity extends Activity {
                             "Network power " + (ftarget ? "ON" : "OFF")
                             + " failed (" + fe + ") -> IR fallback blast");
                     JSONArray code = findButton(remote, "Power");
-                    boolean blasted = code != null && sendCode(code);
+                    boolean blasted = code != null && sendCode(code, false,
+                            remote.optInt("carrierHz", 0));
                     toast(blasted ? "LAN didn't answer — Power via IR to "
                             + remote.optString("name")
                             : "Power: " + fe);
@@ -733,7 +795,8 @@ public class MainActivity extends Activity {
                         Integer st = powerStateCache.get(devKey(remote));
                         if (st == null || st != 1) {
                             JSONArray code = findButton(remote, "Power");
-                            if (code != null && sendCode(code)) {
+                            if (code != null && sendCode(code, false,
+                                        remote.optInt("carrierHz", 0))) {
                                 toast("Still waking — Power via IR to "
                                         + remote.optString("name"));
                                 ui.postDelayed(() -> refreshPowerStates(false), 2500);
@@ -744,9 +807,16 @@ public class MainActivity extends Activity {
             });
         });
     }
-    boolean sendCode(JSONArray code) { return sendCode(code, false); }
-    /** quiet: suppress failure toasts when a fallback will report. */
+    boolean sendCode(JSONArray code) { return sendCode(code, false, 0); }
     boolean sendCode(JSONArray code, boolean quiet) {
+        return sendCode(code, quiet, 0);
+    }
+    /** quiet: suppress failure toasts when a fallback will report.
+     *  carrierHz > 0 overrides the protocol's native carrier (v7.28
+     *  carrier-variant code sets). Every attempt updates lastIrDiag. */
+    boolean sendCode(JSONArray code, boolean quiet, int carrierHz) {
+        String desc = code.optString(0) + " addr=" + code.optLong(1)
+                + " cmd=" + code.optLong(2);
         try {
             IrEncoder.Signal sig;
             if ("RAW".equals(code.optString(0))) {
@@ -757,10 +827,20 @@ public class MainActivity extends Activity {
                 sig = IrEncoder.encode(code.optString(0), code.optLong(1), code.optLong(2));
             }
             if (sig == null) {
+                lastIrDiag = desc + " -- unsupported code format";
                 if (!quiet) toast("Unsupported code format");
                 return false;
             }
+            sig = IrEncoder.withCarrier(sig, carrierHz);
+            long totalUs = 0; for (int v : sig.pattern) totalUs += v;
+            lastCarrierUsed = 0;
             transmitAny(sig);
+            lastIrDiag = desc + " carrier="
+                    + (lastCarrierUsed > 0 ? lastCarrierUsed : sig.carrierHz)
+                    + "Hz pattern=" + sig.pattern.length + " marks/"
+                    + (totalUs / 1000) + "ms via "
+                    + irOutputDiagLine().replace("Sending via: ", "")
+                    + " -- sent OK";
             if (haptics) {
                 try {
                     Vibrator v = (Vibrator) getSystemService(VIBRATOR_SERVICE);
@@ -777,6 +857,8 @@ public class MainActivity extends Activity {
             }
             return true;
         } catch (Exception e) {
+            lastIrDiag = desc + " -- FAILED: " + e.getMessage()
+                    + " (" + irOutputDiagLine() + ")";
             if (!quiet) toast("IR send failed: " + e.getMessage());
             return false;
         }
@@ -3305,7 +3387,16 @@ public class MainActivity extends Activity {
         segmented(irWrap, new String[]{"Auto", "Built-in", "USB", "Audio 1", "Audio 2"},
                 new String[]{"auto", "builtin", "usb", "audio1", "audio2"},
                 irOutputMode(), "ir_output");
-        irOut.addView(text(dongleStatus(), 14, SUB, false), lp(-1, -2, 14));
+        irOut.addView(text(dongleStatus(), 14, SUB, false), lp(-1, -2, 8));
+        irOut.addView(text(irOutputDiagLine(), 13, SUB, false), lp(-1, -2, 4));
+        if (!lastIrDiag.isEmpty())
+            irOut.addView(text("Last send: " + lastIrDiag, 12, SUB, false),
+                    lp(-1, -2, 8));
+        Button selfTest = btn("Blaster self-test (Samsung Power)", CHIP, INK, 99);
+        selfTest.setOnClickListener(v -> {
+            blasterSelfTest(); rebuildKeepingScroll(this::showSettings);
+        });
+        irOut.addView(selfTest, lp(-1, dp(50), 10));
         Button dongleBtn = btn("Grant USB permission / re-check", CHIP, INK, 99);
         dongleBtn.setOnClickListener(v -> { requestDonglePermission(); rebuildKeepingScroll(this::showSettings); });
         irOut.addView(dongleBtn, lp(-1, dp(50), 10));
@@ -3394,6 +3485,7 @@ public class MainActivity extends Activity {
         // Updates from GitHub releases (UpdateProtocol.REPO_SLUG).
         LinearLayout updates = settingCard(l, "UPDATES");
         updates.addView(text("Current version: " + currentVersionName(), 17, INK, false));
+        updates.addView(text("What's new in 7.28: diagnostics-first Hauser/Smart Tech round. The test wizard now always shows the effective IR output (Sending via: Built-in IR blaster / USB dongle / none, setting + carrier ranges) and the last send (protocol, address/command, carrier actually transmitted, pattern length, OK/failed) so 'sent but ignored' splits from 'never transmitted'. New Blaster self-test button (wizard, wizard end, Settings > IR output) sends a known-good Samsung TV Power code -- if a Samsung toggles or another phone's camera sees the LED flash, the blaster works and the code set is wrong. Smart Tech/Hauser tries reordered: CX-616 Kogan-type first, then Nevir, Vestel RC5, OK RC5, Schneider, Manta, Hyundai, then carrier variants of the top sets (NEC tries at 36/40kHz, RC5 tries at 38kHz -- full button sets, carrier honored everywhere incl. widgets). Smart Tech 18 sets, Hauser 98. Database: 9,751 remotes / 1,896 brands / 306,591 button codes. Share diagnostics now includes the effective-output line and last send.", 14, SUB, false), lp(-1, -2, 10));
         updates.addView(text("What's new in 7.27: CRITICAL IR output fix. A tester on an Honor 400 Pro (built-in blaster) got 'No supported USB IR dongle plugged in' -- a stale USB output setting was overriding the phone's own emitter. Auto now always prefers the built-in blaster and never uses USB while one is present, a stored USB setting with no dongle plugged in migrates back to Auto on launch, invalid output values reset to Auto, and Settings shows whether the built-in blaster is detected. Explicit USB still works when a dongle is actually plugged in. Includes 7.26 Hauser = Smart Tech sets. Database unchanged: 9,739 remotes / 1,896 brands / 306,073 button codes.", 14, SUB, false), lp(-1, -2, 10));
         updates.addView(text("What's new in 7.26: Hauser = Smart Tech. A tester found his Hauser 32 LE 650US (Android 11) answers to the Smart Tech brand in Honor Smart Remote, so Hauser try 1 is now the Smart Tech set (Express Luck shared-remote family: Nevir-type first, then CX-616/Kogan, OK RC5, Schneider, Vestel RC5, Manta, Hyundai), ahead of the previous 88 sets (92 total). Smart Tech also ships as its own brand with 12 TV sets. Database: 9,739 remotes / 1,896 brands / 306,073 button codes. Honest limit: no published Smart Tech codes exist, so these are shared-remote clones -- report which try number answers.",
                 13, SUB, false), lp(-1, -2, 4));
@@ -3520,7 +3612,7 @@ public class MainActivity extends Activity {
                     .getPackageInfo(getPackageName(), 0).versionName;
             if (v != null && !v.isEmpty()) return v;
         } catch (Exception ignored) {}
-        return "7.27";
+        return "7.28";
     }
     String lastCheckedText() {
         long at = prefs.getLong("update_last_checked", 0);
@@ -4768,7 +4860,15 @@ public class MainActivity extends Activity {
         l.addView(header("Test remote", () -> showBrandSearch(type)));
         l.addView(text(remote.optString("brand") + "  •  " + remote.optString("model"), 15, SUB, false), lp(-1, -2, 6));
         l.addView(text("Code set " + (st.candidate + 1) + " of " + cands.size(), 14, accentInk(), true), lp(-1, -2, 4));
-        if (!hasIr() && findDongle() == null)
+        // v7.28 diagnostics-first: always show the effective output so
+        // "sent but TV ignored it" can be split from "never transmitted".
+        boolean noOut = !hasIr() && findDongle() == null;
+        l.addView(text(irOutputDiagLine(), 13, noOut ? RED : SUB, noOut),
+                lp(-1, -2, 4));
+        if (!lastIrDiag.isEmpty())
+            l.addView(text("Last send: " + lastIrDiag, 12, SUB, false),
+                    lp(-1, -2, 8));
+        if (noOut)
             l.addView(text("No IR blaster detected on this phone -- sends will fail. Plug in a USB-C IR dongle or check Settings > IR output.", 14, RED, true), lp(-1, -2, 8));
         LinearLayout chips = row();
         for (int i = 0; i < steps.length; i++) {
@@ -4821,6 +4921,18 @@ public class MainActivity extends Activity {
             next.setOnClickListener(v -> { wizardHistory.push(st); showWizardStep(type, cands, logic, logic.onNextCandidate(st)); });
             l.addView(next, lp(-1, dp(50), 6));
         }
+        // v7.28: known-good Samsung Power proves the blaster path.
+        Button selfTest = btn("Blaster self-test (Samsung Power)", CHIP, INK, 99);
+        selfTest.setOnClickListener(v -> {
+            blasterSelfTest();
+            showWizardStep(type, cands, logic, st, false);
+        });
+        l.addView(selfTest, lp(-1, dp(50), 6));
+        l.addView(text("Self-test sends a known-good Samsung TV Power code. "
+                + "Point at any Samsung TV (it should toggle) or watch the "
+                + "top of the phone through another phone's camera (LED "
+                + "flash = blaster works, so keep walking code sets).",
+                12, SUB, false), lp(-1, -2, 6));
         setContentView(scroll(l));
         // Deliberately no auto-send here: transmit only on Send press.
     }
@@ -4841,6 +4953,13 @@ public class MainActivity extends Activity {
                 + ". Try the online database, a different brand spelling, or start over.", 16, SUB, false);
         hint.setGravity(Gravity.CENTER); card.addView(hint, lp(-1, -2, 8));
         l.addView(card, lp(-1, -2, 20));
+        l.addView(text(irOutputDiagLine(), 13, SUB, false), lp(-1, -2, 4));
+        if (!lastIrDiag.isEmpty())
+            l.addView(text("Last send: " + lastIrDiag, 12, SUB, false),
+                    lp(-1, -2, 12));
+        Button selfTest = btn("Blaster self-test (Samsung Power)", CHIP, INK, 99);
+        selfTest.setOnClickListener(v -> blasterSelfTest());
+        l.addView(selfTest, lp(-1, dp(54), 12));
         Button network = btn("Try network control (Android TV code pairing)", BLUE, onAccent(), 99);
         network.setTextSize(16);
         network.setOnClickListener(v -> showSmartTvSetup());
@@ -7935,11 +8054,14 @@ tintSeek(temp, BLUE, BLUE);
         String out = DongleProtocol.resolveIrOutput(mode, hasIr(),
                 findDongle() != null, ir != null);
         if (out.equals("audio1") || out.equals("audio2")) {
+            lastCarrierUsed = sig.carrierHz;
             transmitAudio(sig, out.equals("audio2")); return;
         }
-        if (out.equals("usb")) { transmitUsb(sig); return; }
+        if (out.equals("usb")) {
+            lastCarrierUsed = sig.carrierHz; transmitUsb(sig); return;
+        }
         if (out.equals("builtin")) {
-            try { transmitCompat(sig); return; }
+            try { lastCarrierUsed = transmitCompat(sig); return; }
             catch (Exception e) {
                 // Auto + hasIrEmitter() false-negative: only now may a
                 // plugged-in dongle take over. Never USB while the
@@ -8706,7 +8828,8 @@ tintSeek(temp, BLUE, BLUE);
         JSONArray code = findButton(ir, fn);
         if (code == null && "Play".equals(fn))
             code = findButton(ir, "Pause");
-        return code != null && sendCode(code, true);
+        return code != null && sendCode(code, true,
+                ir.optInt("carrierHz", 0));
     }
 
     void sendTvKey(int idx, String action) {
@@ -10329,6 +10452,9 @@ tintSeek(temp, BLUE, BLUE);
                         irOutputMode(), hasIr(), findDongle() != null, ir != null))
                 .append(" dongle=").append(findDongle() != null)
                 .append("\n");
+        sb.append(irOutputDiagLine()).append("\n");
+        if (!lastIrDiag.isEmpty())
+            sb.append("Last IR send: ").append(lastIrDiag).append("\n");
         sb.append("Phone IP: ").append(localIpv4()).append("\n");
         for (JSONObject r : saved) {
             JSONObject sm = "Smart TV".equals(r.optString("type"))
