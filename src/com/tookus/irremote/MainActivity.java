@@ -2864,26 +2864,118 @@ public class MainActivity extends Activity {
                             System.currentTimeMillis()).apply();
         } catch (Exception ignored) {}
     }
+    // ---------- Google Home style mix (v7.34) ----------
+    // Justin: "mix together the style and the look of Google home
+    // within how our app looks too, just within the Google home
+    // section." So only this section borrows Google Home's look --
+    // four-colour house mark + accent bar, big soft rounded tiles,
+    // tinted circular device icons, status pills, section titles
+    // with count pills, Google-blue primary buttons -- while the
+    // cards, outlines, accent-aware text and themes stay Couch
+    // Commander's (whole outline always visible, OLED included).
+    static final int GH_BLUE = 0xFF1A73E8, GH_RED = 0xFFEA4335,
+            GH_YELLOW = 0xFFFBBC04, GH_GREEN = 0xFF34A853;
+    GradientDrawable ghCardBg() {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(CARD); g.setCornerRadius(dp(28));
+        g.setStroke(Math.max(1, dpRaw(1)),
+                oledMode ? 0xFF2A2A2A : blend(SUB, BG, 0.35f));
+        return g;
+    }
+    TextView ghPill(String label, int bg, int fg) {
+        TextView t = text(label, 12, fg, true);
+        t.setBackground(round(bg, 99));
+        t.setPadding(dp(10), dp(4), dp(10), dp(4));
+        t.setSingleLine(true);
+        return t;
+    }
+    /** Four-colour Google accent bar (blue/red/yellow/green). */
+    View ghColorBar() {
+        LinearLayout bar = row();
+        int[] cols = {GH_BLUE, GH_RED, GH_YELLOW, GH_GREEN};
+        for (int i = 0; i < cols.length; i++) {
+            View seg = new View(this);
+            seg.setBackgroundColor(cols[i]);
+            LinearLayout.LayoutParams sp =
+                    new LinearLayout.LayoutParams(0, dp(5), 1);
+            if (i > 0) sp.leftMargin = dp(3);
+            seg.setLayoutParams(sp);
+            bar.addView(seg);
+        }
+        return bar;
+    }
+    int ghCategoryColor(String cat) {
+        if (cat.equals("light")) return 0xFFF9AB00;   // amber bulb
+        if (cat.equals("tv")) return GH_BLUE;
+        if (cat.equals("speaker") || cat.equals("group"))
+            return GH_GREEN;
+        if (cat.equals("display")) return 0xFF9334E6; // purple
+        return SUB;
+    }
     void showGoogleHome() {
         backAction = this::showHome;
         loadGoogleHomeDevices();
         LinearLayout l = root();
         l.addView(header("Google Home", this::showHome));
-        l.addView(text("Lights, speakers, displays, Cast TVs and "
-                + "Matter devices on this Wi-Fi — found locally, no "
-                + "sign-in. EcoSmart/Hubspace bulbs (GameRoom) "
-                + "have no local protocol at all, so those sign "
-                + "in to Hubspace below and control through its "
-                + "cloud. Other bulbs are hunted every local way they "
-                + "announce themselves (WiZ, Yeelight, LIFX, Govee, "
-                + "Tuya/Smart Life, Matter, HomeKit, Hue, Xiaomi) "
-                + "and the ones with a local protocol are controlled "
-                + "right here: on/off, brightness, colour. Cast "
-                + "devices too (volume, mute, stop, play/pause).",
-                14, SUB, false), lp(-1, -2, 8));
+        // Hero tile, Google Home style inside a Couch card.
+        LinearLayout hero = new LinearLayout(this);
+        hero.setOrientation(LinearLayout.VERTICAL);
+        hero.setBackground(ghCardBg());
+        hero.setPadding(dp(20), dp(16), dp(20), dp(18));
+        hero.addView(ghColorBar());
+        LinearLayout heroHead = row();
+        heroHead.setGravity(Gravity.CENTER_VERTICAL);
+        IconView ghIcon = new IconView(this, "googlehome", INK,
+                CHIP, 99, null);
+        ghIcon.setLayoutParams(new LinearLayout.LayoutParams(
+                dp(58), dp(58)));
+        ghIcon.setImportantForAccessibility(
+                View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        ghIcon.setClickable(false); ghIcon.setFocusable(false);
+        heroHead.addView(ghIcon);
+        LinearLayout heroText = new LinearLayout(this);
+        heroText.setOrientation(LinearLayout.VERTICAL);
+        heroText.setPadding(dp(14), 0, 0, 0);
+        heroText.addView(text("Your home, locally", 20, INK, true));
+        heroText.addView(text("Lights, speakers, displays, Cast "
+                + "TVs and Matter devices on this Wi-Fi — found "
+                + "and controlled here, no Google sign-in. "
+                + "Cloud bulbs (EcoSmart/Hubspace) sign in once "
+                + "under Bulb accounts below.", 14, SUB, false));
+        heroText.setLayoutParams(new LinearLayout.LayoutParams(
+                0, -2, 1));
+        heroHead.addView(heroText);
+        hero.addView(heroHead, lp(-1, -2, 14));
+        // Summary pills, like Google Home's status chips.
+        int lightsN = 0, tvsN = 0, spkN = 0, matterN = 0;
+        for (JSONObject d : googleHomeDevices) {
+            String cat = GoogleHomeProtocol.castCategory(
+                    d.optString("kind"), d.optString("name"),
+                    d.optString("model"), d.optString("detail"));
+            if (cat.equals("light")) lightsN++;
+            else if (cat.equals("tv")) tvsN++;
+            else if (cat.equals("speaker") || cat.equals("group")
+                    || cat.equals("display")) spkN++;
+            else if (cat.equals("matter")) matterN++;
+        }
+        LinearLayout pills = row();
+        String[][] pillData = {
+                {lightsN + " lights", null},
+                {tvsN + " TVs", null},
+                {spkN + " speakers", null},
+                {matterN + " Matter", null}};
+        for (String[] pd : pillData) {
+            TextView pill = ghPill(pd[0], CHIP, INK);
+            LinearLayout.LayoutParams pp =
+                    new LinearLayout.LayoutParams(-2, -2);
+            if (pills.getChildCount() > 0) pp.leftMargin = dp(6);
+            pill.setLayoutParams(pp);
+            pills.addView(pill);
+        }
+        hero.addView(pills, lp(-1, -2, 12));
         LinearLayout actions = row();
         Button scan = btn(googleHomeScanning ? "Scanning…"
-                : "Scan this Wi-Fi", BLUE, onAccent(), 99);
+                : "Scan this Wi-Fi", GH_BLUE, Color.WHITE, 99);
         scan.setEnabled(!googleHomeScanning);
         scan.setOnClickListener(v -> scanGoogleHome());
         actions.addView(scan, new LinearLayout.LayoutParams(0, dp(52), 1));
@@ -2893,8 +2985,10 @@ public class MainActivity extends Activity {
         oap.leftMargin = dp(10); openApp.setLayoutParams(oap);
         openApp.setOnClickListener(v -> openGoogleHomeApp());
         actions.addView(openApp);
-        l.addView(actions, lp(-1, -2, 16));
-        l.addView(hubspaceCard(), lp(-1, -2, 16));
+        hero.addView(actions, lp(-1, -2, 14));
+        l.addView(hero, lp(-1, -2, 14));
+        l.addView(universalBulbCard(), lp(-1, -2, 14));
+        l.addView(hubspaceCard(), lp(-1, -2, 14));
         long scanAt = prefs.getLong("google_home_scan_at", 0);
         if (scanAt > 0 && !googleHomeDevices.isEmpty())
             l.addView(text("Last scan: "
@@ -2905,7 +2999,7 @@ public class MainActivity extends Activity {
         if (googleHomeDevices.isEmpty()) {
             LinearLayout card = new LinearLayout(this);
             card.setOrientation(LinearLayout.VERTICAL);
-            card.setBackground(round(CARD, 24));
+            card.setBackground(ghCardBg());
             card.setPadding(dp(22), dp(22), dp(22), dp(22));
             card.addView(text(googleHomeScanning
                     ? "Scanning your Wi-Fi…" : "Nothing found yet",
@@ -2919,8 +3013,8 @@ public class MainActivity extends Activity {
                     14, SUB, false), lp(-1, -2, 8));
             l.addView(card, lp(-1, -2, 16));
         } else {
-            // Grouped by what they are (v7.30): TVs first with TV
-            // controls, then speakers/groups/displays, then Matter.
+            // Grouped by what they are (v7.30), Google Home
+            // section titles with count pills (v7.34).
             String[][] sections = {
                     {"light", "Lights & bulbs"},
                     {"tv", "TVs & streamers"},
@@ -2937,7 +3031,17 @@ public class MainActivity extends Activity {
                             d.optString("model"), d.optString("detail"))))
                         inSec.add(d);
                 if (inSec.isEmpty()) continue;
-                l.addView(text(sec[1], 15, INK, true), lp(-1, -2, 18));
+                LinearLayout secHead = row();
+                secHead.setGravity(Gravity.CENTER_VERTICAL);
+                secHead.addView(text(sec[1], 17, INK, true));
+                TextView count = ghPill(
+                        Integer.toString(inSec.size()), TINT,
+                        accentInk());
+                LinearLayout.LayoutParams ctp =
+                        new LinearLayout.LayoutParams(-2, -2);
+                ctp.leftMargin = dp(8); count.setLayoutParams(ctp);
+                secHead.addView(count);
+                l.addView(secHead, lp(-1, -2, 20));
                 for (JSONObject d : inSec)
                     l.addView(googleHomeCard(d), lp(-1, -2, 10));
             }
@@ -2945,7 +3049,7 @@ public class MainActivity extends Activity {
         // Honest limits, in the open -- not buried.
         LinearLayout limits = new LinearLayout(this);
         limits.setOrientation(LinearLayout.VERTICAL);
-        limits.setBackground(round(CARD, 24));
+        limits.setBackground(ghCardBg());
         limits.setPadding(dp(22), dp(22), dp(22), dp(22));
         limits.addView(text("About signing in to Google Home", 17, INK, true));
         limits.addView(text("Google doesn't offer a general \"sign in and "
@@ -2968,7 +3072,9 @@ public class MainActivity extends Activity {
                 + "no local protocol whatsoever (device -> hub -> "
                 + "cloud by design), so GameRoom-style bulbs sign "
                 + "in to Hubspace above -- your password is never "
-                + "stored, only an encrypted refresh token. The "
+                + "stored, only an encrypted refresh token. Bulb "
+                + "accounts above is the one place for every bulb "
+                + "app's sign-in / key / pairing. The "
                 + "Vita edition can't do "
                 + "account sign-in at "
                 + "all (no Play services) — local Cast/Matter viewing is "
@@ -2986,17 +3092,20 @@ public class MainActivity extends Activity {
         boolean tv = "tv".equals(cat);
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(round(CARD, 24));
+        card.setBackground(ghCardBg());
         card.setPadding(dp(20), dp(18), dp(20), dp(18));
         // Icon + name header: TV icon for TVs (janda is a TV, not a
         // speaker), speaker icon for speakers/groups, display, etc.
+        // v7.34 Google Home mix: tinted circular icon + status pill.
         LinearLayout head = row();
         head.setGravity(Gravity.CENTER_VERTICAL);
         String iconKind = tv ? "tv" : "display".equals(cat) ? "tv"
                 : "matter".equals(cat) || "light".equals(cat)
                 ? "light" : "speaker";
-        IconView icon = new IconView(this, iconKind, BLUE, TINT, 16,
-                null);
+        int catColor = ghCategoryColor(cat);
+        IconView icon = new IconView(this, iconKind, catColor,
+                blend(catColor, CARD, darkMode ? 0.22f : 0.14f),
+                99, null);
         icon.setLayoutParams(new LinearLayout.LayoutParams(
                 dp(50), dp(50)));
         icon.setImportantForAccessibility(
@@ -3017,6 +3126,32 @@ public class MainActivity extends Activity {
         headText.setLayoutParams(new LinearLayout.LayoutParams(
                 0, -2, 1));
         head.addView(headText);
+        // Status pill: real On/Off for lights that reported it,
+        // route label otherwise -- never an assumed state.
+        String pillLabel;
+        int pillBg, pillFg;
+        if ("light".equals(cat) && d.has("on")) {
+            boolean on = d.optBoolean("on");
+            pillLabel = on ? "On" : "Off";
+            pillBg = on ? blend(GH_GREEN, CARD,
+                    darkMode ? 0.30f : 0.16f) : CHIP;
+            pillFg = on ? (darkMode ? 0xFF81C995 : 0xFF137333)
+                    : SUB;
+        } else if (cast) {
+            pillLabel = "Cast"; pillBg = TINT; pillFg = accentInk();
+        } else if ("matter".equals(cat)) {
+            pillLabel = "Matter"; pillBg = CHIP; pillFg = SUB;
+        } else if ("light".equals(cat)) {
+            pillLabel = googleHomeLightBrand(d);
+            pillBg = blend(0xFFF9AB00, CARD,
+                    darkMode ? 0.25f : 0.15f);
+            pillFg = darkMode ? 0xFFFDD663 : 0xFFB06000;
+        } else {
+            pillLabel = d.optString("detail", "Wi-Fi");
+            pillBg = CHIP; pillFg = SUB;
+        }
+        if (!pillLabel.isEmpty()) head.addView(
+                ghPill(pillLabel, pillBg, pillFg));
         card.addView(head);
         boolean light = "light".equals(cat);
         TextView status = text(cast ? (tv
@@ -3033,8 +3168,8 @@ public class MainActivity extends Activity {
             // and stop beside it, volume underneath, then the full
             // TV remote integration.
             LinearLayout r1 = row();
-            Button playPause = btn("Play / Pause", BLUE,
-                    onAccent(), 99);
+            Button playPause = btn("Play / Pause", GH_BLUE,
+                    Color.WHITE, 99);
             playPause.setTextSize(16);
             playPause.setOnClickListener(
                     v -> castCommand(d, "playpause", status));
@@ -3133,8 +3268,8 @@ public class MainActivity extends Activity {
             r1.addView(volUp);
             card.addView(r1, lp(-1, -2, 12));
             LinearLayout r2 = row();
-            Button playPause = btn("Play / Pause", BLUE,
-                    onAccent(), 99);
+            Button playPause = btn("Play / Pause", GH_BLUE,
+                    Color.WHITE, 99);
             playPause.setOnClickListener(
                     v -> castCommand(d, "playpause", status));
             r2.addView(playPause,
@@ -3252,15 +3387,15 @@ public class MainActivity extends Activity {
                                     TextView status) {
         if (!googleHomeLightControllable(d)) {
             if (googleHomeLightBrand(d).equals("Hubspace")) {
-                Button signIn = btn("Sign in to Hubspace", BLUE,
-                        onAccent(), 99);
+                Button signIn = btn("Sign in to Hubspace", GH_BLUE,
+                        Color.WHITE, 99);
                 signIn.setOnClickListener(
                         v -> showHubspaceSignIn());
                 card.addView(signIn, lp(-1, dp(52), 12));
             }
             if (googleHomeLightBrand(d).equals("Tuya")) {
-                Button key = btn("Enter Tuya local key", BLUE,
-                        onAccent(), 99);
+                Button key = btn("Enter Tuya local key", GH_BLUE,
+                        Color.WHITE, 99);
                 key.setOnClickListener(v -> showTuyaKeyDialog(d));
                 card.addView(key, lp(-1, dp(52), 12));
             }
@@ -3271,7 +3406,7 @@ public class MainActivity extends Activity {
             return;
         }
         LinearLayout r1 = row();
-        Button on = btn("On", BLUE, onAccent(), 99);
+        Button on = btn("On", GH_BLUE, Color.WHITE, 99);
         on.setTextSize(16);
         on.setOnClickListener(v -> googleHomeLightSend(
                 d, "power", 1, 0, 0, status));
@@ -3408,13 +3543,359 @@ public class MainActivity extends Activity {
     boolean hubspaceSignedIn() {
         return !loadSecret("hubspace_refresh").isEmpty();
     }
-    View hubspaceCard() {
+    // ---------- Universal bulb sign-in (v7.34) ----------
+    // Justin: "make a universal sign in for all of them maybe and
+    // I'll try it out with HubSpace." One Bulb accounts screen for
+    // every bulb app: Hubspace is the first real sign-in (tested
+    // with his GameRoom EcoSmart bulbs), Govee is paste-key, Hue/
+    // Nanoleaf/Razer pair once, Tuya family is local-key, local
+    // brands need nothing, cloud-only apps are listed honestly
+    // as Google-Home-route. Catalog/status wording:
+    // BulbAccountsProtocol.
+    boolean[] bulbAccountFlags() {
+        boolean[] f = new boolean[
+                BulbAccountsProtocol.SERVICES.length];
+        for (int i = 0; i < f.length; i++)
+            f[i] = bulbAccountConnected(
+                    BulbAccountsProtocol.SERVICES[i][0]);
+        return f;
+    }
+    boolean bulbAccountConnected(String id) {
+        if (id.equals("hubspace")) return hubspaceSignedIn();
+        if (id.equals("govee"))
+            return !loadSecret("govee_api_key").isEmpty();
+        if (id.equals("hue")) {
+            String ip = prefs.getString("hue_bridge_ip", "");
+            return !ip.isEmpty()
+                    && !prefs.getString("hue_user_" + ip, "")
+                            .isEmpty();
+        }
+        if (id.equals("nanoleaf") || id.equals("razer")) {
+            String brand = id.equals("nanoleaf")
+                    ? "Nanoleaf" : "Razer Chroma";
+            for (JSONObject e : lights)
+                if (brand.equals(e.optString("brand")))
+                    return true;
+            return false;
+        }
+        if (id.equals("tuya")) return tuyaKeyCount() > 0;
+        return false;
+    }
+    int tuyaKeyCount() {
+        int n = 0;
+        for (String k : prefs.getAll().keySet())
+            if (k.startsWith("tuya_key_")
+                    && !loadSecret(k).isEmpty()) n++;
+        return n;
+    }
+    String bulbAccountDetail(String id) {
+        if (id.equals("hubspace"))
+            return prefs.getString("hubspace_email", "");
+        if (id.equals("hue"))
+            return prefs.getString("hue_bridge_ip", "");
+        if (id.equals("tuya"))
+            return Integer.toString(tuyaKeyCount());
+        return "";
+    }
+    /** Universal card on the Google Home tab: summary + entry. */
+    View universalBulbCard() {
+        int[] sum = BulbAccountsProtocol.connectedSummary(
+                bulbAccountFlags());
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(round(CARD, 24));
+        card.setBackground(ghCardBg());
         card.setPadding(dp(22), dp(20), dp(22), dp(20));
-        card.addView(text("EcoSmart / Hubspace bulbs", 17, INK, true));
+        card.addView(ghColorBar());
+        LinearLayout head = row();
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        IconView icon = new IconView(this, "light", 0xFFF9AB00,
+                blend(0xFFF9AB00, CARD, darkMode ? 0.25f : 0.15f),
+                99, null);
+        icon.setLayoutParams(new LinearLayout.LayoutParams(
+                dp(50), dp(50)));
+        icon.setClickable(false); icon.setFocusable(false);
+        icon.setImportantForAccessibility(
+                View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        head.addView(icon);
+        LinearLayout headText = new LinearLayout(this);
+        headText.setOrientation(LinearLayout.VERTICAL);
+        headText.setPadding(dp(14), 0, 0, 0);
+        headText.addView(text("Bulb accounts", 18, INK, true));
+        headText.addView(text("One sign-in place for every bulb "
+                + "app — Hubspace, Govee, Hue, Tuya/Smart Life "
+                + "and the rest.", 14, SUB, false));
+        headText.setLayoutParams(new LinearLayout.LayoutParams(
+                0, -2, 1));
+        head.addView(headText);
+        head.addView(ghPill(sum[0] + " of " + sum[1]
+                + " connected", TINT, accentInk()));
+        card.addView(head, lp(-1, -2, 12));
+        card.addView(text(hubspaceSignedIn()
+                ? "Hubspace is signed in"
+                        + (prefs.getString("hubspace_email", "")
+                                .isEmpty() ? ""
+                                : " as " + prefs.getString(
+                                        "hubspace_email", ""))
+                        + " — tap Test & refresh on its card below "
+                        + "or in Bulb accounts to prove it."
+                : "Start with Hubspace below (EcoSmart GameRoom "
+                        + "bulbs), then connect any other bulb apps "
+                        + "you own from the same screen.",
+                14, SUB, false), lp(-1, -2, 10));
+        Button open = btn("Open Bulb accounts", GH_BLUE,
+                Color.WHITE, 99);
+        open.setOnClickListener(v -> showBulbAccounts());
+        card.addView(open, lp(-1, dp(52), 12));
+        return card;
+    }
+    void showBulbAccounts() {
+        backAction = this::showGoogleHome;
+        loadGoogleHomeDevices();
+        LinearLayout l = root();
+        l.addView(header("Bulb accounts", this::showGoogleHome));
+        LinearLayout hero = new LinearLayout(this);
+        hero.setOrientation(LinearLayout.VERTICAL);
+        hero.setBackground(ghCardBg());
+        hero.setPadding(dp(20), dp(16), dp(20), dp(18));
+        hero.addView(ghColorBar());
+        int[] sum = BulbAccountsProtocol.connectedSummary(
+                bulbAccountFlags());
+        hero.addView(text("Universal bulb sign-in", 20, INK, true),
+                lp(-1, -2, 12));
+        hero.addView(text("Every bulb app in one place. Some sign "
+                + "in (Hubspace), some paste a key once (Govee, "
+                + "Tuya), some pair on your Wi-Fi (Hue, Nanoleaf), "
+                + "some need nothing at all — and cloud-only apps "
+                + "are labelled honestly as Google-Home-route "
+                + "instead of a fake password box. Passwords are "
+                + "never stored; keys/tokens stay encrypted on "
+                + "this phone.", 14, SUB, false), lp(-1, -2, 8));
+        LinearLayout pills = row();
+        TextView connectedPill = ghPill(sum[0] + " of " + sum[1]
+                + " connected", TINT, accentInk());
+        pills.addView(connectedPill);
+        TextView hubPill = ghPill(hubspaceSignedIn()
+                ? "Hubspace signed in" : "Hubspace not signed in",
+                hubspaceSignedIn()
+                        ? blend(GH_GREEN, CARD,
+                                darkMode ? 0.30f : 0.16f) : CHIP,
+                hubspaceSignedIn()
+                        ? (darkMode ? 0xFF81C995 : 0xFF137333)
+                        : SUB);
+        LinearLayout.LayoutParams hpp2 =
+                new LinearLayout.LayoutParams(-2, -2);
+        hpp2.leftMargin = dp(6); hubPill.setLayoutParams(hpp2);
+        pills.addView(hubPill);
+        hero.addView(pills, lp(-1, -2, 12));
+        l.addView(hero, lp(-1, -2, 14));
+        String[][] groups = {
+                {"signin", "Sign in once"},
+                {"apikey", "Paste a key once"},
+                {"pair", "Pair once on your Wi-Fi"},
+                {"localkey", "Found locally, key once"},
+                {"local", "No sign-in needed"},
+                {"googlehome", "Via Google Home (honest route)"}};
+        for (String[] group : groups) {
+            boolean any = false;
+            for (String[] svc : BulbAccountsProtocol.SERVICES)
+                if (svc[2].equals(group[0])) any = true;
+            if (!any) continue;
+            l.addView(text(group[1], 17, INK, true),
+                    lp(-1, -2, 20));
+            for (String[] svc : BulbAccountsProtocol.SERVICES)
+                if (svc[2].equals(group[0]))
+                    l.addView(bulbAccountRow(svc), lp(-1, -2, 10));
+        }
+        setContentView(scroll(l));
+    }
+    View bulbAccountRow(String[] svc) {
+        final String id = svc[0];
+        boolean connected = bulbAccountConnected(id);
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(ghCardBg());
+        card.setPadding(dp(20), dp(18), dp(20), dp(18));
+        LinearLayout head = row();
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        int dot = id.equals("hubspace") ? GH_BLUE
+                : id.equals("govee") ? 0xFF00B4A2
+                : id.equals("hue") ? 0xFFFF6D01
+                : id.equals("tuya") ? 0xFFFF5A00
+                : id.equals("googlehome") ? SUB : 0xFFF9AB00;
+        IconView icon = new IconView(this,
+                id.equals("googlehome") ? "googlehome" : "light",
+                dot, blend(dot, CARD, darkMode ? 0.25f : 0.15f),
+                99, null);
+        icon.setLayoutParams(new LinearLayout.LayoutParams(
+                dp(50), dp(50)));
+        icon.setClickable(false); icon.setFocusable(false);
+        icon.setImportantForAccessibility(
+                View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        head.addView(icon);
+        LinearLayout headText = new LinearLayout(this);
+        headText.setOrientation(LinearLayout.VERTICAL);
+        headText.setPadding(dp(14), 0, 0, 0);
+        headText.addView(fitTitle(svc[1], 17, INK));
+        headText.addView(text(svc[3], 13, SUB, false));
+        headText.setLayoutParams(new LinearLayout.LayoutParams(
+                0, -2, 1));
+        head.addView(headText);
+        boolean good = connected
+                || svc[2].equals("local");
+        head.addView(ghPill(BulbAccountsProtocol.statusLabel(id,
+                connected, bulbAccountDetail(id)),
+                good ? blend(GH_GREEN, CARD,
+                        darkMode ? 0.30f : 0.16f) : CHIP,
+                good ? (darkMode ? 0xFF81C995 : 0xFF137333)
+                        : SUB));
+        card.addView(head);
+        card.addView(text(svc[4], 14, SUB, false), lp(-1, -2, 10));
+        LinearLayout actions = row();
+        Button primary = btn(BulbAccountsProtocol.actionLabel(id,
+                connected), GH_BLUE, Color.WHITE, 99);
+        primary.setOnClickListener(v -> bulbAccountAction(id));
+        actions.addView(primary,
+                new LinearLayout.LayoutParams(0, dp(50), 1));
+        // Secondary route where one honestly exists.
+        String secondary = null;
+        if (id.equals("hubspace") && connected)
+            secondary = "Sign out";
+        else if (id.equals("govee"))
+            secondary = connected ? "Remove key" : "Govee setup";
+        else if (id.equals("tuya") || id.equals("local"))
+            secondary = "Google Home tab";
+        if (secondary != null) {
+            Button sec = btn(secondary, CHIP,
+                    secondary.equals("Sign out")
+                            || secondary.equals("Remove key")
+                            ? RED : INK, 99);
+            LinearLayout.LayoutParams sp =
+                    new LinearLayout.LayoutParams(0, dp(50), 1);
+            sp.leftMargin = dp(8); sec.setLayoutParams(sp);
+            final String secLabel = secondary;
+            sec.setOnClickListener(v -> {
+                if (secLabel.equals("Sign out")) {
+                    storeSecret("hubspace_refresh", "");
+                    storeSecret("hubspace_account", "");
+                    prefs.edit().remove("hubspace_email").apply();
+                    hubspaceBearer = ""; hubspaceBearerAt = 0;
+                    toast("Signed out of Hubspace");
+                    rebuildKeepingScroll(this::showBulbAccounts);
+                } else if (secLabel.equals("Remove key")) {
+                    storeSecret("govee_api_key", "");
+                    toast("Govee API key removed");
+                    rebuildKeepingScroll(this::showBulbAccounts);
+                } else if (secLabel.equals("Govee setup")) {
+                    showGoveeSetup(this::showBulbAccounts);
+                } else {
+                    showGoogleHome();
+                }
+            });
+            actions.addView(sec);
+        }
+        card.addView(actions, lp(-1, -2, 12));
+        return card;
+    }
+    void bulbAccountAction(String id) {
+        if (id.equals("hubspace")) {
+            if (hubspaceSignedIn())
+                refreshHubspace(this::showBulbAccounts);
+            else showHubspaceSignIn(this::showBulbAccounts);
+        } else if (id.equals("govee")) {
+            if (bulbAccountConnected("govee")) testGoveeKey();
+            else showGoveeKeyDialog();
+        } else if (id.equals("hue")) {
+            showHueSetup(this::showBulbAccounts);
+        } else if (id.equals("nanoleaf")) {
+            showNanoleafSetup(this::showBulbAccounts);
+        } else if (id.equals("razer")) {
+            showRazerSetup(this::showBulbAccounts);
+        } else if (id.equals("tuya") || id.equals("local")) {
+            showGoogleHome();
+            scanGoogleHome();
+        } else if (id.equals("googlehome")) {
+            openGoogleHomeApp();
+        }
+    }
+    void showGoveeKeyDialog() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(22), dp(14), dp(22), dp(4));
+        box.addView(text("In Govee Home: profile > Settings > "
+                + "Apply for API key; Govee emails the key. Paste "
+                + "it here — stored encrypted on this phone only, "
+                + "sent only to Govee. LAN Control bulbs need no "
+                + "key at all (Scan this Wi-Fi).",
+                14, SUB, false));
+        EditText et = setupInput("Govee API key", true);
+        box.addView(et, lp(-1, -2, 12));
+        AlertDialog dialog = themedDialog()
+                .setTitle("Govee Home API key")
+                .setView(box)
+                .setPositiveButton("Save & test", null)
+                .setNegativeButton("Cancel", null).create();
+        dialog.setOnShowListener(dlg -> {
+            styleOledDialog(dialog); styleDialogButtons(dialog, false);
+            dialog.getButton(DialogInterface.BUTTON_POSITIVE)
+                    .setOnClickListener(v -> {
+                        String key = et.getText().toString().trim();
+                        if (key.isEmpty()) {
+                            toast("Paste your API key first");
+                            return;
+                        }
+                        storeSecret("govee_api_key", key);
+                        dialog.dismiss();
+                        testGoveeKey();
+                    });
+        });
+        dialog.show();
+    }
+    /** Prove a saved Govee key against Govee's own device list. */
+    void testGoveeKey() {
+        toast("Asking Govee…");
+        bg(() -> {
+            String msg;
+            try {
+                Map<String, String> h = new HashMap<>();
+                h.put("Govee-API-Key", loadSecret("govee_api_key"));
+                HttpRes res = http("GET", GoveeProtocol.CLOUD_BASE
+                        + "/router/api/v1/user/devices", null, h);
+                if (res.code >= 400)
+                    throw new Exception("Govee said " + res.code
+                            + " — check the key");
+                int n = GoveeProtocol.parseCloudDevices(res.body)
+                        .size();
+                msg = "Govee key works — " + n + " device(s) on "
+                        + "the account";
+            } catch (Exception e) {
+                msg = e.getMessage() == null
+                        ? "Govee didn't answer" : e.getMessage();
+            }
+            final String fm = msg;
+            onUi(() -> {
+                toast(fm);
+                rebuildKeepingScroll(this::showBulbAccounts);
+            });
+        });
+    }
+    View hubspaceCard() {
         boolean in = hubspaceSignedIn();
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(ghCardBg());
+        card.setPadding(dp(22), dp(20), dp(22), dp(20));
+        LinearLayout hsHead = row();
+        hsHead.setGravity(Gravity.CENTER_VERTICAL);
+        hsHead.addView(text("EcoSmart / Hubspace bulbs", 17, INK, true));
+        TextView hsPill = ghPill(in ? "Signed in" : "Cloud sign-in",
+                in ? blend(GH_GREEN, CARD, darkMode ? 0.30f : 0.16f)
+                        : CHIP,
+                in ? (darkMode ? 0xFF81C995 : 0xFF137333) : SUB);
+        LinearLayout.LayoutParams hpp =
+                new LinearLayout.LayoutParams(-2, -2);
+        hpp.leftMargin = dp(8); hsPill.setLayoutParams(hpp);
+        hsHead.addView(hsPill);
+        card.addView(hsHead);
         card.addView(text(in
                 ? "Signed in to Hubspace"
                         + (prefs.getString("hubspace_email", "")
@@ -3438,14 +3919,14 @@ public class MainActivity extends Activity {
                 14, SUB, false), lp(-1, -2, 8));
         LinearLayout r = row();
         if (!in) {
-            Button signIn = btn("Sign in to Hubspace", BLUE,
-                    onAccent(), 99);
+            Button signIn = btn("Sign in to Hubspace", GH_BLUE,
+                    Color.WHITE, 99);
             signIn.setOnClickListener(v -> showHubspaceSignIn());
             r.addView(signIn,
                     new LinearLayout.LayoutParams(0, dp(52), 1));
         } else {
-            Button refresh = btn("Refresh Hubspace bulbs", BLUE,
-                    onAccent(), 99);
+            Button refresh = btn("Test & refresh bulbs", GH_BLUE,
+                    Color.WHITE, 99);
             refresh.setOnClickListener(v -> refreshHubspace());
             r.addView(refresh,
                     new LinearLayout.LayoutParams(0, dp(52), 1));
@@ -3466,7 +3947,8 @@ public class MainActivity extends Activity {
         card.addView(r, lp(-1, -2, 12));
         return card;
     }
-    void showHubspaceSignIn() {
+    void showHubspaceSignIn() { showHubspaceSignIn(this::showGoogleHome); }
+    void showHubspaceSignIn(Runnable after) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(22), dp(14), dp(22), dp(4));
@@ -3518,8 +4000,7 @@ public class MainActivity extends Activity {
                                                     .size()
                                                     + " bulb(s) "
                                                     + "added");
-                                    rebuildKeepingScroll(
-                                            this::showGoogleHome);
+                                    rebuildKeepingScroll(after);
                                 });
                             } catch (Exception e) {
                                 onUi(() -> toast(e.getMessage()
@@ -3532,7 +4013,8 @@ public class MainActivity extends Activity {
         });
         dialog.show();
     }
-    void refreshHubspace() {
+    void refreshHubspace() { refreshHubspace(this::showGoogleHome); }
+    void refreshHubspace(Runnable rebuild) {
         toast("Asking Hubspace…");
         bg(() -> {
             try {
@@ -3543,7 +4025,7 @@ public class MainActivity extends Activity {
                             ? "No Hubspace lights on the account"
                             : "Hubspace: " + found.size()
                                     + " bulb(s)");
-                    rebuildKeepingScroll(this::showGoogleHome);
+                    rebuildKeepingScroll(rebuild);
                 });
             } catch (Exception e) {
                 onUi(() -> toast(e.getMessage() == null
@@ -4992,6 +5474,7 @@ public class MainActivity extends Activity {
         // Updates from GitHub releases (UpdateProtocol.REPO_SLUG).
         LinearLayout updates = settingCard(l, "UPDATES");
         updates.addView(text("Current version: " + currentVersionName(), 17, INK, false));
+        updates.addView(text("What's new in 7.34: universal bulb sign-in + Google Home style mix. Justin: 'make a universal sign in for all of them and I'll try it out with HubSpace' -- so Bulb accounts (Google Home tab, and Add device > Smart light) is now the one sign-in place for every bulb app: Hubspace sign-in with Test & refresh (EcoSmart/Hampton Bay/Commercial Electric/Defiant), Govee paste-key with a real key test, Philips Hue Bridge pairing (covers Zigbee bulbs paired to it), Nanoleaf/Razer pairing, Tuya/Smart Life local keys, no-account local brands, and cloud-only apps labelled honestly as Google-Home-route. Status pills show what's actually connected (x of 6). The Google Home section also mixes Google Home's look into Couch Commander's: four-colour house mark and accent bar, soft rounded tiles, tinted circular device icons, status pills, section count pills and Google-blue primary buttons -- only in that section, themes/OLED/outlines unchanged. Database unchanged: 9,751 remotes / 1,896 brands / 306,591 button codes.", 14, SUB, false), lp(-1, -2, 10));
         updates.addView(text("What's new in 7.33: every smart bulb app. Not just EcoSmart -- the Smart light picker now lists every bulb brand/app there is and routes each the honest way: direct local control for Govee, Philips Hue, WiZ, LIFX, Yeelight, Nanoleaf, Razer, plus NEW TP-Link Kasa, Shelly, WLED, MagicHome/MagicLight, Elgato and Tasmota (scan in the Google Home tab finds Kasa/MagicHome/WLED/Shelly/Elgato too, control right in the tab); every Tuya/Smart Life white-label app (Merkury, Geeni, Feit, Globe Suite, Treatlife, Gosund, Teckin, Jinvoo, AvatarControls, Nexxt, Brilliant, Atomi, Lumary, Moes, Energizer, Tzumi, Sylvania WiFi, Cree) via Tuya discovery + local key; every Hubspace app (EcoSmart, Hampton Bay, Commercial Electric, Defiant) via Hubspace sign-in; Zigbee bulbs (IKEA Tradfri, Innr, Sengled Zigbee, Osram/Sylvania Smart+, Ledvance, Gledopto, tint, Paulmann) through a Hue Bridge; and cloud-only apps (Sengled WiFi, Wyze, Cync, Tapo, SwitchBot, Meross, Sonoff stock, Dirigera, Aqara, Lutron, Hive, SmartThings, Thread bulbs) shown in the Google Home tab where they announce, controlled in Google Home -- no fake local control. Database unchanged: 9,751 remotes / 1,896 brands / 306,591 button codes.", 14, SUB, false), lp(-1, -2, 10));
         updates.addView(text("What's new in 7.32: EcoSmart / Hubspace bulbs. GameRoom-style EcoSmart bulbs connected through Hubspace (Home Depot / Afero) have no local protocol at all -- Afero is device -> hub -> cloud by design, so no Wi-Fi scan can ever find or control them locally. The Google Home tab now has an EcoSmart / Hubspace sign-in: use your Hubspace email + password once (never stored; only an encrypted refresh token stays on the phone) and your bulbs appear under Lights & bulbs by their real names with On/Off, Dim/Bright and Warm/Daylight/colour presets, plus Add to Smart lights for the full pad/rooms/widgets and real On/Off state from Hubspace. A Wi-Fi scan also refreshes them. Database unchanged: 9,751 remotes / 1,896 brands / 306,591 button codes.", 14, SUB, false), lp(-1, -2, 10));
         updates.addView(text("What's new in 7.31: Google Home bulbs. The Google Home tab now hunts game-room light bulbs every local way they announce themselves -- WiZ, Yeelight, LIFX and Govee LAN broadcast, Tuya/Smart Life discovery beacons (UDP 6666/6667), plus Matter, HomeKit, Hue Bridge and Xiaomi miio over mDNS -- and groups them under Lights & bulbs with On/Off, Dim/Bright and Warm/Daylight/colour presets right in the tab, plus Add to Smart lights for the full pad/rooms/widgets. WiZ/Yeelight/LIFX/Govee need no account (Yeelight: LAN Control on). Tuya bulbs are found with no sign-in but local control needs their 16-character local key pasted once (Tuya IoT Platform project; stored encrypted on-phone, never exported) -- no key, Google Home still controls them. Matter/HomeKit bulbs are shown honestly as visible-but-commissioning-needed. Tuya is also a Smart lights brand now. Database unchanged: 9,751 remotes / 1,896 brands / 306,591 button codes.", 14, SUB, false), lp(-1, -2, 10));
@@ -7597,6 +8080,29 @@ public class MainActivity extends Activity {
         l.addView(header("Smart light", this::showTypes));
         l.addView(text("Which brand? Lights live on the home screen next to your IR remotes.",
                 15, SUB, false), lp(-1, -2, 4));
+        LinearLayout accounts = row();
+        accounts.setGravity(Gravity.CENTER_VERTICAL);
+        accounts.setBackground(ghCardBg());
+        accounts.setPadding(dp(18), dp(16), dp(18), dp(16));
+        IconView accIcon = new IconView(this, "googlehome", INK,
+                CHIP, 99, null);
+        accIcon.setLayoutParams(new LinearLayout.LayoutParams(
+                dp(54), dp(54)));
+        accIcon.setClickable(false); accIcon.setFocusable(false);
+        accounts.addView(accIcon);
+        LinearLayout accMid = new LinearLayout(this);
+        accMid.setOrientation(LinearLayout.VERTICAL);
+        accMid.setPadding(dp(14), 0, 0, 0);
+        accMid.addView(text("Bulb accounts — universal sign-in",
+                18, INK, true));
+        accMid.addView(text("Hubspace, Govee, Hue, Tuya/Smart "
+                + "Life and every other bulb app in one place",
+                14, SUB, false));
+        accMid.setLayoutParams(new LinearLayout.LayoutParams(
+                0, -2, 1));
+        accounts.addView(accMid);
+        accounts.setOnClickListener(v -> showBulbAccounts());
+        l.addView(accounts, lp(-1, -2, 12));
         l.addView(text("Every bulb app there is: direct local brands, "
                 + "the Tuya/Smart Life and Hubspace white-label apps, "
                 + "Zigbee bulbs through a Hue Bridge, and cloud-only "
@@ -7681,10 +8187,11 @@ public class MainActivity extends Activity {
         }
     }
 
-    void showGoveeSetup() {
-        backAction = this::showSmartBrandPicker;
+    void showGoveeSetup() { showGoveeSetup(this::showSmartBrandPicker); }
+    void showGoveeSetup(Runnable back) {
+        backAction = back;
         LinearLayout l = root();
-        l.addView(header("Govee lights", this::showSmartBrandPicker));
+        l.addView(header("Govee lights", back));
         LinearLayout step1 = setupCard(l, "1. Turn on LAN Control (once per light)",
                 "In the Govee Home app: open the light → settings (gear) → LAN Control → ON. "
                 + "Not every model supports it; if the option is missing, use the cloud API key below instead. "
@@ -7821,10 +8328,11 @@ public class MainActivity extends Activity {
     }
 
 
-    void showHueSetup() {
-        backAction = this::showSmartBrandPicker;
+    void showHueSetup() { showHueSetup(this::showSmartBrandPicker); }
+    void showHueSetup(Runnable back) {
+        backAction = back;
         LinearLayout l = root();
-        l.addView(header("Philips Hue", this::showSmartBrandPicker));
+        l.addView(header("Philips Hue", back));
         LinearLayout card = setupCard(l, "Pair with your Hue Bridge",
                 "1. Tap Find my Bridge (or type its IP).\n"
                 + "2. Press the round link button on top of the Bridge.\n"
@@ -7900,10 +8408,11 @@ public class MainActivity extends Activity {
         setContentView(scroll(l));
     }
 
-    void showNanoleafSetup() {
-        backAction = this::showSmartBrandPicker;
+    void showNanoleafSetup() { showNanoleafSetup(this::showSmartBrandPicker); }
+    void showNanoleafSetup(Runnable back) {
+        backAction = back;
         LinearLayout l = root();
-        l.addView(header("Nanoleaf", this::showSmartBrandPicker));
+        l.addView(header("Nanoleaf", back));
         LinearLayout card = setupCard(l, "Pair your Nanoleaf",
                 "Works with Wi-Fi Nanoleaf panels/shapes/lines/bulbs (not Thread-only Essentials).\n"
                 + "1. Type the controller's IP (Nanoleaf app → device settings, or your router).\n"
@@ -7952,10 +8461,11 @@ public class MainActivity extends Activity {
         setContentView(scroll(l));
     }
 
-    void showRazerSetup() {
-        backAction = this::showSmartBrandPicker;
+    void showRazerSetup() { showRazerSetup(this::showSmartBrandPicker); }
+    void showRazerSetup(Runnable back) {
+        backAction = back;
         LinearLayout l = root();
-        l.addView(header("Razer Chroma", this::showSmartBrandPicker));
+        l.addView(header("Razer Chroma", back));
         LinearLayout card = setupCard(l, "Razer lights go through your PC",
                 "Razer doesn't offer a phone or cloud API for its lights (Aether lamps, "
                 + "Chroma keyboards/mice/strips). The only door is the Chroma SDK REST server "
