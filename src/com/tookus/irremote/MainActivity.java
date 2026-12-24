@@ -324,8 +324,10 @@ public class MainActivity extends Activity {
     Button updateCheckButton;
     String pendingInstallPath; // APK waiting on unknown-sources permission
     long pendingInstallAt = 0;
-    // Home power-state display (v7.3, like Vita): real fetched state per
-    // card. Cache: member key -> 1 on / 0 off; absent = unknown/checking.
+    // Home power-state display: smart/network devices show ONLY what
+    // the network just answered (1 on / 0 off / -1 checking / -2 no
+    // reply) -- never a stored or guessed state. IR/learned remotes
+    // have no readback, so they show plain On/Off from the last toggle.
     final Map<String, Integer> powerStateCache = new HashMap<>();
     // Last probe result per member key, shown in Settings > Power
     // state check so a grey/stale card is diagnosable, not a mystery.
@@ -567,8 +569,8 @@ public class MainActivity extends Activity {
             String key = devKey(remote);
             boolean now = !irAssumedOn(key);
             prefs.edit().putBoolean("widget_state_" + key, now).apply();
-            powerProbeDebug.put(key, "IR: assumed " + (now ? "on" : "off")
-                    + " (flipped by Power blast; no readback)");
+            powerProbeDebug.put(key, "IR: " + (now ? "on" : "off")
+                    + " (last Power toggle; no readback)");
             setPowerState(key, now ? 1 : 0);
         }
         return ok;
@@ -1750,10 +1752,13 @@ public class MainActivity extends Activity {
             long delay = 450;
             if ("Smart TV".equals(r.optString("type"))) {
                 JSONObject smart = r.optJSONObject("smart");
-                boolean assumedOn = smart == null || smart.optBoolean("on", true);
-                if (assumedOn != turnOn) { smartTvPower(idx, null); delay = 1400; }
-            } else if (hasFunction(r, "Power")) {
-                send(r, "Power");
+                Integer cur = powerStateCache.get(devKey(r));
+                boolean knownOn = cur != null && cur >= 0 ? cur == 1
+                        : smart == null || smart.optBoolean("on", true);
+                if (knownOn != turnOn) { smartTvPower(idx, null); delay = 1400; }
+            } else if (hasFunction(r, "Power")
+                    && irAssumedOn(devKey(r)) != turnOn) {
+                send(r, "Power"); // only toggle IR if state differs
             }
             ui.postDelayed(() -> roomPowerStep(devs, lts, step + 1, turnOn, roomName), delay);
             return;
@@ -1763,14 +1768,13 @@ public class MainActivity extends Activity {
             int idx = lts.get(li);
             if (idx >= lights.size()) { roomPowerStep(devs, lts, step + 1, turnOn, roomName); return; }
             JSONObject r = lights.get(idx);
-            if (r.optBoolean("on") == turnOn) {
+            Integer cur = powerStateCache.get(lightKey(r));
+            if (cur != null && cur >= 0 && (cur == 1) == turnOn) {
                 roomPowerStep(devs, lts, step + 1, turnOn, roomName); return;
             }
+            setPowerState(lightKey(r), -1);
             smartSend(r, "power", turnOn ? 1 : 0, 0, 0, err -> {
-                if (err == null) {
-                    try { r.put("on", turnOn); } catch (Exception ignored) {}
-                    persistLights();
-                }
+                if (err != null) setPowerState(lightKey(r), -2);
                 ui.postDelayed(() -> roomPowerStep(devs, lts, step + 1, turnOn, roomName), 300);
             });
             return;
@@ -2385,49 +2389,51 @@ public class MainActivity extends Activity {
         b.key = key; b.obj = obj; b.light = light; b.btn = btn;
         b.meta = meta; b.baseMeta = baseMeta; b.icon = icon; b.tint = tint;
         powerBindings.add(b);
-        // Seed from last known/assumed state so cards are green/red
-        // immediately on open, never a wall of grey while probes run.
-        if (!powerStateCache.containsKey(key)) {
-            if (light) powerStateCache.put(key, obj.optBoolean("on") ? 1 : 0);
-            else if ("Smart TV".equals(obj.optString("type"))) {
-                JSONObject sm = obj.optJSONObject("smart");
-                powerStateCache.put(key,
-                        sm == null || sm.optBoolean("on", true) ? 1 : 0);
-            } else powerStateCache.put(key, irAssumedOn(key) ? 1 : 0);
-        }
+        // Smart/network: start at Checking -- the network answer is
+        // the only state ever shown, fetched immediately by
+        // refreshPowerStates() right after home is built.
+        // IR: plain On/Off from the last toggle, shown instantly.
+        boolean smart = light || "Smart TV".equals(obj.optString("type"));
+        if (smart) {
+            Integer cur = powerStateCache.get(key);
+            if (cur == null || cur < 0) powerStateCache.put(key, -1);
+        } else powerStateCache.put(key, irAssumedOn(key) ? 1 : 0);
         applyPowerBinding(b);
     }
     void applyPowerBinding(PowerBinding b) {
         Integer st = powerStateCache.get(b.key);
         b.btn.setPowerState(st == null ? -1 : st);
-        String label = st == null ? "  •  ○ Checking\u2026"
-                : st == 1 ? "  •  ● On" : "  •  ○ Off";
+        String label = st == null || st == -1 ? "  \u2022  \u25cb Checking\u2026"
+                : st == -2 ? "  \u2022  \u25cc No reply"
+                : st == 1 ? "  \u2022  \u25cf On" : "  \u2022  \u25cb Off";
         if (b.light) {
             b.meta.setText(lightSubtitle(b.obj));
             if (b.icon != null) b.icon.setFgColor(
                     st != null && st == 1 ? b.tint : SUB);
         } else if (b.baseMeta != null) {
-            boolean ir = !"Smart TV".equals(b.obj.optString("type"));
-            // IR: green/red from persisted assumed state, labelled
-            // honestly; toggle flips it (see send()).
-            String irLabel = st != null && st == 1
-                    ? "  •  ● On (assumed)" : "  •  ○ Off (assumed)";
-            b.meta.setText(b.baseMeta + (ir ? irLabel : label));
+            // IR and Smart TV both read plain On/Off; smart adds
+            // Checking/No reply until the network answers.
+            b.meta.setText(b.baseMeta + label);
         }
         b.btn.setContentDescription("Power — " + b.obj.optString("name")
-                + (st == null ? ", state unknown" : st == 1 ? ", on" : ", off"));
+                + (st == null || st == -1 ? ", checking"
+                   : st == -2 ? ", no reply" : st == 1 ? ", on" : ", off"));
     }
     void setPowerState(String key, Integer st) {
-        if (st == null) return; // unreachable: keep last known/assumed
+        if (st == null) st = -2; // smart device didn't answer
         powerStateCache.put(key, st);
-        if (prefs != null) prefs.edit()
+        // Only a definite on/off is persisted (widget/IR sync);
+        // Checking/No reply never overwrite it.
+        if (prefs != null && st >= 0) prefs.edit()
                 .putBoolean("widget_state_" + key, st == 1).apply();
         for (PowerBinding b : new ArrayList<>(powerBindings))
             if (b.key.equals(key)) applyPowerBinding(b);
     }
     /** Probe every smart home card immediately, in parallel, fast
      *  timeouts; each card updates the moment its device answers.
-     *  IR cards show persisted assumed state (no readback exists). */
+     *  Smart cards go to Checking first and only ever show the
+     *  network answer (On/Off/No reply, with retries). IR cards
+     *  show plain On/Off from the last toggle (no readback). */
     void refreshPowerStates(boolean manual) {
         final int gen = ++powerProbeGen;
         powerProbeAt = System.currentTimeMillis();
@@ -2442,14 +2448,15 @@ public class MainActivity extends Activity {
         List<PowerBinding> smart = new ArrayList<>();
         for (PowerBinding b : new ArrayList<>(powerBindings)) {
             if (!b.light && !"Smart TV".equals(b.obj.optString("type"))) {
-                // IR: assumed state, applied instantly, no probe.
+                // IR: last-toggle On/Off, applied instantly, no probe.
                 setPowerState(b.key, irAssumedOn(b.key) ? 1 : 0);
                 if (!powerProbeDebug.containsKey(b.key))
-                    powerProbeDebug.put(b.key, "IR: assumed "
+                    powerProbeDebug.put(b.key, "IR: "
                             + (irAssumedOn(b.key) ? "on" : "off")
-                            + " (no readback; Power toggle flips it)");
+                            + " (last Power toggle; no readback)");
                 continue;
             }
+            setPowerState(b.key, -1); // Checking until network answers
             smart.add(b);
         }
         remaining.set(smart.size());
@@ -2458,11 +2465,20 @@ public class MainActivity extends Activity {
             final PowerBinding fb = b;
             powerProbePool.execute(() -> {
                 Integer st = null;
-                try {
-                    st = fb.light ? probeLightPower(fb.obj, fb.key)
-                            : probeTvPower(fb.obj.optJSONObject("smart"), fb.key);
-                } catch (Exception e) {
-                    powerProbeDebug.put(fb.key, "probe error: " + e);
+                // Retry silent devices twice before calling No reply:
+                // a sleeping TV / busy light often answers the 2nd ask.
+                for (int attempt = 0; attempt < 3 && st == null; attempt++) {
+                    if (attempt > 0) {
+                        try { Thread.sleep(attempt == 1 ? 600 : 1200); }
+                        catch (Exception ignored) {}
+                        if (gen != powerProbeGen) return;
+                    }
+                    try {
+                        st = fb.light ? probeLightPower(fb.obj, fb.key)
+                                : probeTvPower(fb.obj.optJSONObject("smart"), fb.key);
+                    } catch (Exception e) {
+                        powerProbeDebug.put(fb.key, "probe error: " + e);
+                    }
                 }
                 final Integer fst = st;
                 if (fst == null) noReply.incrementAndGet();
@@ -2493,7 +2509,7 @@ public class MainActivity extends Activity {
         }
         if (s == null || !s.known) {
             powerProbeDebug.put(key, r.optString("brand") + " "
-                    + r.optString("ip") + ": no state reply, showing last known");
+                    + r.optString("ip") + ": no state reply");
             return null;
         }
         powerProbeDebug.put(key, r.optString("brand") + " "
@@ -2547,11 +2563,11 @@ public class MainActivity extends Activity {
                 case "lg": {
                     String lgKey = loadSecret("tv_" + smart.optString("id"));
                     if (lgKey.isEmpty()) { // never trigger pairing
-                        powerProbeDebug.put(key, "LG " + ip + ": not paired, showing last known");
+                        powerProbeDebug.put(key, "LG " + ip + ": not paired");
                         return null;
                     }
                     if (!portOpen(ip, 3001, 700) && !portOpen(ip, 3000, 700)) {
-                        powerProbeDebug.put(key, "LG " + ip + ": port closed, showing last known");
+                        powerProbeDebug.put(key, "LG " + ip + ": port closed");
                         return null;
                     }
                     String key2 = lgKey;
@@ -2579,7 +2595,7 @@ public class MainActivity extends Activity {
                     if (adbSock == null || !ip.equals(adbSockIp)
                             || adbSock.isClosed()) {
                         powerProbeDebug.put(key, platform + " " + ip
-                                + ": no live ADB session, showing last known (open its pad to connect)");
+                                + ": no live ADB session (open its pad to connect)");
                         return null;
                     }
                     String out = adbShell(ip, "dumpsys power | grep -i mWakefulness");
@@ -4687,8 +4703,9 @@ public class MainActivity extends Activity {
         if (!r.optString("sku").isEmpty()) sb.append("  •  ").append(r.optString("sku"));
         sb.append(r.optString("ip").isEmpty() ? "  •  Cloud" : "  •  Wi-Fi");
         Integer st = powerStateCache.get(lightKey(r));
-        sb.append(st == null ? "  •  ○ Checking\u2026"
-                : st == 1 ? "  •  ● On" : "  •  ○ Off");
+        sb.append(st == null || st == -1 ? "  \u2022  \u25cb Checking\u2026"
+                : st == -2 ? "  \u2022  \u25cc No reply"
+                : st == 1 ? "  \u2022  \u25cf On" : "  \u2022  \u25cb Off");
         return sb.toString();
     }
 
@@ -4700,14 +4717,18 @@ public class MainActivity extends Activity {
     }
     void toggleLight(int idx, Runnable refresh) {
         JSONObject r = lights.get(idx);
-        boolean target = !r.optBoolean("on");
+        Integer cur = powerStateCache.get(lightKey(r));
+        boolean target = cur != null && cur >= 0 ? cur == 0
+                : !r.optBoolean("on");
+        setPowerState(lightKey(r), -1); // Checking until network confirms
         smartSend(r, "power", target ? 1 : 0, 0, 0, err -> {
             if (err == null) {
-                try { r.put("on", target); } catch (Exception ignored) {}
-                persistLights();
-                setPowerState(lightKey(r), target ? 1 : 0);
                 toast(r.optString("name") + (target ? " on" : " off"));
-            } else toast("Couldn't reach " + r.optString("name") + ": " + err);
+                ui.postDelayed(() -> refreshPowerStates(false), 800);
+            } else {
+                setPowerState(lightKey(r), -2);
+                toast("Couldn't reach " + r.optString("name") + ": " + err);
+            }
             if (refresh != null) refresh.run();
         });
     }
@@ -7819,16 +7840,15 @@ tintSeek(temp, BLUE, BLUE);
             String err = null;
             try {
                 smartTvPowerBlocking(smart, assumedOn);
-                smart.put("on", !assumedOn);
-                persistSaved();
                 onUi(() -> {
-                    setPowerState(devKey(r), assumedOn ? 0 : 1);
-                    ui.postDelayed(() -> refreshPowerStates(false), 3000);
+                    // Display only what the network confirms next.
+                    setPowerState(devKey(r), -1);
+                    ui.postDelayed(() -> refreshPowerStates(false), 2500);
                 });
             } catch (Exception e) { err = e.getMessage(); }
             final String fe = err;
             onUi(() -> {
-                if (fe != null) toast("Power: " + fe);
+                if (fe != null) { setPowerState(devKey(r), -2); toast("Power: " + fe); }
                 else if (status != null)
                     status.setText("Smart TV  •  "
                             + SmartTvProtocol.platformLabel(smart.optString("platform"))
@@ -8864,7 +8884,7 @@ tintSeek(temp, BLUE, BLUE);
 
     /** Solid red circle with a drawn white power glyph (font glyphs for ⏻ are unreliable). */
     class PowerButton extends View {
-        int powerState = -1; // -1 unknown grey, 0 off red, 1 on green
+        int powerState = -1; // -2 no reply amber, -1 checking grey, 0 off red, 1 on green
         void setPowerState(int st) { powerState = st; invalidate(); }
         final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
         final Paint glyph = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -8879,7 +8899,8 @@ tintSeek(temp, BLUE, BLUE);
             float r = Math.min(w, h) / 2f - dp(3);
             boolean pressed = isPressed();
             int disc = powerState == 1 ? GREEN
-                    : powerState == 0 ? RED : 0xFF8A8F98;
+                    : powerState == 0 ? RED
+                    : powerState == -2 ? 0xFFF59E0B : 0xFF8A8F98;
             // soft shadow
             fill.setColor((disc & 0x00FFFFFF) | 0x33000000);
             cv.drawCircle(cx, cy + dp(2), r, fill);

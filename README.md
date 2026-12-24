@@ -370,17 +370,17 @@ Home cards show power state, like the Vita port: power button
 green = on, red = off, with On/Off in the card subtitle. Smart
 devices probe immediately on app open (no delay), in parallel with
 fast timeouts (~1.5s connect), and each card updates as its device
-answers; cards seed from last known state so they are never a wall
-of grey. Probes also run on home return/resume, every 30s while on
+answers. Smart/network devices only ever show what the network
+just answered - Checking (grey) until it replies, then On/Off, or
+No reply (amber) after retries; never a stored/guessed state. Probes also run on home return/resume, every 30s while on
 home, and via "Refresh power states" (manual refresh toasts an
 on/off/no-reply summary): Roku /query/device-info power-mode,
 Samsung /api/v2/ PowerState, LG getPowerState over the paired
 session (never triggers pairing), Fire/Android dumpsys
 mWakefulness over a live ADB session only (never triggers an Allow
 prompt), and Govee (LAN, cloud fallback when LAN is silent)/WiZ/
-LIFX/Yeelight/Hue/Nanoleaf status. Unreachable keeps the last known
-state. IR devices have no readback, so they show a persisted
-assumed state - "● On (assumed)" / "○ Off (assumed)", green/red -
+LIFX/Yeelight/Hue/Nanoleaf status. IR devices have no readback, so they show plain "● On" / "○ Off",
+green/red, from the last toggle -
 that flips on every successful Power blast (home, pad, room, or
 widget; shared widget_state_ pref). Settings > Power state check
 shows the last probe result per device for diagnosis.
