@@ -2697,11 +2697,33 @@ public class MainActivity extends Activity {
             rp.topMargin = dp(10); refreshStates.setLayoutParams(rp);
             l.addView(refreshStates);
         }
-        Button googleHome = btn("Google Home", CHIP, INK, 99);
-        googleHome.setTextSize(14);
-        googleHome.setContentDescription("Google Home devices on this Wi-Fi");
+        // Google Home entry: its own icon + name (v7.30), not a
+        // plain text pill.
+        LinearLayout googleHome = row();
+        googleHome.setGravity(Gravity.CENTER_VERTICAL);
+        googleHome.setBackground(round(CHIP, 99));
+        googleHome.setPadding(dp(10), dp(8), dp(16), dp(8));
+        googleHome.setClickable(true); googleHome.setFocusable(true);
+        googleHome.setContentDescription(
+                "Google Home devices on this Wi-Fi");
+        IconView ghIcon = new IconView(this, "googlehome", INK,
+                Color.TRANSPARENT, 99, null);
+        ghIcon.setLayoutParams(new LinearLayout.LayoutParams(
+                dp(38), dp(38)));
+        ghIcon.setImportantForAccessibility(
+                View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        googleHome.addView(ghIcon);
+        LinearLayout ghText = new LinearLayout(this);
+        ghText.setOrientation(LinearLayout.VERTICAL);
+        ghText.setPadding(dp(10), 0, 0, 0);
+        ghText.addView(text("Google Home", 16, INK, true));
+        ghText.addView(text("Speakers, TVs & Matter on this Wi-Fi",
+                12, SUB, false));
+        googleHome.addView(ghText);
         googleHome.setOnClickListener(v -> showGoogleHome());
-        LinearLayout.LayoutParams ghp = new LinearLayout.LayoutParams(dp(170), dp(42));
+        ghIcon.setOnClickListener(v -> showGoogleHome());
+        LinearLayout.LayoutParams ghp = new LinearLayout.LayoutParams(
+                -2, -2);
         ghp.topMargin = dp(10); googleHome.setLayoutParams(ghp);
         l.addView(googleHome);
         addLinkSuggestion(l);
@@ -2886,8 +2908,27 @@ public class MainActivity extends Activity {
                     14, SUB, false), lp(-1, -2, 8));
             l.addView(card, lp(-1, -2, 16));
         } else {
-            for (JSONObject d : new ArrayList<>(googleHomeDevices))
-                l.addView(googleHomeCard(d), lp(-1, -2, 12));
+            // Grouped by what they are (v7.30): TVs first with TV
+            // controls, then speakers/groups/displays, then Matter.
+            String[][] sections = {
+                    {"tv", "TVs & streamers"},
+                    {"speaker", "Speakers"},
+                    {"group", "Speaker groups"},
+                    {"display", "Smart displays"},
+                    {"cast", "Cast devices"},
+                    {"matter", "Matter devices"}};
+            for (String[] sec : sections) {
+                List<JSONObject> inSec = new ArrayList<>();
+                for (JSONObject d : googleHomeDevices)
+                    if (sec[0].equals(GoogleHomeProtocol.castCategory(
+                            d.optString("kind"), d.optString("name"),
+                            d.optString("model"), d.optString("detail"))))
+                        inSec.add(d);
+                if (inSec.isEmpty()) continue;
+                l.addView(text(sec[1], 15, INK, true), lp(-1, -2, 18));
+                for (JSONObject d : inSec)
+                    l.addView(googleHomeCard(d), lp(-1, -2, 10));
+            }
         }
         // Honest limits, in the open -- not buried.
         LinearLayout limits = new LinearLayout(this);
@@ -2916,56 +2957,174 @@ public class MainActivity extends Activity {
     View googleHomeCard(JSONObject d) {
         String kind = d.optString("kind");
         boolean cast = "cast".equals(kind);
+        String cat = GoogleHomeProtocol.castCategory(kind,
+                d.optString("name"), d.optString("model"),
+                d.optString("detail"));
+        boolean tv = "tv".equals(cat);
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(round(CARD, 24));
         card.setPadding(dp(20), dp(18), dp(20), dp(18));
-        card.addView(text(d.optString("name", "Device"), 17, INK, true));
-        StringBuilder meta = new StringBuilder(d.optString("detail"));
+        // Icon + name header: TV icon for TVs (janda is a TV, not a
+        // speaker), speaker icon for speakers/groups, display, etc.
+        LinearLayout head = row();
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        String iconKind = tv ? "tv" : "display".equals(cat) ? "tv"
+                : "matter".equals(cat) ? "light" : "speaker";
+        IconView icon = new IconView(this, iconKind, BLUE, TINT, 16,
+                null);
+        icon.setLayoutParams(new LinearLayout.LayoutParams(
+                dp(50), dp(50)));
+        icon.setImportantForAccessibility(
+                View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        head.addView(icon);
+        LinearLayout headText = new LinearLayout(this);
+        headText.setOrientation(LinearLayout.VERTICAL);
+        headText.setPadding(dp(14), 0, 0, 0);
+        headText.addView(fitTitle(d.optString("name", "Device"),
+                17, INK));
+        StringBuilder meta = new StringBuilder(tv
+                ? "TV" : d.optString("detail"));
         if (!d.optString("model").isEmpty())
             meta.append(" • ").append(d.optString("model"));
         if (!d.optString("ip").isEmpty())
             meta.append(" • ").append(d.optString("ip"));
-        card.addView(text(meta.toString(), 13, SUB, false), lp(-1, -2, 4));
-        TextView status = text(cast ? "Tap Status to ask it what's on"
+        headText.addView(text(meta.toString(), 13, SUB, false));
+        headText.setLayoutParams(new LinearLayout.LayoutParams(
+                0, -2, 1));
+        head.addView(headText);
+        card.addView(head);
+        TextView status = text(cast ? (tv
+                ? "Tap What's on to see what the TV is playing"
+                : "Tap Status to ask it what's on")
                 : "Visible on Wi-Fi — control in Google Home app",
                 13, SUB, false);
-        card.addView(status, lp(-1, -2, 6));
-        if (cast) {
+        card.addView(status, lp(-1, -2, 10));
+        if (cast && tv) {
+            // TV layout: Play/Pause is the big control, what's-on
+            // and stop beside it, volume underneath, then the full
+            // TV remote integration.
             LinearLayout r1 = row();
-            Button st = btn("Status", CHIP, INK, 99);
-            st.setOnClickListener(v -> castCommand(d, "status", status));
-            r1.addView(st, new LinearLayout.LayoutParams(0, dp(48), 1));
-            Button playPause = btn("Play / Pause", CHIP, INK, 99);
-            LinearLayout.LayoutParams pp =
-                    new LinearLayout.LayoutParams(0, dp(48), 1);
-            pp.leftMargin = dp(8); playPause.setLayoutParams(pp);
+            Button playPause = btn("Play / Pause", BLUE,
+                    onAccent(), 99);
+            playPause.setTextSize(16);
             playPause.setOnClickListener(
                     v -> castCommand(d, "playpause", status));
-            r1.addView(playPause);
-            Button stop = btn("Stop casting", CHIP, RED, 99);
-            LinearLayout.LayoutParams sp =
-                    new LinearLayout.LayoutParams(0, dp(48), 1);
-            sp.leftMargin = dp(8); stop.setLayoutParams(sp);
-            stop.setOnClickListener(v -> castCommand(d, "stop", status));
-            r1.addView(stop);
+            r1.addView(playPause,
+                    new LinearLayout.LayoutParams(0, dp(54), 2));
+            Button st = btn("What's on", CHIP, INK, 99);
+            LinearLayout.LayoutParams stp =
+                    new LinearLayout.LayoutParams(0, dp(54), 1);
+            stp.leftMargin = dp(8); st.setLayoutParams(stp);
+            st.setOnClickListener(v -> castCommand(d, "status",
+                    status));
+            r1.addView(st);
             card.addView(r1, lp(-1, -2, 12));
             LinearLayout r2 = row();
             Button volDown = btn("Vol −", CHIP, INK, 99);
-            volDown.setOnClickListener(v -> castCommand(d, "voldown", status));
-            r2.addView(volDown, new LinearLayout.LayoutParams(0, dp(48), 1));
+            volDown.setOnClickListener(
+                    v -> castCommand(d, "voldown", status));
+            r2.addView(volDown,
+                    new LinearLayout.LayoutParams(0, dp(48), 1));
             Button mute = btn("Mute", CHIP, INK, 99);
             LinearLayout.LayoutParams mp =
                     new LinearLayout.LayoutParams(0, dp(48), 1);
             mp.leftMargin = dp(8); mute.setLayoutParams(mp);
-            mute.setOnClickListener(v -> castCommand(d, "mute", status));
+            mute.setOnClickListener(v -> castCommand(d, "mute",
+                    status));
             r2.addView(mute);
             Button volUp = btn("Vol +", CHIP, INK, 99);
             LinearLayout.LayoutParams vp =
                     new LinearLayout.LayoutParams(0, dp(48), 1);
             vp.leftMargin = dp(8); volUp.setLayoutParams(vp);
-            volUp.setOnClickListener(v -> castCommand(d, "volup", status));
+            volUp.setOnClickListener(v -> castCommand(d, "volup",
+                    status));
             r2.addView(volUp);
+            Button stop = btn("Stop casting", CHIP, RED, 99);
+            LinearLayout.LayoutParams sp =
+                    new LinearLayout.LayoutParams(0, dp(48), 1);
+            sp.leftMargin = dp(8); stop.setLayoutParams(sp);
+            stop.setOnClickListener(v -> castCommand(d, "stop",
+                    status));
+            r2.addView(stop);
+            card.addView(r2, lp(-1, -2, 8));
+            // TV integration: open the saved Smart TV remote for
+            // this set if there is one (same IP or name), else
+            // jump into Smart TV setup to add it as a full TV
+            // (D-pad, inputs, apps) -- Cast alone is play/pause/
+            // volume for whatever is casting.
+            int match = -1;
+            for (int i = 0; i < saved.size(); i++) {
+                JSONObject r = saved.get(i);
+                JSONObject sm = r.optJSONObject("smart");
+                String rip = sm != null ? sm.optString("ip")
+                        : r.optString("ip");
+                JSONObject nl = r.optJSONObject("netLink");
+                if (nl != null && !nl.optString("ip").isEmpty())
+                    rip = nl.optString("ip");
+                if ((!d.optString("ip").isEmpty()
+                        && d.optString("ip").equals(rip))
+                        || d.optString("name").equalsIgnoreCase(
+                                r.optString("name"))) {
+                    match = i; break;
+                }
+            }
+            final int fmatch = match;
+            Button tvRemote = btn(match >= 0
+                    ? "Open TV remote" : "Add as Smart TV (full remote)",
+                    CHIP, INK, 99);
+            tvRemote.setOnClickListener(v -> {
+                if (fmatch >= 0) showPad(fmatch);
+                else showSmartTvSetup();
+            });
+            card.addView(tvRemote, lp(-1, dp(50), 10));
+        } else if (cast) {
+            // Speaker / group / display layout: volume first and
+            // big, playback underneath.
+            LinearLayout r1 = row();
+            Button volDown = btn("Vol −", CHIP, INK, 99);
+            volDown.setTextSize(16);
+            volDown.setOnClickListener(
+                    v -> castCommand(d, "voldown", status));
+            r1.addView(volDown,
+                    new LinearLayout.LayoutParams(0, dp(54), 1));
+            Button mute = btn("Mute", CHIP, INK, 99);
+            LinearLayout.LayoutParams mp =
+                    new LinearLayout.LayoutParams(0, dp(54), 1);
+            mp.leftMargin = dp(8); mute.setLayoutParams(mp);
+            mute.setOnClickListener(v -> castCommand(d, "mute",
+                    status));
+            r1.addView(mute);
+            Button volUp = btn("Vol +", CHIP, INK, 99);
+            volUp.setTextSize(16);
+            LinearLayout.LayoutParams vp =
+                    new LinearLayout.LayoutParams(0, dp(54), 1);
+            vp.leftMargin = dp(8); volUp.setLayoutParams(vp);
+            volUp.setOnClickListener(v -> castCommand(d, "volup",
+                    status));
+            r1.addView(volUp);
+            card.addView(r1, lp(-1, -2, 12));
+            LinearLayout r2 = row();
+            Button playPause = btn("Play / Pause", BLUE,
+                    onAccent(), 99);
+            playPause.setOnClickListener(
+                    v -> castCommand(d, "playpause", status));
+            r2.addView(playPause,
+                    new LinearLayout.LayoutParams(0, dp(48), 2));
+            Button st = btn("Status", CHIP, INK, 99);
+            LinearLayout.LayoutParams stp =
+                    new LinearLayout.LayoutParams(0, dp(48), 1);
+            stp.leftMargin = dp(8); st.setLayoutParams(stp);
+            st.setOnClickListener(v -> castCommand(d, "status",
+                    status));
+            r2.addView(st);
+            Button stop = btn("Stop", CHIP, RED, 99);
+            LinearLayout.LayoutParams sp =
+                    new LinearLayout.LayoutParams(0, dp(48), 1);
+            sp.leftMargin = dp(8); stop.setLayoutParams(sp);
+            stop.setOnClickListener(v -> castCommand(d, "stop",
+                    status));
+            r2.addView(stop);
             card.addView(r2, lp(-1, -2, 8));
         } else {
             Button openApp = btn("Control in Google Home app",
@@ -2976,10 +3135,36 @@ public class MainActivity extends Activity {
         return card;
     }
     void openGoogleHomeApp() {
+        // v7.30: manifest <queries> declares the Google Home
+        // package -- Android 11+ package visibility otherwise
+        // hides the installed app and this falsely said
+        // "isn't installed". Fallbacks: explicit MAIN/LAUNCHER
+        // intent scoped to the package, then its app-info page.
+        String pkg = GoogleHomeProtocol.GOOGLE_HOME_PACKAGE;
         try {
-            Intent i = getPackageManager().getLaunchIntentForPackage(
-                    GoogleHomeProtocol.GOOGLE_HOME_PACKAGE);
-            if (i != null) { startActivity(i); return; }
+            Intent i = getPackageManager()
+                    .getLaunchIntentForPackage(pkg);
+            if (i != null) {
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(i); return;
+            }
+        } catch (Exception ignored) {}
+        try {
+            Intent i = new Intent(Intent.ACTION_MAIN);
+            i.addCategory(Intent.CATEGORY_LAUNCHER);
+            i.setPackage(pkg);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i); return;
+        } catch (Exception ignored) {}
+        try {
+            getPackageManager().getPackageInfo(pkg, 0);
+            Intent i = new Intent(
+                    android.provider.Settings
+                            .ACTION_APPLICATION_DETAILS_SETTINGS,
+                    android.net.Uri.parse("package:" + pkg));
+            startActivity(i);
+            toast("Google Home is installed — open it from there");
+            return;
         } catch (Exception ignored) {}
         toast("Google Home app isn't installed on this phone");
     }
@@ -3961,7 +4146,7 @@ public class MainActivity extends Activity {
         // Updates from GitHub releases (UpdateProtocol.REPO_SLUG).
         LinearLayout updates = settingCard(l, "UPDATES");
         updates.addView(text("Current version: " + currentVersionName(), 17, INK, false));
-        updates.addView(text("What's new in 7.29: Google Home tab (home screen button). It finds Cast speakers/displays/TVs/speaker groups and Matter devices on this Wi-Fi locally -- no sign-in -- and controls Cast devices right here: status (what's playing + volume), Play/Pause, Stop casting, Vol +/-, Mute, over the same local Cast channel the Cast SDK uses. Matter devices are shown with their pairing state; controlling them still needs the Google Home app (one-tap button included) or adding them as Smart TVs/lights, because Google offers no general sign-in-and-control-my-home API for apps like this -- the official Home APIs need a developer project, OAuth, Google's SDK, Play services and a supported hub. The tab says all of this in the open. Database unchanged: 9,751 remotes / 1,896 brands / 306,591 button codes.", 14, SUB, false), lp(-1, -2, 10));
+        updates.addView(text("What's new in 7.30: Google Home polish. The home-screen entry is now its own Google Home icon with the name beside it. Inside, devices are grouped by what they are -- TVs & streamers, Speakers, Speaker groups, Smart displays, Matter -- each with its own icon. TVs (like a 2K TV set) get a TV layout: big Play/Pause, What's on, volume/mute/stop, and Open TV remote (or Add as Smart TV for the full D-pad/inputs/apps remote); speakers get volume first and big. Fixed Open Google Home app falsely saying it isn't installed: Android 11+ package visibility hid the installed app, now declared in the manifest with launch fallbacks. Database unchanged: 9,751 remotes / 1,896 brands / 306,591 button codes.", 14, SUB, false), lp(-1, -2, 10));
         updates.addView(text("What's new in 7.28: diagnostics-first Hauser/Smart Tech round. The test wizard now always shows the effective IR output (Sending via: Built-in IR blaster / USB dongle / none, setting + carrier ranges) and the last send (protocol, address/command, carrier actually transmitted, pattern length, OK/failed) so 'sent but ignored' splits from 'never transmitted'. New Blaster self-test button (wizard, wizard end, Settings > IR output) sends a known-good Samsung TV Power code -- if a Samsung toggles or another phone's camera sees the LED flash, the blaster works and the code set is wrong. Smart Tech/Hauser tries reordered: CX-616 Kogan-type first, then Nevir, Vestel RC5, OK RC5, Schneider, Manta, Hyundai, then carrier variants of the top sets (NEC tries at 36/40kHz, RC5 tries at 38kHz -- full button sets, carrier honored everywhere incl. widgets). Smart Tech 18 sets, Hauser 98. Database: 9,751 remotes / 1,896 brands / 306,591 button codes. Share diagnostics now includes the effective-output line and last send.", 14, SUB, false), lp(-1, -2, 10));
         updates.addView(text("What's new in 7.27: CRITICAL IR output fix. A tester on an Honor 400 Pro (built-in blaster) got 'No supported USB IR dongle plugged in' -- a stale USB output setting was overriding the phone's own emitter. Auto now always prefers the built-in blaster and never uses USB while one is present, a stored USB setting with no dongle plugged in migrates back to Auto on launch, invalid output values reset to Auto, and Settings shows whether the built-in blaster is detected. Explicit USB still works when a dongle is actually plugged in. Includes 7.26 Hauser = Smart Tech sets. Database unchanged: 9,739 remotes / 1,896 brands / 306,073 button codes.", 14, SUB, false), lp(-1, -2, 10));
         updates.addView(text("What's new in 7.26: Hauser = Smart Tech. A tester found his Hauser 32 LE 650US (Android 11) answers to the Smart Tech brand in Honor Smart Remote, so Hauser try 1 is now the Smart Tech set (Express Luck shared-remote family: Nevir-type first, then CX-616/Kogan, OK RC5, Schneider, Vestel RC5, Manta, Hyundai), ahead of the previous 88 sets (92 total). Smart Tech also ships as its own brand with 12 TV sets. Database: 9,739 remotes / 1,896 brands / 306,073 button codes. Honest limit: no published Smart Tech codes exist, so these are shared-remote clones -- report which try number answers.",
@@ -4089,7 +4274,7 @@ public class MainActivity extends Activity {
                     .getPackageInfo(getPackageName(), 0).versionName;
             if (v != null && !v.isEmpty()) return v;
         } catch (Exception ignored) {}
-        return "7.29";
+        return "7.30";
     }
     String lastCheckedText() {
         long at = prefs.getLong("update_last_checked", 0);
@@ -8331,6 +8516,30 @@ tintSeek(temp, BLUE, BLUE);
                     cv.drawRoundRect(new RectF(cx-s*0.38f,cy-s*0.85f,cx+s*0.38f,cy-s*0.42f),s*0.14f,s*0.14f,p);
                     line(cv,cx-s,cy+s*0.12f,cx+s,cy+s*0.12f);
                     fill(); cv.drawCircle(cx,cy+s*0.12f,s*0.13f,p); break;
+                case "googlehome": {
+                    // Google Home house mark, drawn in its four
+                    // colors: blue roof-left, red roof-right,
+                    // yellow wall-left, green wall-right.
+                    float lw = Math.max(dp(3), s * 0.34f);
+                    p.setStyle(Paint.Style.STROKE);
+                    p.setStrokeWidth(lw);
+                    p.setStrokeCap(Paint.Cap.ROUND);
+                    p.setStrokeJoin(Paint.Join.ROUND);
+                    p.setColor(0xFF4285F4); // blue
+                    line(cv, cx - s * 0.88f, cy - s * 0.08f, cx,
+                            cy - s * 0.92f);
+                    p.setColor(0xFFEA4335); // red
+                    line(cv, cx, cy - s * 0.92f, cx + s * 0.88f,
+                            cy - s * 0.08f);
+                    p.setColor(0xFFFBBC04); // yellow
+                    line(cv, cx - s * 0.62f, cy - s * 0.34f,
+                            cx - s * 0.62f, cy + s * 0.88f);
+                    p.setColor(0xFF34A853); // green
+                    line(cv, cx + s * 0.62f, cy - s * 0.34f,
+                            cx + s * 0.62f, cy + s * 0.88f);
+                    line(cv, cx - s * 0.62f, cy + s * 0.88f,
+                            cx + s * 0.62f, cy + s * 0.88f);
+                    break; }
                 default: fill(); // spark
                     Path st=new Path();
                     st.moveTo(cx,cy-s); st.lineTo(cx+s*0.24f,cy-s*0.24f); st.lineTo(cx+s,cy);

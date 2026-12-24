@@ -7,7 +7,7 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * Google Home / Cast / Matter local-network helpers (v7.29).
+ * Google Home / Cast / Matter local-network helpers (v7.29, TV/speaker layout v7.30).
  *
  * Honest scope: there is no public "sign in to my Google Home account
  * and list/control everything" API a sideloaded app can just call.
@@ -181,7 +181,11 @@ public final class GoogleHomeProtocol {
                 || m.contains("smart display") || m.contains("nest display"))
             return "Smart display";
         if (m.contains("chromecast") || m.contains("google tv")
-                || m.contains("android tv") || m.contains("shield"))
+                || m.contains("android tv") || m.contains("shield")
+                || m.contains(" tv") || m.endsWith("tv")
+                || m.contains("2k") || m.contains("4k")
+                || m.contains("uhd") || m.contains("qled")
+                || m.contains("oled") || m.contains("led tv"))
             return "Cast TV / streamer";
         if (m.contains("nest mini") || m.contains("home mini")
                 || m.contains("nest audio") || m.contains("google home")
@@ -193,6 +197,24 @@ public final class GoogleHomeProtocol {
             if ((caps & 4) != 0) return "Speaker";
         } catch (Exception ignored) {}
         return "Cast device";
+    }
+
+    /** Layout category for a saved Google Home row: "tv", "speaker",
+     *  "group", "display", "matter" or "cast". Re-derives from
+     *  model/name so rows saved by older versions (e.g. a "2K TV"
+     *  named janda) still lay out as TVs, not speakers. */
+    public static String castCategory(String kind, String name,
+                                      String model, String detail) {
+        if (kind != null && kind.startsWith("matter")) return "matter";
+        String d = detail == null ? "" : detail;
+        String derived = castKind(name, model, "");
+        String use = "Cast device".equals(derived) && !d.isEmpty()
+                ? d : derived;
+        if (use.contains("TV") || use.contains("streamer")) return "tv";
+        if (use.contains("group")) return "group";
+        if (use.contains("display")) return "display";
+        if (use.contains("Speaker")) return "speaker";
+        return "cast";
     }
 
     // ---------- CastV2 wire format ----------

@@ -101,6 +101,25 @@ public class TestGoogleHome {
                 GoogleHomeProtocol.castKind("X", "", "5")));
         check("kind unknown", "Cast device".equals(
                 GoogleHomeProtocol.castKind("X", "", "")));
+        // v7.30: janda is a TV (model "2K TV"), not a speaker
+        check("kind 2K TV", "Cast TV / streamer".equals(
+                GoogleHomeProtocol.castKind("janda", "2K TV", "")));
+        check("category janda tv", "tv".equals(
+                GoogleHomeProtocol.castCategory("cast", "janda",
+                        "2K TV", "Cast TV / streamer")));
+        check("category old row tv by model", "tv".equals(
+                GoogleHomeProtocol.castCategory("cast", "janda",
+                        "2K TV", "Cast device")));
+        check("category speaker", "speaker".equals(
+                GoogleHomeProtocol.castCategory("cast",
+                        "Master Bedroom speaker", "Google Home",
+                        "Speaker")));
+        check("category group", "group".equals(
+                GoogleHomeProtocol.castCategory("cast", "Home group",
+                        "Google Cast Group", "Speaker group")));
+        check("category matter", "matter".equals(
+                GoogleHomeProtocol.castCategory("matterc", "Plug",
+                        "", "Ready to pair")));
 
         // mDNS: Cast with fn/md TXT
         byte[] cast = mdns("_googlecast._tcp.local", "Kitchen-abc123",

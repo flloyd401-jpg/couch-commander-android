@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.tookus.irremote" android:versionCode="72" android:versionName="7.29">
+    package="com.tookus.irremote" android:versionCode="73" android:versionName="7.30">
     <uses-sdk android:minSdkVersion="19" android:targetSdkVersion="34"/>
     <uses-permission android:name="android.permission.TRANSMIT_IR"/>
     <uses-permission android:name="android.permission.INTERNET"/>
@@ -12,6 +12,16 @@
          Couch Commander to install the update APK it downloaded
          (API 26+ per-app unknown-sources toggle; ignored before). -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+    <!-- Android 11+ package visibility: without this, querying /
+         launching the installed Google Home app returns null and it
+         looks uninstalled even when it is on the phone. -->
+    <queries>
+        <package android:name="com.google.android.apps.chromecast.app"/>
+        <intent>
+            <action android:name="android.intent.action.MAIN"/>
+            <category android:name="android.intent.category.LAUNCHER"/>
+        </intent>
+    </queries>
     <uses-feature android:name="android.hardware.consumerir" android:required="false"/>
     <uses-feature android:name="android.hardware.usb.host" android:required="false"/>
     <application android:label="Couch Commander" android:icon="@mipmap/ic_launcher"
