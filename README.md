@@ -28,6 +28,14 @@ grid, brand search, test-key wizard) with original code and artwork.
 - **All buttons** shows every button in the code set. Long-press a device on
   the home screen to rename/delete. Red power button on each home card blasts Power without opening the remote. Gear (top right) opens Settings: Light/Dark/OLED (true black, battery-saving on OLED screens)/System theme, full RGB accent color wheel (drag anywhere with live preview + clear selection marker; color commits app-wide when you lift your finger, brightness slider likewise, hex/RGB readout, preset quick picks, reset to default blue; auto contrast text), button size (Compact/Comfortable/Large), haptic feedback and button sound toggles — all saved and applied instantly.
 
+## TV screen grab (v7.15)
+Smart TV pads (and IR pads linked to a Smart TV) show a TV screen card:
+Fire TV / Android TV get a real ADB screenshot, LG webOS uses SSAP
+executeOneShot where the set allows it, Roku shows open app + playback
+state + app icon (retail Roku has no screenshot API), and Samsung shows
+an honest no-capture note (Tizen remote API has no capture call).
+Protected video may capture black.
+
 ## Database & protocols
 - Built-in (v3): 8,230 remotes / 1,669 brands / 468 TV brands from Flipper-IRDB (curated + IR_Plus + Pronto conversions) and probonopd/irdb (JP1). TV 1,846, Receiver 869, Cable Box 499, DVD 467, Projector 244, Light 210, AC 198, Fan 182, Soundbar 125, Blu-ray 116, Speaker 86, Heater 60, Streaming 47, Other 3,283. Gzipped asset ~2.7 MB.
   AC 161, Fan 161, Projector 126, Receiver 103, Cable Box 48, DVD 30,

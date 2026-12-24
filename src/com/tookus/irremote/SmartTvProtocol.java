@@ -356,6 +356,99 @@ public final class SmartTvProtocol {
         return m.find() ? m.group(1).replace("\\/", "/") : null;
     }
 
+    // ---------- TV screen grab / preview (v7.15) ----------
+    /** 2 = real screen image, 1 = what's-on info only, 0 = no capture.
+     *  Fire/Android: ADB screencap. LG: SSAP tv/executeOneShot returns
+     *  an imageUri (undocumented; some sets refuse). Roku ECP has no
+     *  screenshot on retail sets (developer installer only), so the
+     *  preview is active-app + media-player state + app icon. Samsung
+     *  Tizen remote API (8001/8002) has no capture call at all. */
+    public static int screenGrabSupport(String platform) {
+        if (platform == null) return 0;
+        switch (platform) {
+            case "firetv": case "androidtv": case "lg": return 2;
+            case "roku": return 1;
+            default: return 0;
+        }
+    }
+    /** Extract imageUri from an LG executeOneShot SSAP response. */
+    public static String parseLgImageUri(String json) {
+        if (json == null) return null;
+        Matcher m = Pattern.compile(
+                "\"imageUri\"\\s*:\\s*\"([^\"]+)\"").matcher(json);
+        if (!m.find()) return null;
+        String uri = m.group(1).replace("\\/", "/")
+                .replace("\\u0026", "&");
+        return uri.startsWith("http://") || uri.startsWith("https://")
+                ? uri : null;
+    }
+    /** Trim an ADB screencap stream to the PNG itself: some Fire OS
+     *  builds prepend log lines, and shell services can append a
+     *  trailing newline. Returns null when no PNG signature/IEND. */
+    public static byte[] extractPng(byte[] raw) {
+        if (raw == null || raw.length < 24) return null;
+        int start = -1;
+        for (int i = 0; i + 8 <= raw.length; i++) {
+            if ((raw[i] & 0xFF) == 0x89 && raw[i + 1] == 'P'
+                    && raw[i + 2] == 'N' && raw[i + 3] == 'G'
+                    && raw[i + 4] == 0x0D && raw[i + 5] == 0x0A
+                    && raw[i + 6] == 0x1A && raw[i + 7] == 0x0A) {
+                start = i; break;
+            }
+        }
+        if (start < 0) return null;
+        // IEND chunk: length 0, "IEND", CRC AE 42 60 82 (12 bytes).
+        for (int i = raw.length - 12; i >= start + 8; i--) {
+            if (raw[i] == 0 && raw[i + 1] == 0 && raw[i + 2] == 0
+                    && raw[i + 3] == 0 && raw[i + 4] == 'I'
+                    && raw[i + 5] == 'E' && raw[i + 6] == 'N'
+                    && raw[i + 7] == 'D'
+                    && (raw[i + 8] & 0xFF) == 0xAE
+                    && raw[i + 9] == 0x42 && raw[i + 10] == 0x60
+                    && (raw[i + 11] & 0xFF) == 0x82) {
+                byte[] out = new byte[i + 12 - start];
+                System.arraycopy(raw, start, out, 0, out.length);
+                return out;
+            }
+        }
+        return null;
+    }
+    /** Roku /query/media-player -> "state|positionMs|durationMs|live"
+     *  (empty fields when absent), or "" when unparseable. */
+    public static String rokuMediaPlayer(String xml) {
+        if (xml == null || !xml.contains("<player")) return "";
+        String state = "", pos = "", dur = "", live = "";
+        Matcher sm = Pattern.compile("<player\\b[^>]*\\bstate\\s*=\\s*\"([^\"]*)\"",
+                Pattern.CASE_INSENSITIVE).matcher(xml);
+        if (sm.find()) state = sm.group(1).trim();
+        Matcher pm = Pattern.compile("<position>([^<]*)</position>",
+                Pattern.CASE_INSENSITIVE).matcher(xml);
+        if (pm.find()) pos = pm.group(1).replaceAll("[^0-9]", "");
+        Matcher dm = Pattern.compile("<duration>([^<]*)</duration>",
+                Pattern.CASE_INSENSITIVE).matcher(xml);
+        if (dm.find()) dur = dm.group(1).replaceAll("[^0-9]", "");
+        Matcher lm = Pattern.compile("<is_live>([^<]*)</is_live>",
+                Pattern.CASE_INSENSITIVE).matcher(xml);
+        if (lm.find()) live = lm.group(1).trim();
+        if (state.isEmpty() && pos.isEmpty()) return "";
+        return state + "|" + pos + "|" + dur + "|" + live;
+    }
+    /** Human position/duration for the Roku preview, e.g. "12:34 / 45:00". */
+    public static String mediaClock(String posMs, String durMs) {
+        long p = parseLong(posMs), d = parseLong(durMs);
+        if (p < 0) return "";
+        return clock(p) + (d > 0 ? " / " + clock(d) : "");
+    }
+    private static long parseLong(String s) {
+        try { return s == null || s.isEmpty() ? -1 : Long.parseLong(s); }
+        catch (Exception e) { return -1; }
+    }
+    private static String clock(long ms) {
+        long s = ms / 1000, h = s / 3600, m = (s % 3600) / 60, sec = s % 60;
+        return h > 0 ? String.format(Locale.US, "%d:%02d:%02d", h, m, sec)
+                : String.format(Locale.US, "%d:%02d", m, sec);
+    }
+
     /** Can this platform type text from the phone keyboard? */
     public static boolean supportsTextEntry(String platform) {
         return !"samsung".equals(platform);

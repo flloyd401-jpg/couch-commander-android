@@ -123,6 +123,49 @@ public class TestSmartTv {
         check("net->ir none", SmartTvProtocol
                 .networkActionToIrFunction("bright50") == null);
 
+        // screen grab support (v7.15)
+        check("grab fire image", SmartTvProtocol.screenGrabSupport("firetv") == 2);
+        check("grab android image", SmartTvProtocol.screenGrabSupport("androidtv") == 2);
+        check("grab lg image", SmartTvProtocol.screenGrabSupport("lg") == 2);
+        check("grab roku info", SmartTvProtocol.screenGrabSupport("roku") == 1);
+        check("grab samsung none", SmartTvProtocol.screenGrabSupport("samsung") == 0);
+        check("grab null none", SmartTvProtocol.screenGrabSupport(null) == 0);
+        check("lg imageUri", "http://192.168.1.9:3000/cap.jpg?a=1&b=2".equals(
+                SmartTvProtocol.parseLgImageUri(
+                    "{\"payload\":{\"returnValue\":true,\"imageUri\":"
+                    + "\"http:\\/\\/192.168.1.9:3000\\/cap.jpg?a=1\\u0026b=2\"}}")));
+        check("lg imageUri missing", SmartTvProtocol.parseLgImageUri(
+                "{\"payload\":{\"returnValue\":false}}") == null);
+        check("lg imageUri junk", SmartTvProtocol.parseLgImageUri(
+                "{\"imageUri\":\"file:///tmp/x.png\"}") == null);
+        byte[] pngCore = {(byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A,
+                1, 2, 3, 4, 0, 0, 0, 0, 'I', 'E', 'N', 'D',
+                (byte) 0xAE, 0x42, 0x60, (byte) 0x82};
+        byte[] noisy = new byte[pngCore.length + 5];
+        noisy[0] = 'l'; noisy[1] = 'o'; noisy[2] = 'g'; noisy[3] = '\n';
+        System.arraycopy(pngCore, 0, noisy, 4, pngCore.length);
+        noisy[noisy.length - 1] = '\n';
+        byte[] trimmed = SmartTvProtocol.extractPng(noisy);
+        check("png trim", trimmed != null && trimmed.length == pngCore.length
+                && (trimmed[0] & 0xFF) == 0x89);
+        check("png none", SmartTvProtocol.extractPng(
+                "error: closed".getBytes()) == null);
+        check("png truncated", SmartTvProtocol.extractPng(
+                new byte[]{(byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A,
+                        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}) == null);
+        check("roku media", "play|754000|2700000|false".equals(
+                SmartTvProtocol.rokuMediaPlayer(
+                    "<player error=\"false\" state=\"play\">"
+                    + "<position>754000 ms</position>"
+                    + "<duration>2700000 ms</duration>"
+                    + "<is_live>false</is_live></player>")));
+        check("roku media empty", "".equals(
+                SmartTvProtocol.rokuMediaPlayer("<active-app/>")));
+        check("media clock", "12:34 / 45:00".equals(
+                SmartTvProtocol.mediaClock("754000", "2700000")));
+        check("media clock hour", "1:02:03".equals(
+                SmartTvProtocol.mediaClock("3723000", "")));
+
         System.out.println("TestSmartTv: " + pass + " pass, " + fail + " fail");
         if (fail > 0) System.exit(1);
     }

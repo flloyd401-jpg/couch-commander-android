@@ -9,6 +9,8 @@ import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.media.AudioManager;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.LinearGradient;
@@ -3438,7 +3440,7 @@ public class MainActivity extends Activity {
                     .getPackageInfo(getPackageName(), 0).versionName;
             if (v != null && !v.isEmpty()) return v;
         } catch (Exception ignored) {}
-        return "7.14";
+        return "7.15";
     }
     String lastCheckedText() {
         long at = prefs.getLong("update_last_checked", 0);
@@ -4843,6 +4845,10 @@ public class MainActivity extends Activity {
         l.addView(padHead);
         l.addView(text(type + "  •  " + r.optString("brand") + " " + r.optString("model"), 14, SUB, false), lp(-1, -2, 4));
         addLinkBanner(l, idx, r);
+        // Linked smart TV: screen grab from the IR pad too (tap to
+        // grab, so opening the pad never triggers an ADB prompt).
+        if (hasNetLink(r) && linkTargetLight(r) == null)
+            addScreenGrabCard(l, linkedSmart(r), false);
         // top row power / input / mute
         LinearLayout top = row();
         IconView power = iconPadBtn(r, "Power", "power", "Power", RED, Color.WHITE);
@@ -5314,6 +5320,47 @@ public class MainActivity extends Activity {
         }
         conn.disconnect();
         return res;
+    }
+    /** Binary GET for TV screen grabs / app icons (v7.15), capped so a
+     *  misbehaving TV can't OOM the phone. LG imageUri may be https
+     *  with the TV's self-signed cert; the caller pins the host to the
+     *  paired TV's IP before calling. */
+    byte[] httpBytes(String url) throws Exception {
+        HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+        Compat.enableTls12(conn);
+        if (conn instanceof javax.net.ssl.HttpsURLConnection) {
+            javax.net.ssl.SSLContext ctx =
+                    javax.net.ssl.SSLContext.getInstance("TLS");
+            ctx.init(null, new javax.net.ssl.TrustManager[]{
+                    new javax.net.ssl.X509TrustManager() {
+                public void checkClientTrusted(
+                        java.security.cert.X509Certificate[] c, String a) {}
+                public void checkServerTrusted(
+                        java.security.cert.X509Certificate[] c, String a) {}
+                public java.security.cert.X509Certificate[] getAcceptedIssuers() {
+                    return new java.security.cert.X509Certificate[0];
+                }
+            }}, new java.security.SecureRandom());
+            javax.net.ssl.HttpsURLConnection https =
+                    (javax.net.ssl.HttpsURLConnection) conn;
+            https.setSSLSocketFactory(
+                    Compat.tls12Factory(ctx.getSocketFactory()));
+            https.setHostnameVerifier((host, session) -> true);
+        }
+        conn.setConnectTimeout(6000); conn.setReadTimeout(15000);
+        int code = conn.getResponseCode();
+        if (code >= 400) { conn.disconnect(); throw new Exception(
+                "TV image request failed (" + code + ")"); }
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        try (InputStream in = conn.getInputStream()) {
+            byte[] buf = new byte[16384]; int n;
+            while ((n = in.read(buf)) > 0) {
+                bos.write(buf, 0, n);
+                if (bos.size() > 16 * 1024 * 1024) throw new Exception(
+                        "TV image too large");
+            }
+        } finally { conn.disconnect(); }
+        return bos.toByteArray();
     }
     void udpSend(String ip, int port, byte[] data) throws Exception {
         try (DatagramSocket sock = new DatagramSocket()) {
@@ -7915,6 +7962,206 @@ tintSeek(temp, BLUE, BLUE);
         l.addView(row, lp(-1, -2, 14));
     }
 
+    // ---------- TV screen grab / preview (v7.15) ----------
+    /** Card at the top of a TV pad showing what's on the TV screen.
+     *  Fire/Android: real ADB screencap PNG. LG: SSAP executeOneShot
+     *  image. Roku: no retail screenshot API, so active app + playback
+     *  state + app icon instead. Samsung: honest no-capture note.
+     *  auto=true grabs once when the pad opens (Smart TV pad); the
+     *  linked-IR pad waits for a tap so opening it never prompts. */
+    void addScreenGrabCard(LinearLayout l, JSONObject smart, boolean auto) {
+        if (smart == null) return;
+        String platform = smart.optString("platform");
+        int support = SmartTvProtocol.screenGrabSupport(platform);
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(round(CARD, 24));
+        card.setPadding(dp(18), dp(16), dp(18), dp(16));
+        card.addView(text(support == 1 ? "What's on" : "TV screen",
+                17, INK, true));
+        final TextView status = text(
+                support == 2 ? "See what's on the TV right now."
+                : support == 1 ? "Roku doesn't allow screenshots, so this "
+                        + "shows the open app and playback state."
+                : "Samsung TVs don't offer a screen-capture API to "
+                        + "remote apps, so there's no preview for this TV.",
+                13, SUB, false);
+        card.addView(status, lp(-1, -2, 4));
+        if (support == 0) { l.addView(card, lp(-1, -2, 18)); return; }
+        final ImageView img = new ImageView(this);
+        img.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        img.setBackground(round(CHIP, 16));
+        img.setContentDescription("TV screen preview");
+        card.addView(img, lp(-1, dp(190), 12));
+        final Bitmap[] held = new Bitmap[1];
+        img.setOnClickListener(v -> {
+            if (held[0] == null) return;
+            ImageView big = new ImageView(this);
+            big.setImageBitmap(held[0]);
+            big.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            big.setBackgroundColor(Color.BLACK);
+            AlertDialog d = themedDialog().setView(big)
+                    .setPositiveButton("Close", null).create();
+            d.setOnShowListener(dd -> styleOledDialog(d));
+            d.show();
+        });
+        final Button grab = btn(support == 1 ? "Check what's on"
+                : "Grab screen", BLUE, onAccent(), 99);
+        grab.setOnClickListener(v -> runScreenGrab(smart, img, status,
+                grab, held));
+        card.addView(grab, lp(-1, dp(50), 12));
+        l.addView(card, lp(-1, -2, 18));
+        if (auto) ui.postDelayed(() -> {
+            if (!activityGone()) runScreenGrab(smart, img, status,
+                    grab, held);
+        }, 500);
+    }
+    void runScreenGrab(JSONObject smart, ImageView img, TextView status,
+                       Button grab, Bitmap[] held) {
+        if (!grab.isEnabled()) return;
+        grab.setEnabled(false);
+        String platform = smart.optString("platform");
+        grab.setText(SmartTvProtocol.screenGrabSupport(platform) == 1
+                ? "Checking…" : "Grabbing…");
+        bg(() -> {
+            Bitmap bmp = null; String note = null, err = null;
+            try {
+                Object[] res = screenGrabBlocking(smart);
+                bmp = (Bitmap) res[0]; note = (String) res[1];
+            } catch (Exception e) {
+                err = e.getMessage() == null ? "TV didn't answer"
+                        : e.getMessage();
+            }
+            final Bitmap fb = bmp; final String fn = note, fe = err;
+            onUi(() -> {
+                grab.setEnabled(true);
+                grab.setText(SmartTvProtocol.screenGrabSupport(platform) == 1
+                        ? "Check again" : "Refresh grab");
+                if (fe != null) {
+                    status.setText("Couldn't grab: " + fe);
+                    return;
+                }
+                if (fb != null) { held[0] = fb; img.setImageBitmap(fb); }
+                status.setText(fn == null ? "" : fn);
+            });
+        });
+    }
+    /** Returns {Bitmap or null, status note}. Blocking; bg thread. */
+    Object[] screenGrabBlocking(JSONObject smart) throws Exception {
+        String platform = smart.optString("platform");
+        String ip = smart.optString("ip");
+        switch (platform) {
+            case "firetv": case "androidtv": {
+                byte[] png = null;
+                try {
+                    png = SmartTvProtocol.extractPng(
+                            adbExecBytes(ip, "screencap -p"));
+                } catch (Exception ignored) {}
+                if (png == null) png = SmartTvProtocol.extractPng(
+                        adbShellBytes(ip, "screencap -p"));
+                if (png == null) throw new Exception(
+                        "TV returned no image — is it on? Protected "
+                        + "video can also block capture");
+                Bitmap bmp = decodePreview(png);
+                if (bmp == null) throw new Exception(
+                        "TV image couldn't be read");
+                return new Object[]{bmp, "Grabbed just now — tap the "
+                        + "image to enlarge. Protected video may show "
+                        + "black."};
+            }
+            case "lg": {
+                String key = loadSecret("tv_" + smart.optString("id"));
+                String uri = null; Exception last = null;
+                String[] payloads = {
+                    "{\"method\":\"DISPLAY\",\"format\":\"JPG\","
+                            + "\"width\":960,\"height\":540}",
+                    "{}",
+                    "{\"method\":\"SCREEN_WITH_SOURCE_VIDEO\","
+                            + "\"format\":\"JPG\"}"};
+                for (String p : payloads) {
+                    try {
+                        String resp = lgRequestBody(ip, key,
+                                "ssap://tv/executeOneShot", p);
+                        uri = SmartTvProtocol.parseLgImageUri(resp);
+                        if (uri != null) break;
+                    } catch (Exception e) { last = e; }
+                }
+                if (uri == null) throw new Exception(last != null
+                        ? "this LG refused screen capture (some models "
+                                + "do) — " + last.getMessage()
+                        : "this LG refused screen capture (some models do)");
+                // Pin the fetch to the paired TV, whatever host the
+                // TV put in the URI.
+                URL u = new URL(uri);
+                String pinned = u.getProtocol() + "://" + ip
+                        + (u.getPort() > 0 ? ":" + u.getPort() : "")
+                        + u.getFile();
+                Bitmap bmp = decodePreview(httpBytes(pinned));
+                if (bmp == null) throw new Exception(
+                        "TV image couldn't be read");
+                return new Object[]{bmp, "Grabbed just now — tap the "
+                        + "image to enlarge. Protected video may show "
+                        + "black."};
+            }
+            case "roku": {
+                HttpRes appRes = http("GET", "http://" + ip
+                        + ":8060/query/active-app", null, null);
+                if (appRes.code >= 400) throw new Exception(
+                        "Roku rejected the query (" + appRes.code
+                        + ") — enable Control by mobile apps");
+                String parsed = SmartTvProtocol.rokuActiveApp(appRes.body);
+                String[] parts = parsed.split("\\|", -1);
+                String appId = parts.length > 0 ? parts[0].trim() : "";
+                String appName = parts.length > 1 ? parts[1].trim() : "";
+                boolean saver = SmartTvProtocol.rokuScreensaver(parsed);
+                StringBuilder note = new StringBuilder();
+                note.append(saver ? "Screensaver"
+                        : appName.isEmpty() ? "Home screen" : appName);
+                try {
+                    HttpRes mp = http("GET", "http://" + ip
+                            + ":8060/query/media-player", null, null);
+                    String[] m = SmartTvProtocol.rokuMediaPlayer(mp.body)
+                            .split("\\|", -1);
+                    if (m.length >= 4 && !m[0].isEmpty()) {
+                        String state = m[0].equals("play") ? "playing"
+                                : m[0].equals("pause") ? "paused" : m[0];
+                        note.append("  •  ").append(state);
+                        String clk = SmartTvProtocol.mediaClock(m[1], m[2]);
+                        if (!clk.isEmpty()) note.append("  •  ").append(clk);
+                        if ("true".equals(m[3])) note.append("  •  live");
+                    }
+                } catch (Exception ignored) {}
+                note.append("\nRoku doesn't allow screenshots — app and "
+                        + "playback info only.");
+                Bitmap bmp = null;
+                if (!appId.isEmpty()) {
+                    try {
+                        bmp = decodePreview(httpBytes("http://" + ip
+                                + ":8060/query/icon/"
+                                + URLEncoder.encode(appId, "UTF-8")));
+                    } catch (Exception ignored) {}
+                }
+                return new Object[]{bmp, note.toString()};
+            }
+            default:
+                throw new Exception("no screen capture for this TV");
+        }
+    }
+    /** Decode a TV image downsampled to preview size (a 4K PNG at
+     *  full size can OOM older phones). */
+    Bitmap decodePreview(byte[] data) {
+        if (data == null || data.length == 0) return null;
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        BitmapFactory.decodeByteArray(data, 0, data.length, bounds);
+        if (bounds.outWidth <= 0) return null;
+        BitmapFactory.Options opts = new BitmapFactory.Options();
+        int sample = 1;
+        while (bounds.outWidth / (sample * 2) >= 1280) sample *= 2;
+        opts.inSampleSize = sample;
+        return BitmapFactory.decodeByteArray(data, 0, data.length, opts);
+    }
+
     void showSmartTvPad(int idx) {
         backAction = this::showHome;
         JSONObject r = saved.get(idx);
@@ -7944,6 +8191,7 @@ tintSeek(temp, BLUE, BLUE);
                 + (smart != null ? smart.optString("ip") : "") + "  •  checking…",
                 14, SUB, false);
         l.addView(connStatus, lp(-1, -2, 4));
+        addScreenGrabCard(l, smart, true);
         // top row power / input / mute
         LinearLayout top = row();
         IconView power = new IconView(this, "power", Color.WHITE, RED, 99, "Power");
@@ -10001,7 +10249,37 @@ tintSeek(temp, BLUE, BLUE);
             throw e;
         }
     }
-    String adbShellOnce(String ip, String command, boolean reused) throws Exception {
+    /** Binary ADB shell (v7.15 screen grab): same session/auth as
+     *  adbShell, but payload bytes are kept raw. */
+    synchronized byte[] adbShellBytes(String ip, String command)
+            throws Exception {
+        return adbBytesWithRetry(ip, "shell:" + command);
+    }
+    /** ADB exec service: raw stdout with no shell in between, the
+     *  binary-safe path for screencap (adb exec-out equivalent). */
+    synchronized byte[] adbExecBytes(String ip, String command)
+            throws Exception {
+        return adbBytesWithRetry(ip, "exec:" + command);
+    }
+    byte[] adbBytesWithRetry(String ip, String openTarget)
+            throws Exception {
+        boolean reused = adbSock != null && ip.equals(adbSockIp)
+                && adbSock.isConnected() && !adbSock.isClosed();
+        try {
+            return adbExecOnce(ip, openTarget, reused);
+        } catch (Exception e) {
+            adbCloseCached();
+            if (reused) return adbExecOnce(ip, openTarget, false);
+            throw e;
+        }
+    }
+    String adbShellOnce(String ip, String command, boolean reused)
+            throws Exception {
+        return new String(adbExecOnce(ip, "shell:" + command, reused),
+                StandardCharsets.UTF_8);
+    }
+    byte[] adbExecOnce(String ip, String openTarget, boolean reused)
+            throws Exception {
         if (!reused) {
             adbAuthStepsClear(ip);
             java.security.KeyPair kp = adbKeyPair();
@@ -10092,9 +10370,9 @@ tintSeek(temp, BLUE, BLUE);
         }
         int localId = adbLocalId++;
         adbOut.write(StreamingProtocol.adbPacket(StreamingProtocol.ADB_OPEN, localId, 0,
-                ("shell:" + command + "\0").getBytes(StandardCharsets.UTF_8)));
+                (openTarget + "\0").getBytes(StandardCharsets.UTF_8)));
         adbOut.flush();
-        StringBuilder output = new StringBuilder();
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
         int remoteId = 0;
         while (true) {
             Object[] msg = adbRead(adbIn);
@@ -10102,13 +10380,15 @@ tintSeek(temp, BLUE, BLUE);
             byte[] payload = (byte[]) msg[3];
             if (cmd == StreamingProtocol.ADB_OKAY) remoteId = arg0;
             else if (cmd == StreamingProtocol.ADB_WRTE) {
-                output.append(new String(payload, StandardCharsets.UTF_8));
+                output.write(payload, 0, payload.length);
+                if (output.size() > 16 * 1024 * 1024)
+                    throw new Exception("ADB reply too large");
                 adbOut.write(StreamingProtocol.adbPacket(
                         StreamingProtocol.ADB_OKAY, localId, remoteId, null));
                 adbOut.flush();
             } else if (cmd == StreamingProtocol.ADB_CLSE) break;
         }
-        return output.toString();
+        return output.toByteArray();
     }
     /** Signature-only ADB shell for power probes: reuses the live
      *  session, else connects and signs ONCE. A second AUTH token
