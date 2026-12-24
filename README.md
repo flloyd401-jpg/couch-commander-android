@@ -384,3 +384,13 @@ green/red, from the last toggle -
 that flips on every successful Power blast (home, pad, room, or
 widget; shared widget_state_ pref). Settings > Power state check
 shows the last probe result per device for diagnosis.
+
+## Network link (v7.6)
+An IR TV that is also a smart TV can link to its network
+counterpart: hold the device > Link network device, use the pad
+banner, or accept the home suggestion card. Saved Smart TVs/lights
+are scored best-match first (name/room/brand-platform, LinkProtocol,
+tests tools/TestLink.java); the link screen auto-scans Wi-Fi on open
+and ranks discovered TVs, with manual IP/platform as fallback.
+Linked cards fetch power state from the network only (controls stay
+IR), the pad offers Open network pad, and streaming uses the link.

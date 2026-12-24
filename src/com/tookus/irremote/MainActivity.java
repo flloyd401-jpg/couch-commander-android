@@ -565,6 +565,13 @@ public class MainActivity extends Activity {
         // persisted assumed state (shared with widgets via the same
         // widget_state_ pref), so home/pad/room/widget stay in sync.
         if (ok && "Power".equals(function) && saved.contains(remote)
+                && !"Smart TV".equals(remote.optString("type"))
+                && hasNetLink(remote)) {
+            // Linked: state comes from the network only. Show
+            // Checking, then re-probe once the TV settles.
+            setPowerState(devKey(remote), -1);
+            ui.postDelayed(() -> refreshPowerStates(false), 2500);
+        } else if (ok && "Power".equals(function) && saved.contains(remote)
                 && !"Smart TV".equals(remote.optString("type"))) {
             String key = devKey(remote);
             boolean now = !irAssumedOn(key);
@@ -1321,6 +1328,139 @@ public class MainActivity extends Activity {
     }
     String devKey(JSONObject r) { return RoomsProtocol.memberKey("dev", r.optString("ccId")); }
     String lightKey(JSONObject r) { return RoomsProtocol.memberKey("light", r.optString("ccId")); }
+
+    // ---------- Network link (v7.6): IR device <-> Smart TV/light ----------
+    // An IR TV (Livingroom TCL, Lucas's Insignia...) can link to its
+    // network counterpart: controls stay IR, but home power state is
+    // fetched from the network only. Link forms, in priority order:
+    //  netLink {kind:"dev"|"light", ccId, name, platform, ip, smartId}
+    //    -> an existing saved Smart TV / smart light (snapshot fields
+    //       keep probing working if that card is later deleted)
+    //  smart {id, platform, ip...} embedded by Link smart TV/streaming.
+    JSONObject netLink(JSONObject r) {
+        return r == null ? null : r.optJSONObject("netLink");
+    }
+    boolean hasNetLink(JSONObject r) {
+        if (r == null || "Smart TV".equals(r.optString("type"))) return false;
+        JSONObject nl = netLink(r);
+        if (nl != null && !nl.optString("ccId").isEmpty()) return true;
+        JSONObject sm = r.optJSONObject("smart");
+        return sm != null && !sm.optString("ip").isEmpty();
+    }
+    JSONObject linkTargetDev(JSONObject r) {
+        JSONObject nl = netLink(r);
+        if (nl == null || !"dev".equals(nl.optString("kind"))) return null;
+        for (JSONObject d : saved)
+            if (nl.optString("ccId").equals(d.optString("ccId"))) return d;
+        return null;
+    }
+    JSONObject linkTargetLight(JSONObject r) {
+        JSONObject nl = netLink(r);
+        if (nl == null || !"light".equals(nl.optString("kind"))) return null;
+        for (JSONObject d : lights)
+            if (nl.optString("ccId").equals(d.optString("ccId"))) return d;
+        return null;
+    }
+    /** Smart object to probe/control for a linked IR device. */
+    JSONObject linkedSmart(JSONObject r) {
+        JSONObject t = linkTargetDev(r);
+        if (t != null && t.optJSONObject("smart") != null)
+            return t.optJSONObject("smart");
+        JSONObject nl = netLink(r);
+        if (nl != null && !nl.optString("ip").isEmpty()) {
+            try {
+                JSONObject sm = new JSONObject();
+                sm.put("id", nl.optString("smartId"));
+                sm.put("platform", nl.optString("platform"));
+                sm.put("ip", nl.optString("ip"));
+                return sm;
+            } catch (Exception ignored) {}
+        }
+        return r == null ? null : r.optJSONObject("smart");
+    }
+    String linkLabel(JSONObject r) {
+        JSONObject t = linkTargetDev(r);
+        if (t != null) return t.optString("name");
+        JSONObject lt = linkTargetLight(r);
+        if (lt != null) return lt.optString("name");
+        JSONObject nl = netLink(r);
+        if (nl != null && !nl.optString("name").isEmpty())
+            return nl.optString("name");
+        JSONObject sm = r == null ? null : r.optJSONObject("smart");
+        if (sm != null && !sm.optString("ip").isEmpty())
+            return LinkProtocol.platformLabel(sm.optString("platform"))
+                    + " " + sm.optString("ip");
+        return "";
+    }
+    String linkTargetKey(JSONObject r) {
+        JSONObject t = linkTargetDev(r);
+        if (t != null) return devKey(t);
+        JSONObject lt = linkTargetLight(r);
+        if (lt != null) return lightKey(lt);
+        return null;
+    }
+    List<String> roomNamesOf(String memberKey) {
+        List<String> out = new ArrayList<>();
+        for (JSONObject room : rooms)
+            if (roomMembers(room).contains(memberKey))
+                out.add(room.optString("name"));
+        return out;
+    }
+    /** Existing Smart TVs/lights scored as link candidates, best first.
+     *  Rows: {score, kind, index, reasons}. */
+    List<Object[]> linkCandidates(JSONObject r) {
+        List<Object[]> out = new ArrayList<>();
+        List<String> myRooms = roomNamesOf(devKey(r));
+        for (int i = 0; i < saved.size(); i++) {
+            JSONObject d = saved.get(i);
+            if (d == r || !"Smart TV".equals(d.optString("type"))) continue;
+            JSONObject sm = d.optJSONObject("smart");
+            List<String> why = new ArrayList<>();
+            int sc = LinkProtocol.score(r.optString("name"),
+                    r.optString("brand"), r.optString("model"),
+                    r.optString("type"), myRooms, d.optString("name"),
+                    d.optString("brand"),
+                    sm == null ? "" : sm.optString("platform"), false,
+                    roomNamesOf(devKey(d)), why);
+            out.add(new Object[]{sc, "dev", i, String.join(", ", why)});
+        }
+        for (int i = 0; i < lights.size(); i++) {
+            JSONObject d = lights.get(i);
+            List<String> why = new ArrayList<>();
+            int sc = LinkProtocol.score(r.optString("name"),
+                    r.optString("brand"), r.optString("model"),
+                    r.optString("type"), myRooms, d.optString("name"),
+                    d.optString("brand"), "", true,
+                    roomNamesOf(lightKey(d)), why);
+            out.add(new Object[]{sc, "light", i, String.join(", ", why)});
+        }
+        Collections.sort(out, (x, y) -> (Integer) y[0] - (Integer) x[0]);
+        return out;
+    }
+    void setNetLink(JSONObject r, String kind, JSONObject target) {
+        try {
+            JSONObject nl = new JSONObject();
+            nl.put("kind", kind);
+            nl.put("ccId", target.optString("ccId"));
+            nl.put("name", target.optString("name"));
+            JSONObject sm = target.optJSONObject("smart");
+            if (sm != null) {
+                nl.put("platform", sm.optString("platform"));
+                nl.put("ip", sm.optString("ip"));
+                nl.put("smartId", sm.optString("id"));
+            } else if ("light".equals(kind)) {
+                nl.put("platform", target.optString("brand"));
+                nl.put("ip", target.optString("ip"));
+            }
+            r.put("netLink", nl);
+        } catch (Exception ignored) {}
+        persistSaved();
+    }
+    void clearNetLink(JSONObject r) {
+        r.remove("netLink");
+        r.remove("smart");
+        persistSaved();
+    }
     java.util.Set<String> existingMemberKeys() {
         java.util.Set<String> keys = new java.util.HashSet<>();
         for (JSONObject r : saved) keys.add(devKey(r));
@@ -1756,6 +1896,11 @@ public class MainActivity extends Activity {
                 boolean knownOn = cur != null && cur >= 0 ? cur == 1
                         : smart == null || smart.optBoolean("on", true);
                 if (knownOn != turnOn) { smartTvPower(idx, null); delay = 1400; }
+            } else if (hasFunction(r, "Power") && hasNetLink(r)) {
+                Integer cur = powerStateCache.get(devKey(r));
+                // Linked: network answer decides; unknown -> toggle.
+                if (cur == null || cur < 0 || (cur == 1) != turnOn)
+                    send(r, "Power");
             } else if (hasFunction(r, "Power")
                     && irAssumedOn(devKey(r)) != turnOn) {
                 send(r, "Power"); // only toggle IR if state differs
@@ -1805,7 +1950,8 @@ public class MainActivity extends Activity {
         String baseMeta = isSmartTv
                 ? "Smart TV  •  " + r.optString("brand")
                     + (smartObj != null ? "  •  " + smartObj.optString("ip") : "")
-                : r.optString("type") + "  •  " + r.optString("brand");
+                : r.optString("type") + "  •  " + r.optString("brand")
+                    + (hasNetLink(r) ? "  •  linked: " + linkLabel(r) : "");
         TextView metaView = text(baseMeta, 14, SUB, false);
         mid.addView(metaView);
         mid.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
@@ -2276,6 +2422,7 @@ public class MainActivity extends Activity {
             rp.topMargin = dp(10); refreshStates.setLayoutParams(rp);
             l.addView(refreshStates);
         }
+        addLinkSuggestion(l);
         if (!saved.isEmpty() || !lights.isEmpty() || !rooms.isEmpty())
             l.addView(roomSelector());
         if (!hasIr()) {
@@ -2393,7 +2540,8 @@ public class MainActivity extends Activity {
         // the only state ever shown, fetched immediately by
         // refreshPowerStates() right after home is built.
         // IR: plain On/Off from the last toggle, shown instantly.
-        boolean smart = light || "Smart TV".equals(obj.optString("type"));
+        boolean smart = light || "Smart TV".equals(obj.optString("type"))
+                || hasNetLink(obj);
         if (smart) {
             Integer cur = powerStateCache.get(key);
             if (cur == null || cur < 0) powerStateCache.put(key, -1);
@@ -2447,7 +2595,8 @@ public class MainActivity extends Activity {
                 new java.util.concurrent.atomic.AtomicInteger(0);
         List<PowerBinding> smart = new ArrayList<>();
         for (PowerBinding b : new ArrayList<>(powerBindings)) {
-            if (!b.light && !"Smart TV".equals(b.obj.optString("type"))) {
+            if (!b.light && !"Smart TV".equals(b.obj.optString("type"))
+                    && !hasNetLink(b.obj)) {
                 // IR: last-toggle On/Off, applied instantly, no probe.
                 setPowerState(b.key, irAssumedOn(b.key) ? 1 : 0);
                 if (!powerProbeDebug.containsKey(b.key))
@@ -2474,8 +2623,7 @@ public class MainActivity extends Activity {
                         if (gen != powerProbeGen) return;
                     }
                     try {
-                        st = fb.light ? probeLightPower(fb.obj, fb.key)
-                                : probeTvPower(fb.obj.optJSONObject("smart"), fb.key);
+                        st = probeBindingPower(fb);
                     } catch (Exception e) {
                         powerProbeDebug.put(fb.key, "probe error: " + e);
                     }
@@ -2487,6 +2635,9 @@ public class MainActivity extends Activity {
                 onUi(() -> {
                     if (gen != powerProbeGen) return;
                     setPowerState(fb.key, fst); // per-device, as it answers
+                    String tk = fb.light ? null : linkTargetKey(fb.obj);
+                    if (tk != null && !tk.equals(fb.key))
+                        setPowerState(tk, fst); // linked pair stays in sync
                     if (manual && remaining.decrementAndGet() == 0)
                         toast("Power check: " + onCount.get() + " on, "
                                 + offCount.get() + " off, " + noReply.get()
@@ -2498,6 +2649,25 @@ public class MainActivity extends Activity {
     String powerDebugLine(String key, String name) {
         String d = powerProbeDebug.get(key);
         return name + ": " + (d == null ? "not checked yet" : d);
+    }
+    /** Probe one home card: light, Smart TV, or IR device linked to a
+     *  network counterpart (state from the network only). */
+    Integer probeBindingPower(PowerBinding b) {
+        if (b.light) return probeLightPower(b.obj, b.key);
+        if ("Smart TV".equals(b.obj.optString("type")))
+            return probeTvPower(b.obj.optJSONObject("smart"), b.key);
+        JSONObject lt = linkTargetLight(b.obj);
+        if (lt != null) {
+            Integer st = probeLightPower(lt, b.key);
+            powerProbeDebug.put(b.key, "linked light " + lt.optString("name")
+                    + ": " + powerProbeDebug.get(b.key));
+            return st;
+        }
+        JSONObject sm = linkedSmart(b.obj);
+        Integer st = probeTvPower(sm, b.key);
+        powerProbeDebug.put(b.key, "linked " + linkLabel(b.obj)
+                + ": " + powerProbeDebug.get(b.key));
+        return st;
     }
     Integer probeLightPower(JSONObject r, String key) {
         SmartLightProtocol.State s = null;
@@ -3773,23 +3943,35 @@ public class MainActivity extends Activity {
     void deviceOptions(int idx, Runnable afterChange) {
         if (idx < 0 || idx >= saved.size()) return;
         JSONObject r = saved.get(idx);
-        String[] labels = {"Rename", "Rooms…", "Move up", "Move down", "Delete"};
+        boolean irDev = !"Smart TV".equals(r.optString("type"));
+        List<String> labelList = new ArrayList<>(Arrays.asList(
+                "Rename", "Rooms…"));
+        if (irDev) labelList.add(hasNetLink(r)
+                ? "Network link: " + linkLabel(r) + "…"
+                : "Link network device…");
+        labelList.addAll(Arrays.asList("Move up", "Move down", "Delete"));
+        String[] labels = labelList.toArray(new String[0]);
         ArrayAdapter<String> options = new ArrayAdapter<String>(this,
                 android.R.layout.simple_list_item_1, labels) {
             @Override public View getView(int pos, View convert, ViewGroup parent) {
                 TextView row = (TextView) super.getView(pos, convert, parent);
-                row.setTextColor(pos == 4 ? RED : INK);
+                row.setTextColor(pos == labels.length - 1 ? RED : INK);
                 row.setTextSize(17);
                 return row;
             }
         };
         AlertDialog dialog = themedDialog().setTitle(r.optString("name"))
             .setAdapter(options, (d, w) -> {
-                if (w == 0) renameDevice(idx, afterChange);
-                else if (w == 1) assignToRooms(devKey(r), r.optString("name"));
-                else if (w == 2 || w == 3) {
-                    if (!moveInView(saved, idx, w == 2 ? -1 : 1, false))
-                        toast(w == 2 ? "Already at the top" : "Already at the bottom");
+                String pick = labels[w];
+                if (pick.equals("Rename")) renameDevice(idx, afterChange);
+                else if (pick.equals("Rooms…"))
+                    assignToRooms(devKey(r), r.optString("name"));
+                else if (pick.startsWith("Link network")
+                        || pick.startsWith("Network link"))
+                    showLinkNetwork(idx);
+                else if (pick.equals("Move up") || pick.equals("Move down")) {
+                    if (!moveInView(saved, idx, pick.equals("Move up") ? -1 : 1, false))
+                        toast(pick.equals("Move up") ? "Already at the top" : "Already at the bottom");
                     else { persistSaved(); toast("Moved " + r.optString("name")); }
                     if (afterChange != null) afterChange.run();
                 }
@@ -4437,6 +4619,7 @@ public class MainActivity extends Activity {
         padHead.addView(pencil);
         l.addView(padHead);
         l.addView(text(type + "  •  " + r.optString("brand") + " " + r.optString("model"), 14, SUB, false), lp(-1, -2, 4));
+        addLinkBanner(l, idx, r);
         // top row power / input / mute
         LinearLayout top = row();
         IconView power = iconPadBtn(r, "Power", "power", "Power", RED, Color.WHITE);
@@ -7923,7 +8106,7 @@ tintSeek(temp, BLUE, BLUE);
 
     // ================= Streaming: launch + search on smart TVs =================
     void addStreamingSection(LinearLayout l, int idx, JSONObject r) {
-        JSONObject smart = r.optJSONObject("smart");
+        JSONObject smart = linkedSmart(r);
         LinearLayout card = new LinearLayout(this); card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(round(CARD, 24)); card.setPadding(dp(18), dp(16), dp(18), dp(16));
         card.addView(text("Streaming", 17, INK, true));
@@ -7931,7 +8114,7 @@ tintSeek(temp, BLUE, BLUE);
             card.addView(text("Link this TV over Wi-Fi to launch Netflix, Disney+, Hulu and more, "
                     + "and search for a show or movie right from here.", 14, SUB, false), lp(-1, -2, 6));
             Button link = btn("Link smart TV", BLUE, onAccent(), 99);
-            link.setOnClickListener(v -> showLinkTv(idx));
+            link.setOnClickListener(v -> showLinkNetwork(idx));
             card.addView(link, lp(-1, dp(52), 14));
             l.addView(card, lp(-1, -2, 18));
             return;
@@ -7983,7 +8166,7 @@ tintSeek(temp, BLUE, BLUE);
         }
         Button relink = btn("Change linked TV", Color.TRANSPARENT, accentInk(), 99);
         relink.setTextSize(14);
-        relink.setOnClickListener(v -> showLinkTv(idx));
+        relink.setOnClickListener(v -> showLinkNetwork(idx));
         card.addView(relink, lp(-1, dp(44), 8));
         l.addView(card, lp(-1, -2, 18));
     }
@@ -7999,6 +8182,257 @@ tintSeek(temp, BLUE, BLUE);
             }).create();
         dialog.setOnShowListener(d -> styleOledDialog(dialog));
         dialog.show();
+    }
+    /** Pad banner: linked state + open network pad / change link;
+     *  unlinked TVs get the link offer (real power state). */
+    void addLinkBanner(LinearLayout l, int idx, JSONObject r) {
+        if ("Smart TV".equals(r.optString("type"))) return;
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(round(CARD, 20));
+        card.setPadding(dp(16), dp(12), dp(16), dp(12));
+        if (hasNetLink(r)) {
+            card.addView(text("Linked: " + linkLabel(r)
+                    + " — power state from network, controls stay IR",
+                    14, INK, false));
+            LinearLayout rowB = row();
+            JSONObject td = linkTargetDev(r);
+            JSONObject tl = linkTargetLight(r);
+            Button open = btn("Open network pad", BLUE, onAccent(), 99);
+            open.setTextSize(14);
+            open.setOnClickListener(v -> {
+                if (td != null) showSmartTvPad(saved.indexOf(td));
+                else if (tl != null) showLight(lights.indexOf(tl));
+                else showSmartTvPad(idx); // embedded smart object
+            });
+            rowB.addView(open, new LinearLayout.LayoutParams(0, dp(46), 1));
+            Button change = btn("Change link", CHIP, INK, 99);
+            change.setTextSize(14);
+            LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0, dp(46), 1);
+            cp.leftMargin = dp(10); change.setLayoutParams(cp);
+            change.setOnClickListener(v -> showLinkNetwork(idx));
+            rowB.addView(change);
+            card.addView(rowB, lp(-1, -2, 10));
+        } else if ("TV".equals(r.optString("type"))
+                || "Streaming".equals(r.optString("type"))) {
+            card.addView(text("This is a smart TV? Link it over Wi-Fi and "
+                    + "the home card shows real on/off from the network.",
+                    14, SUB, false));
+            Button link = btn("Link network device", BLUE, onAccent(), 99);
+            link.setTextSize(15);
+            link.setOnClickListener(v -> showLinkNetwork(idx));
+            card.addView(link, lp(-1, dp(48), 10));
+        } else return;
+        l.addView(card, lp(-1, -2, 14));
+    }
+
+    /** Home banner: one confident unlinked IR<->smart match, with
+     *  Link / Not now (dismissal persisted per pair). */
+    void addLinkSuggestion(LinearLayout l) {
+        JSONObject bestIr = null; Object[] best = null;
+        for (JSONObject r : saved) {
+            if ("Smart TV".equals(r.optString("type")) || hasNetLink(r))
+                continue;
+            if (!"TV".equals(r.optString("type"))
+                    && !"Streaming".equals(r.optString("type"))) continue;
+            for (Object[] c : linkCandidates(r)) {
+                if (!LinkProtocol.confident((Integer) c[0])) continue;
+                JSONObject target = "dev".equals(c[1])
+                        ? saved.get((Integer) c[2]) : lights.get((Integer) c[2]);
+                String dismissKey = "link_dismiss_" + r.optString("ccId")
+                        + "_" + target.optString("ccId");
+                if (prefs.getBoolean(dismissKey, false)) continue;
+                if (best == null || (Integer) c[0] > (Integer) best[0]) {
+                    best = c; bestIr = r;
+                }
+            }
+        }
+        if (bestIr == null) return;
+        final JSONObject irDev = bestIr;
+        final Object[] pick = best;
+        final JSONObject target = "dev".equals(pick[1])
+                ? saved.get((Integer) pick[2]) : lights.get((Integer) pick[2]);
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(round(TINT, 20));
+        card.setPadding(dp(16), dp(14), dp(16), dp(14));
+        card.addView(text("Link " + irDev.optString("name") + " to "
+                + target.optString("name") + "?", 16, INK, true));
+        card.addView(text("Looks like the same TV (" + pick[3] + "). "
+                + "Linking shows real on/off on the home card, fetched "
+                + "from your network. IR controls stay as they are.",
+                14, SUB, false), lp(-1, -2, 6));
+        LinearLayout rowB = row();
+        Button link = btn("Link them", BLUE, onAccent(), 99);
+        link.setOnClickListener(v -> {
+            setNetLink(irDev, (String) pick[1], target);
+            toast(irDev.optString("name") + " linked to "
+                    + target.optString("name"));
+            rebuildKeepingScroll(this::showHome);
+        });
+        rowB.addView(link, new LinearLayout.LayoutParams(0, dp(48), 1));
+        Button no = btn("Not now", CHIP, INK, 99);
+        LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(0, dp(48), 1);
+        np.leftMargin = dp(10); no.setLayoutParams(np);
+        no.setOnClickListener(v -> {
+            prefs.edit().putBoolean("link_dismiss_"
+                    + irDev.optString("ccId") + "_"
+                    + target.optString("ccId"), true).apply();
+            rebuildKeepingScroll(this::showHome);
+        });
+        rowB.addView(no);
+        card.addView(rowB, lp(-1, -2, 12));
+        l.addView(card, lp(-1, -2, 16));
+    }
+
+    /** Link picker: suggested existing Smart TVs/lights first, then
+     *  discovery scan (auto-runs on open) and manual IP/platform. */
+    void showLinkNetwork(int idx) {
+        if (idx < 0 || idx >= saved.size()) return;
+        backAction = () -> showPad(idx);
+        JSONObject r = saved.get(idx);
+        LinearLayout l = root();
+        l.addView(header("Link network device", () -> showPad(idx)));
+        l.addView(text("Link " + r.optString("name") + " to the same TV "
+                + "on your Wi-Fi. Controls stay IR; the home card's "
+                + "on/off is then fetched from the network only.",
+                14, SUB, false), lp(-1, -2, 6));
+        if (hasNetLink(r)) {
+            LinearLayout cur = new LinearLayout(this);
+            cur.setOrientation(LinearLayout.VERTICAL);
+            cur.setBackground(round(TINT, 20));
+            cur.setPadding(dp(16), dp(14), dp(16), dp(14));
+            cur.addView(text("Currently linked: " + linkLabel(r), 16, INK, true));
+            Button unlink = btn("Unlink", CHIP, RED, 99);
+            unlink.setOnClickListener(v -> {
+                clearNetLink(r);
+                toast("Unlinked " + r.optString("name"));
+                showPad(idx);
+            });
+            cur.addView(unlink, lp(-1, dp(48), 12));
+            l.addView(cur, lp(-1, -2, 16));
+        }
+        List<Object[]> cands = linkCandidates(r);
+        if (!cands.isEmpty()) {
+            l.addView(text("Your smart devices", 17, INK, true), lp(-1, -2, 20));
+            l.addView(text("Best matches first — tap to link.", 13, SUB, false),
+                    lp(-1, -2, 4));
+            for (Object[] c : cands) {
+                boolean isDev = "dev".equals(c[1]);
+                JSONObject target = isDev ? saved.get((Integer) c[2])
+                        : lights.get((Integer) c[2]);
+                JSONObject sm = target.optJSONObject("smart");
+                String sub = (isDev ? "Smart TV" : "Smart light") + "  •  "
+                        + target.optString("brand")
+                        + (sm != null && !sm.optString("ip").isEmpty()
+                                ? "  •  " + sm.optString("ip")
+                                : !target.optString("ip").isEmpty()
+                                        ? "  •  " + target.optString("ip") : "")
+                        + (((String) c[3]).isEmpty() ? "" : "\n" + c[3]);
+                LinearLayout card = row(); card.setGravity(Gravity.CENTER_VERTICAL);
+                card.setBackground(round(CARD, 20));
+                card.setPadding(dp(16), dp(14), dp(16), dp(14));
+                IconView icon = new IconView(this, isDev ? "tv" : "light",
+                        accentInk(), TINT, 14, null);
+                icon.setLayoutParams(new LinearLayout.LayoutParams(dp(48), dp(48)));
+                card.addView(icon);
+                LinearLayout mid = new LinearLayout(this);
+                mid.setOrientation(LinearLayout.VERTICAL);
+                mid.setPadding(dp(14), 0, 0, 0);
+                mid.addView(fitTitle(target.optString("name"), 17, INK));
+                mid.addView(text(sub, 13, SUB, false));
+                mid.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+                card.addView(mid);
+                if (LinkProtocol.confident((Integer) c[0]))
+                    card.addView(text("Likely match", 13, GREEN, true));
+                card.setContentDescription("Link to " + target.optString("name"));
+                card.setOnClickListener(v -> {
+                    setNetLink(r, (String) c[1], target);
+                    toast(r.optString("name") + " linked to "
+                            + target.optString("name"));
+                    showPad(idx);
+                });
+                l.addView(card, lp(-1, -2, 10));
+            }
+        }
+        l.addView(text("Not saved yet?", 17, INK, true), lp(-1, -2, 22));
+        final TextView status = text("Scanning your Wi-Fi for TVs…",
+                14, SUB, false);
+        final LinearLayout foundBox = new LinearLayout(this);
+        foundBox.setOrientation(LinearLayout.VERTICAL);
+        Button discover = btn("Find TVs on my Wi-Fi", CHIP, INK, 99);
+        Runnable scan = () -> {
+            discover.setEnabled(false);
+            status.setText("Scanning your Wi-Fi for TVs…");
+            foundBox.removeAllViews();
+            bg(() -> {
+                List<String[]> found = discoverTvs(guessPlatform(r),
+                        msg -> onUi(() -> status.setText(msg)));
+                // Rank discovered TVs by brand/platform fit for this IR TV.
+                List<String> plats = LinkProtocol.brandPlatforms(
+                        r.optString("brand"), r.optString("model"));
+                Collections.sort(found, (x, y) -> {
+                    int sx = plats.contains(x[2]) ? 1 : 0;
+                    int sy = plats.contains(y[2]) ? 1 : 0;
+                    return sy - sx;
+                });
+                onUi(() -> {
+                    discover.setEnabled(true);
+                    if (found.isEmpty()) {
+                        status.setText("No TVs answered. Check the TV is on "
+                                + "and on the same Wi-Fi, or enter its IP "
+                                + "manually below.");
+                        return;
+                    }
+                    status.setText("Found on your Wi-Fi — tap yours to pair & link:");
+                    for (String[] f : found) {
+                        Button b = btn(f[1] + "  •  " + f[0]
+                                + (plats.contains(f[2]) ? "  •  likely match" : ""),
+                                CARD, INK, 99);
+                        b.setTextSize(15);
+                        b.setOnClickListener(v -> pairDiscoveredLink(idx, r, f, status));
+                        foundBox.addView(b, lp(-1, dp(52), 10));
+                    }
+                });
+            });
+        };
+        discover.setOnClickListener(v -> scan.run());
+        l.addView(discover, lp(-1, dp(52), 12));
+        l.addView(status, lp(-1, -2, 12));
+        l.addView(foundBox);
+        Button manual = btn("Enter IP / platform manually", CHIP, INK, 99);
+        manual.setOnClickListener(v -> showLinkTv(idx));
+        l.addView(manual, lp(-1, dp(52), 16));
+        setContentView(scroll(l));
+        scan.run(); // discovery on open, matches ranked for this TV
+    }
+    void pairDiscoveredLink(int idx, JSONObject r, String[] found,
+                            TextView status) {
+        String platform = found[2].isEmpty() ? guessPlatform(r) : found[2];
+        status.setText("Pairing… watch the TV for an Allow prompt.");
+        bg(() -> {
+            String err = null;
+            try {
+                JSONObject s = new JSONObject();
+                JSONObject old = r.optJSONObject("smart");
+                s.put("id", old != null && !old.optString("id").isEmpty()
+                        ? old.optString("id")
+                        : java.util.UUID.randomUUID().toString());
+                s.put("platform", platform); s.put("ip", found[0]);
+                pairTv(s);
+                r.remove("netLink");
+                r.put("smart", s);
+                persistSaved();
+            } catch (Exception e) { err = e.getMessage(); }
+            final String fe = err;
+            onUi(() -> {
+                if (fe == null) {
+                    toast(r.optString("name") + " linked — power state "
+                            + "now comes from the network");
+                    showPad(idx);
+                } else status.setText("Pairing failed: " + fe);
+            });
+        });
     }
     void showLinkTv(int idx) {
         backAction = () -> showPad(idx);
@@ -8412,8 +8846,8 @@ tintSeek(temp, BLUE, BLUE);
         } catch (Exception ignored) { }
     }
     void launchService(int idx, JSONObject r, StreamingProtocol.Service svc, String title) {
-        JSONObject smart = r.optJSONObject("smart");
-        if (smart == null) { showLinkTv(idx); return; }
+        JSONObject smart = linkedSmart(r);
+        if (smart == null) { showLinkNetwork(idx); return; }
         toast(title == null ? "Opening " + svc.name + "…"
                 : svc == null ? "Searching \"" + title + "\" on TV…"
                 : "Searching \"" + title + "\" on " + svc.name + "…");
