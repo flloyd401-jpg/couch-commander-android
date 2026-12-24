@@ -436,3 +436,14 @@ query and Cast setup info on :8008 as backup). Android TV, Fire TV and
 Roku instance names, SSDP friendlyName + brand/model (LG/Samsung), and
 model-name fallbacks cover the rest -- generic platform labels only
 when a device truly won't identify itself.
+
+## Roku screensaver/blank wake (v7.11)
+
+A Roku can report `power-mode=PowerOn` while its panel is dark
+(screensaver/blank). State now also queries `/query/active-app`:
+PowerOn + screensaver/blank is off/wakeable, only PowerOn + a real
+app is on. Wake never early-returns on PowerOn -- it always sends
+Wake-on-LAN + Home + PowerOn + launch HDMI1 and confirms by
+active-app changing to a real app; the Power toggle is only sent
+when confirmed not PowerOn. Diagnostics include active-app, and
+the wake log persists across launches for sharing.

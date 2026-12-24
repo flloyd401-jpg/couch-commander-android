@@ -26,6 +26,21 @@ public class TestSmartTv {
         check("roku DisplayOff=off", SmartTvProtocol.rokuPowerMode("DisplayOff") == 0);
         check("roku empty=unknown", SmartTvProtocol.rokuPowerMode("") == -1);
         check("roku null=unknown", SmartTvProtocol.rokuPowerMode(null) == -1);
+        check("roku PowerOn+app=on", SmartTvProtocol.rokuState("PowerOn",
+                "<active-app><app id=\"tvinput.hdmi1\" type=\"tvin\">HDMI 1</app></active-app>") == 1);
+        check("roku PowerOn+saver=wakeable", SmartTvProtocol.rokuState("PowerOn",
+                "<active-app><app id=\"123\">Roku</app><screensaver id=\"9\">Clock</screensaver></active-app>") == 0);
+        check("roku PowerOn+blank=wakeable", SmartTvProtocol.rokuState("PowerOn",
+                "<active-app></active-app>") == 0);
+        check("roku PowerOn+noquery=on", SmartTvProtocol.rokuState("PowerOn", null) == 1);
+        check("roku Ready+app=off", SmartTvProtocol.rokuState("Ready",
+                "<active-app><app id=\"home\">Home</app></active-app>") == 0);
+        check("roku active parse", "tvinput.hdmi1|HDMI 1|0".equals(
+                SmartTvProtocol.rokuActiveApp(
+                "<active-app><app id=\"tvinput.hdmi1\">HDMI 1</app></active-app>")));
+        check("roku saver parse", SmartTvProtocol.rokuScreensaver(
+                SmartTvProtocol.rokuActiveApp(
+                "<active-app><screensaver>Clock</screensaver></active-app>")));
         check("roku digit", "Lit_5".equals(SmartTvProtocol.rokuKey("digit5")));
         check("samsung enter", "KEY_ENTER".equals(SmartTvProtocol.samsungKey("ok")));
         check("samsung return", "KEY_RETURN".equals(SmartTvProtocol.samsungKey("back")));

@@ -74,6 +74,58 @@ public final class SmartTvProtocol {
         return 0;
     }
 
+    /** Roku /query/active-app parsing (v7.11). Bedroom Hisense diag:
+     *  power-mode=PowerOn while the panel was dark -- the set was in
+     *  screensaver/blank, so PowerOn alone is NOT "on". Returns
+     *  "id|name|screensaverFlag", "" when no app element (blank). */
+    public static String rokuActiveApp(String xml) {
+        if (xml == null) return "";
+        boolean saver = Pattern.compile("<screensaver[\\s>]",
+                Pattern.CASE_INSENSITIVE).matcher(xml).find();
+        Matcher m = Pattern.compile(
+                "<app\\b([^>]*)>([^<]*)</app>", Pattern.CASE_INSENSITIVE)
+                .matcher(xml);
+        String id = "", name = "";
+        if (m.find()) {
+            Matcher im = Pattern.compile("id\\s*=\\s*\"([^\"]*)\"",
+                    Pattern.CASE_INSENSITIVE).matcher(m.group(1));
+            if (im.find()) id = im.group(1).trim();
+            name = m.group(2).trim()
+                    .replace("&amp;", "&").replace("&lt;", "<")
+                    .replace("&gt;", ">").replace("&quot;", "\"");
+        }
+        if (id.toLowerCase(Locale.US).contains("screensaver")
+                || name.toLowerCase(Locale.US).contains("screensaver"))
+            saver = true;
+        if (saver && name.isEmpty()) {
+            Matcher sm = Pattern.compile(
+                    "<screensaver\\b[^>]*>([^<]*)</screensaver>",
+                    Pattern.CASE_INSENSITIVE).matcher(xml);
+            if (sm.find()) name = sm.group(1).trim();
+            if (name.isEmpty()) name = "Screensaver";
+        }
+        if (id.isEmpty() && name.isEmpty() && !saver) return "";
+        return id + "|" + name + "|" + (saver ? "1" : "0");
+    }
+    public static boolean rokuScreensaver(String activeApp) {
+        return activeApp != null && activeApp.endsWith("|1");
+    }
+    /** Full Roku state: 1 truly on (PowerOn + real app), 0 off /
+     *  standby / PowerOn-but-screensaver-or-blank (wakeable), -1
+     *  unknown. activeXml null = query unavailable, fall back to
+     *  power-mode alone; empty/blank active-app = panel dark. */
+    public static int rokuState(String pm, String activeXml) {
+        int base = rokuPowerMode(pm);
+        if (base != 1) return base;
+        if (activeXml == null) return 1;
+        String app = rokuActiveApp(activeXml);
+        if (app.isEmpty() || rokuScreensaver(app)) return 0;
+        String[] parts = app.split("\\|", -1);
+        if (parts.length < 2 || (parts[0].trim().isEmpty()
+                && parts[1].trim().isEmpty())) return 0;
+        return 1;
+    }
+
     // ---------- Samsung Tizen KEY_ names ----------
     public static String samsungKey(String action) {
         switch (action) {

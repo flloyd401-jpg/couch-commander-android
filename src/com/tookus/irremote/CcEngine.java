@@ -889,8 +889,20 @@ final class CcEngine {
                         String nm = xmlTag(res.body, "user-device-name");
                         if (!nm.isEmpty()) smart.put("tvName", nm);
                     } catch (Exception ignored) {}
-                    int mapped = SmartTvProtocol.rokuPowerMode(
-                            xmlTag(res.body, "power-mode"));
+                    String pm = xmlTag(res.body, "power-mode");
+                    String activeXml = null;
+                    try {
+                        HttpRes ar = httpFast("GET", "http://" + ip
+                                + ":8060/query/active-app");
+                        if (ar.code == 200) activeXml = ar.body;
+                    } catch (Exception ignored) {}
+                    try {
+                        smart.put("lastPowerMode", pm);
+                        smart.put("lastActiveApp", activeXml == null
+                                ? "(query failed)"
+                                : SmartTvProtocol.rokuActiveApp(activeXml));
+                    } catch (Exception ignored) {}
+                    int mapped = SmartTvProtocol.rokuState(pm, activeXml);
                     return mapped < 0 ? null : mapped;
                 }
                 case "samsung": {
@@ -986,26 +998,43 @@ final class CcEngine {
     }
 
     boolean wakeTvAggressive(JSONObject smart) {
+        // v7.11 mirror of MainActivity: never early-return on Roku
+        // PowerOn (screensaver/blank panel); always WoL + Home +
+        // PowerOn + launch, confirm via active-app change.
         String platform = smart.optString("platform");
+        boolean roku = "roku".equals(platform);
         Integer st = probeSmartOn(smart);
-        if (st != null && st == 1) return true;
-        if (st == null && "roku".equals(platform)) rediscoverRoku(smart);
+        String baseApp = smart.optString("lastActiveApp");
+        if (st == null && roku) rediscoverRoku(smart);
         long deadline = System.currentTimeMillis() + 15000;
         int round = 0;
         while (System.currentTimeMillis() < deadline) {
             round++;
             wolBurst(smart);
-            if ("roku".equals(platform)) {
+            if (roku) {
                 String ip = smart.optString("ip");
-                try { httpFast("POST", StreamingProtocol.rokuKeyUrl(ip, "PowerOn")); }
-                catch (Exception ignored) {}
-                try { Thread.sleep(700); } catch (Exception ignored) {}
                 try { httpFast("POST", StreamingProtocol.rokuKeyUrl(ip, "Home")); }
                 catch (Exception ignored) {}
-                if (round >= 2)
-                    try { httpFast("POST",
-                            "http://" + ip + ":8060/launch/tvinput.hdmi1"); }
-                    catch (Exception ignored) {}
+                try { Thread.sleep(600); } catch (Exception ignored) {}
+                st = probeSmartOn(smart);
+                if (wakeConfirmed(smart, st, baseApp)) {
+                    try { smart.put("on", true); } catch (Exception ignored) {}
+                    return true;
+                }
+                try { httpFast("POST", StreamingProtocol.rokuKeyUrl(ip, "PowerOn")); }
+                catch (Exception ignored) {}
+                try { Thread.sleep(600); } catch (Exception ignored) {}
+                try { httpFast("POST",
+                        "http://" + ip + ":8060/launch/tvinput.hdmi1"); }
+                catch (Exception ignored) {}
+                if (round >= 2 && !"PowerOn".equalsIgnoreCase(
+                        smart.optString("lastPowerMode"))) {
+                    Integer chk = probeSmartOn(smart);
+                    if (chk == null || chk == 0)
+                        try { httpFast("POST",
+                                StreamingProtocol.rokuKeyUrl(ip, "Power")); }
+                        catch (Exception ignored) {}
+                }
             } else if (!"lg".equals(platform)) {
                 try { smartTvKeyBlocking(smart, "poweron"); }
                 catch (Exception e) {
@@ -1017,9 +1046,9 @@ final class CcEngine {
             long roundEnd = Math.min(deadline,
                     System.currentTimeMillis() + 5000);
             while (System.currentTimeMillis() < roundEnd) {
-                try { Thread.sleep(1500); } catch (Exception ignored) {}
+                try { Thread.sleep(1000); } catch (Exception ignored) {}
                 st = probeSmartOn(smart);
-                if (st != null && st == 1) {
+                if (wakeConfirmed(smart, st, baseApp)) {
                     try { smart.put("on", true); } catch (Exception ignored) {}
                     return true;
                 }
@@ -1027,7 +1056,15 @@ final class CcEngine {
         }
         return false;
     }
-
+    boolean wakeConfirmed(JSONObject smart, Integer st, String baseApp) {
+        if (st == null || st != 1) return false;
+        if (!"roku".equals(smart.optString("platform"))) return true;
+        String now = smart.optString("lastActiveApp");
+        if (now.isEmpty() || "(query failed)".equals(now)) return false;
+        return !now.equals(baseApp)
+                || SmartTvProtocol.rokuScreensaver(baseApp)
+                || baseApp.isEmpty();
+    }
 
     String localIpv4() {
         try {

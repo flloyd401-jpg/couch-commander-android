@@ -2792,10 +2792,18 @@ public class MainActivity extends Activity {
                         return null;
                     }
                     String pm = xmlTag(res.body, "power-mode");
-                    int mapped = SmartTvProtocol.rokuPowerMode(pm);
+                    String activeXml = rokuActiveAppXml(ip);
+                    int mapped = SmartTvProtocol.rokuState(pm, activeXml);
+                    try {
+                        smart.put("lastPowerMode", pm);
+                        smart.put("lastActiveApp", activeXml == null
+                                ? "(query failed)"
+                                : SmartTvProtocol.rokuActiveApp(activeXml));
+                    } catch (Exception ignored) {}
                     if (mapped < 0) {
                         powerProbeDebug.put(key, "Roku " + ip
-                                + ": reachable, no power-mode (unknown, not assumed on)");
+                                + ": reachable, no power-mode (unknown, not assumed on)"
+                                + rokuDiagSuffix(smart));
                         return null;
                     }
                     boolean on = mapped == 1;
@@ -2807,7 +2815,12 @@ public class MainActivity extends Activity {
                         String mac = !wmac.isEmpty() ? wmac : emac;
                         if (!mac.isEmpty()) smart.put("mac", mac);
                     } catch (Exception ignored) {}
-                    powerProbeDebug.put(key, "Roku " + ip + ": power-mode=" + pm);
+                    powerProbeDebug.put(key, "Roku " + ip + ": power-mode=" + pm
+                            + rokuDiagSuffix(smart)
+                            + (on ? " state=on"
+                               : "PowerOn".equalsIgnoreCase(pm)
+                                 ? " state=off (screensaver/blank, wakeable)"
+                                 : " state=off"));
                     try { smart.put("on", on); } catch (Exception ignored) {}
                     persistSaved();
                     return on ? 1 : 0;
@@ -3307,9 +3320,22 @@ public class MainActivity extends Activity {
                 sb.append(powerDebugLine(devKey(r), r.optString("name"))).append("\n");
             for (JSONObject r : lights)
                 sb.append(powerDebugLine(lightKey(r), r.optString("name"))).append("\n");
-            for (java.util.Map.Entry<String, String> e : wakeDebug.entrySet())
+            java.util.Set<String> wakeSeen = new java.util.HashSet<>();
+            for (java.util.Map.Entry<String, String> e : wakeDebug.entrySet()) {
+                wakeSeen.add(e.getKey());
                 sb.append("\nWake log ").append(e.getKey()).append(":\n")
                         .append(e.getValue()).append("\n");
+            }
+            for (JSONObject r : saved) {
+                JSONObject sm = "Smart TV".equals(r.optString("type"))
+                        ? r.optJSONObject("smart") : linkedSmart(r);
+                if (sm == null) continue;
+                String k = sm.optString("id") + "@" + sm.optString("ip");
+                if (wakeSeen.contains(k)) continue;
+                String wl = storedWakeLog(sm);
+                if (wl != null) sb.append("\nWake log ").append(k)
+                        .append(":\n").append(wl).append("\n");
+            }
             Intent share = new Intent(Intent.ACTION_SEND);
             share.setType("text/plain");
             share.putExtra(Intent.EXTRA_SUBJECT, "Couch Commander power diagnostics");
@@ -3342,8 +3368,7 @@ public class MainActivity extends Activity {
                 });
             });
             powerCard.addView(wakeTest, lp(-1, -2, 10));
-            String wl = wakeDebug.get(sm.optString("id") + "@"
-                    + sm.optString("ip"));
+            String wl = storedWakeLog(sm);
             if (wl != null)
                 powerCard.addView(text("Wake log — " + r.optString("name")
                         + ":\n" + wl, 12, SUB, false), lp(-1, -2, 6));
@@ -3367,7 +3392,7 @@ public class MainActivity extends Activity {
                     .getPackageInfo(getPackageName(), 0).versionName;
             if (v != null && !v.isEmpty()) return v;
         } catch (Exception ignored) {}
-        return "7.9";
+        return "7.11";
     }
     String lastCheckedText() {
         long at = prefs.getLong("update_last_checked", 0);
@@ -7996,7 +8021,8 @@ tintSeek(temp, BLUE, BLUE);
                     HttpRes res = http("GET", "http://" + ip + ":8060/query/device-info", null, null);
                     if (res.code == 200 && res.body.contains("device-info")) {
                         String pm = xmlTag(res.body, "power-mode");
-                        boolean on = !"Standby".equalsIgnoreCase(pm);
+                        boolean on = SmartTvProtocol.rokuState(pm,
+                                rokuActiveAppXml(ip)) == 1;
                         try { smart.put("on", on); } catch (Exception ignored) {}
                         persistSaved();
                         return on ? "● connected" : "○ standby (power button wakes it)";
@@ -8227,8 +8253,24 @@ tintSeek(temp, BLUE, BLUE);
     /** Stage log sink for wake: diagnostics map + milestone toasts. */
     void wakeLog(JSONObject smart, List<String> log, String stage) {
         log.add(stage);
+        String joined = String.join("\n", log);
         wakeDebug.put(smart.optString("id") + "@" + smart.optString("ip"),
-                String.join("\n", log));
+                joined);
+        // Persist so Share diagnostics includes the wake log even
+        // after relaunch (v7.10 paste had none: wake never ran that
+        // launch / log was memory-only).
+        try {
+            if (prefs != null) prefs.edit().putString(
+                    "wake_log_" + smart.optString("id") + "@"
+                            + smart.optString("ip"), joined).apply();
+        } catch (Exception ignored) {}
+    }
+    String storedWakeLog(JSONObject sm) {
+        String k = sm.optString("id") + "@" + sm.optString("ip");
+        String wl = wakeDebug.get(k);
+        if (wl == null && prefs != null)
+            wl = prefs.getString("wake_log_" + k, null);
+        return wl;
     }
 
     /** Repeated magic packets: global + subnet broadcast + unicast,
@@ -8303,6 +8345,22 @@ tintSeek(temp, BLUE, BLUE);
         }
     }
 
+
+    /** Roku /query/active-app body, or null if unavailable (v7.11:
+     *  PowerOn + screensaver/blank = panel dark, wakeable). Stores
+     *  lastPowerMode/lastActiveApp on smart for diagnostics/wake. */
+    String rokuActiveAppXml(String ip) {
+        try {
+            HttpRes r = httpFast("GET",
+                    "http://" + ip + ":8060/query/active-app");
+            if (r.code == 200) return r.body;
+        } catch (Exception ignored) {}
+        return null;
+    }
+    String rokuDiagSuffix(JSONObject smart) {
+        String app = smart.optString("lastActiveApp");
+        return " active-app=" + (app.isEmpty() ? "(blank/none)" : app);
+    }
     /** One quick state probe for wake confirmation. 1 on, 0 off/standby,
      *  null no reply. Also refreshes MAC/serial from Roku device-info. */
     Integer probeSmartOn(JSONObject smart) {
@@ -8326,8 +8384,15 @@ tintSeek(temp, BLUE, BLUE);
                         String nm = xmlTag(res.body, "user-device-name");
                         if (!nm.isEmpty()) smart.put("tvName", nm);
                     } catch (Exception ignored) {}
-                    int mapped = SmartTvProtocol.rokuPowerMode(
-                            xmlTag(res.body, "power-mode"));
+                    String pm = xmlTag(res.body, "power-mode");
+                    String activeXml = rokuActiveAppXml(ip);
+                    try {
+                        smart.put("lastPowerMode", pm);
+                        smart.put("lastActiveApp", activeXml == null
+                                ? "(query failed)"
+                                : SmartTvProtocol.rokuActiveApp(activeXml));
+                    } catch (Exception ignored) {}
+                    int mapped = SmartTvProtocol.rokuState(pm, activeXml);
                     return mapped < 0 ? null : mapped;
                 }
                 case "samsung": {
@@ -8422,45 +8487,70 @@ tintSeek(temp, BLUE, BLUE);
         persistSaved();
     }
 
-    /** Aggressive wake with per-stage diagnostics. Returns true only
-     *  when the network confirms the TV is on within ~15s. */
+    /** Aggressive wake with per-stage diagnostics (v7.11). Roku:
+     *  NEVER early-return on power-mode=PowerOn -- Bedroom diag showed
+     *  PowerOn with a dark panel (screensaver/blank), and the old
+     *  early return / toggle-to-off path meant wake keys never ran.
+     *  Always send WoL + Home + PowerOn + launch/tvinput.hdmi1, and
+     *  confirm via active-app changing to a real app. Other platforms:
+     *  confirm via network state probe. ~15s budget. */
     boolean wakeTvAggressive(JSONObject smart) {
         List<String> log = new ArrayList<>();
         String platform = smart.optString("platform");
+        boolean roku = "roku".equals(platform);
         wakeLog(smart, log, "Wake start: " + platform + " ip="
                 + smart.optString("ip") + " mac="
                 + (smart.optString("mac").isEmpty() ? "(none saved)"
                         : smart.optString("mac")));
         Integer st = probeSmartOn(smart);
+        String baseApp = smart.optString("lastActiveApp");
+        String basePm = smart.optString("lastPowerMode");
         wakeLog(smart, log, "Probe saved IP: "
-                + (st == null ? "no reply" : st == 1 ? "already ON" : "standby/off"));
-        if (st != null && st == 1) { persistSaved(); return true; }
+                + (st == null ? "no reply"
+                   : st == 1 ? "ON (real app)" : "off/standby/screensaver")
+                + (roku ? " power-mode=" + basePm
+                        + " active-app=" + (baseApp.isEmpty()
+                                ? "(blank/none)" : baseApp) : ""));
         if (st == null) rediscoverForWake(smart, log);
-        else persistSaved(); // MAC/serial just learned
+        else persistSaved(); // MAC/serial/active-app just learned
         long deadline = System.currentTimeMillis() + 15000;
         int round = 0;
         while (System.currentTimeMillis() < deadline) {
             round++;
             wolBurst(smart, log, "Round " + round);
-            if ("roku".equals(platform)) {
+            if (roku) {
                 String ip = smart.optString("ip");
-                rokuEcp(smart, log, "keypress/PowerOn",
-                        StreamingProtocol.rokuKeyUrl(ip, "PowerOn"));
-                // Some Hisense Roku TVs ignore PowerOn in Ready but
-                // honour the Power toggle -- safe here: wake only runs
-                // after a probe said off/no-reply, and we re-probe.
-                if (round >= 2) {
-                    Integer chk = probeSmartOn(smart);
-                    if (chk == null || chk == 0)
-                        rokuEcp(smart, log, "keypress/Power (toggle, confirmed not on)",
-                                StreamingProtocol.rokuKeyUrl(ip, "Power"));
-                }
-                try { Thread.sleep(700); } catch (Exception ignored) {}
+                // Home first: exits screensaver/blank even when the
+                // set already reports PowerOn.
                 rokuEcp(smart, log, "keypress/Home",
                         StreamingProtocol.rokuKeyUrl(ip, "Home"));
-                if (round >= 2)
-                    rokuEcp(smart, log, "launch/tvinput.hdmi1",
-                            "http://" + ip + ":8060/launch/tvinput.hdmi1");
+                try { Thread.sleep(600); } catch (Exception ignored) {}
+                st = probeSmartOn(smart);
+                wakeLog(smart, log, "After Home: power-mode="
+                        + smart.optString("lastPowerMode") + " active-app="
+                        + smart.optString("lastActiveApp"));
+                if (wakeConfirmed(smart, st, baseApp)) {
+                    wakeLog(smart, log, "Wake CONFIRMED via active-app change: "
+                            + baseApp + " -> "
+                            + smart.optString("lastActiveApp"));
+                    return finishWake(smart);
+                }
+                rokuEcp(smart, log, "keypress/PowerOn",
+                        StreamingProtocol.rokuKeyUrl(ip, "PowerOn"));
+                try { Thread.sleep(600); } catch (Exception ignored) {}
+                rokuEcp(smart, log, "launch/tvinput.hdmi1",
+                        "http://" + ip + ":8060/launch/tvinput.hdmi1");
+                // Power toggle ONLY when confirmed not PowerOn:
+                // toggling a PowerOn/screensaver set turns it fully off.
+                if (round >= 2
+                        && !"PowerOn".equalsIgnoreCase(
+                                smart.optString("lastPowerMode"))) {
+                    Integer chk = probeSmartOn(smart);
+                    if (chk == null || chk == 0)
+                        rokuEcp(smart, log,
+                                "keypress/Power (toggle, confirmed not PowerOn)",
+                                StreamingProtocol.rokuKeyUrl(ip, "Power"));
+                }
             } else if (!"lg".equals(platform)) {
                 try {
                     smartTvKeyBlocking(smart, "poweron");
@@ -8473,31 +8563,55 @@ tintSeek(temp, BLUE, BLUE);
                     }
                 }
             }
-            // Probe loop: check every ~1.5s until next round (~5s).
+            // Probe loop: check every ~1s until next round (~5s).
             long roundEnd = Math.min(deadline,
                     System.currentTimeMillis() + 5000);
             while (System.currentTimeMillis() < roundEnd) {
-                try { Thread.sleep(1500); } catch (Exception ignored) {}
+                try { Thread.sleep(1000); } catch (Exception ignored) {}
                 st = probeSmartOn(smart);
                 wakeLog(smart, log, "Probe: "
                         + (st == null ? "no reply"
-                                : st == 1 ? "ON confirmed" : "standby/off"));
-                if (st != null && st == 1) {
-                    try { smart.put("on", true); } catch (Exception ignored) {}
-                    persistSaved();
-                    onUi(() -> toast("TV is on"));
-                    return true;
+                           : st == 1 ? "ON (real app)" : "off/standby/screensaver")
+                        + (roku ? " power-mode="
+                                + smart.optString("lastPowerMode")
+                                + " active-app="
+                                + smart.optString("lastActiveApp") : ""));
+                if (wakeConfirmed(smart, st, baseApp)) {
+                    wakeLog(smart, log, "Wake CONFIRMED"
+                            + (roku ? " via active-app change: " + baseApp
+                                    + " -> " + smart.optString("lastActiveApp")
+                                    : " via network probe"));
+                    return finishWake(smart);
                 }
             }
         }
-        wakeLog(smart, log, "Wake FAILED after 15s. If Fast TV start is ON, "
-                + "check: Control by mobile apps = Permissive (Roku "
-                + "Settings > System > Advanced system settings), TV and "
-                + "phone on same Wi-Fi band/SSID, router AP/client "
-                + "isolation off.");
+        wakeLog(smart, log, "Wake FAILED after 15s. Last power-mode="
+                + smart.optString("lastPowerMode") + " active-app="
+                + smart.optString("lastActiveApp")
+                + ". If Fast TV start is ON, check: Control by mobile "
+                + "apps = Permissive (Roku Settings > System > Advanced "
+                + "system settings), TV and phone on same Wi-Fi band/SSID, "
+                + "router AP/client isolation off.");
         return false;
     }
-
+    /** Roku wake counts only when a real app is up AND active-app
+     *  moved from baseline (screensaver/blank -> app, or app change
+     *  after Home/launch). Non-Roku: network state on. */
+    boolean wakeConfirmed(JSONObject smart, Integer st, String baseApp) {
+        if (st == null || st != 1) return false;
+        if (!"roku".equals(smart.optString("platform"))) return true;
+        String now = smart.optString("lastActiveApp");
+        if (now.isEmpty() || "(query failed)".equals(now)) return false;
+        return !now.equals(baseApp)
+                || SmartTvProtocol.rokuScreensaver(baseApp)
+                || baseApp.isEmpty();
+    }
+    boolean finishWake(JSONObject smart) {
+        try { smart.put("on", true); } catch (Exception ignored) {}
+        persistSaved();
+        onUi(() -> toast("TV is on"));
+        return true;
+    }
 
     // ================= Streaming: launch + search on smart TVs =================
     void addStreamingSection(LinearLayout l, int idx, JSONObject r) {
