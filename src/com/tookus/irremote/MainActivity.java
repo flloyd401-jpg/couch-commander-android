@@ -3376,8 +3376,8 @@ public class MainActivity extends Activity {
         // Updates from GitHub releases (UpdateProtocol.REPO_SLUG).
         LinearLayout updates = settingCard(l, "UPDATES");
         updates.addView(text("Current version: " + currentVersionName(), 17, INK, false));
-        updates.addView(text("What's new in 7.21: circular Roku-style D-pad on every pad (IR and Smart TV). One disc with quadrant directions around an accent OK center -- compact height, big thumb targets, no more tall stacked arrows. VOL/CH rockers are wider and shorter to match. "
-                + "Hauser TVs from 7.20 still here: search Hauser when adding a TV and walk the 11 candidate code sets.",
+        updates.addView(text("What's new in 7.22: Hauser Android TV round two. The first 11 code sets didn't answer on a tester's Android 13 Hauser, so Hauser now walks 39 candidate IR sets, CVTE/MStar chassis codes first (the boards most white-label Android TVs are built on), then Xiaomi, Grundig/Philips Android, Thomson, Changhong, Konka and more. Many Android 13 TVs use a Bluetooth voice remote and only listen for IR power -- if none answer, use Smart TVs > Android/Google TV: discovery now also checks the Android TV remote service, and the setup screen walks through enabling network debugging. "
+                + "Circular Roku-style D-pad from 7.21 is included.",
                 13, SUB, false), lp(-1, -2, 4));
         updates.addView(text("New versions are published as GitHub releases ("
                 + UpdateProtocol.REPO_SLUG + "). Downloading an update "
@@ -3499,7 +3499,7 @@ public class MainActivity extends Activity {
                     .getPackageInfo(getPackageName(), 0).versionName;
             if (v != null && !v.isEmpty()) return v;
         } catch (Exception ignored) {}
-        return "7.21";
+        return "7.22";
     }
     String lastCheckedText() {
         long at = prefs.getLong("update_last_checked", 0);
@@ -8063,9 +8063,11 @@ tintSeek(temp, BLUE, BLUE);
                     discover.setEnabled(true);
                     if (found.isEmpty()) {
                         status.setText("No TVs answered. Check the TV is on, on the same "
-                                + "Wi-Fi (not a guest network), and for Fire/Android TV that "
-                                + "ADB debugging is on. Or type its IP above (Fire TV: "
-                                + "Settings → My Fire TV → About → Network).");
+                                + "Wi-Fi (not a guest network / AP isolation off), and for "
+                                + "Android TV that network debugging is on (Settings → System "
+                                + "→ About → tap Build 7x → Developer options). Or type its IP "
+                                + "above (TV Settings → Network; Fire TV: My Fire TV → About "
+                                + "→ Network) and tap Pair & save.");
                         return;
                     }
                     String[] labels = new String[found.size()];
@@ -8088,10 +8090,14 @@ tintSeek(temp, BLUE, BLUE);
         });
         l.addView(discover, lp(-1, dp(52), 14));
         l.addView(text("Pairing notes: Samsung/LG show an Allow prompt on the TV. "
-                + "Android TV / Fire TV need ADB debugging on (Settings → Developer options; "
-                + "Fire TV: My Fire TV → Developer Options) and an Allow prompt the first time. "
+                + "Android TV (incl. Hauser): same Wi-Fi, TV IP is in Settings → Network. "
+                + "Turn on network debugging: Settings → System → About, tap Build 7 times, "
+                + "then Settings → System → Developer options → USB/Network debugging ON; "
+                + "accept the Allow prompt on the TV. Fire TV: My Fire TV → Developer Options. "
                 + "Roku needs Settings → System → Advanced → Control by mobile apps = Enabled. "
-                + "For power-on, enable Wake on LAN / network standby in the TV's settings.",
+                + "For power-on, enable Wake on LAN / network standby in the TV's settings. "
+                + "Note: many Android 13 TVs ship a Bluetooth voice remote and may ignore "
+                + "IR except power -- network control is the reliable path for those.",
                 13, SUB, false), lp(-1, -2, 12));
         Button save = btn("Pair & save", BLUE, onAccent(), 99);
         save.setOnClickListener(v -> {
@@ -9663,9 +9669,11 @@ tintSeek(temp, BLUE, BLUE);
                     discover.setEnabled(true);
                     if (found.isEmpty()) {
                         status.setText("No TVs answered. Check the TV is on, on the same "
-                                + "Wi-Fi (not a guest network), and for Fire/Android TV that "
-                                + "ADB debugging is on. Or type its IP above (Fire TV: "
-                                + "Settings → My Fire TV → About → Network).");
+                                + "Wi-Fi (not a guest network / AP isolation off), and for "
+                                + "Android TV that network debugging is on (Settings → System "
+                                + "→ About → tap Build 7x → Developer options). Or type its IP "
+                                + "above (TV Settings → Network; Fire TV: My Fire TV → About "
+                                + "→ Network) and tap Pair & save.");
                         return;
                     }
                     String[] labels = new String[found.size()];
@@ -9684,9 +9692,11 @@ tintSeek(temp, BLUE, BLUE);
         });
         l.addView(discover, lp(-1, dp(52), 14));
         l.addView(text("Pairing notes: Samsung/LG show an Allow prompt on the TV. "
-                + "Android TV / Fire TV need ADB debugging on (Settings → Developer options; "
-                + "Fire TV: My Fire TV → Developer Options) and an Allow prompt the first time. "
-                + "Roku needs Settings → System → Advanced → Control by mobile apps = Enabled.",
+                + "Android TV (incl. Hauser): Settings → System → About, tap Build 7 times, "
+                + "then Developer options → USB/Network debugging ON; accept Allow on the TV. "
+                + "Fire TV: My Fire TV → Developer Options. "
+                + "Roku needs Settings → System → Advanced → Control by mobile apps = Enabled. "
+                + "Bluetooth-remote Android TVs may ignore IR -- network is the reliable path.",
                 13, SUB, false), lp(-1, -2, 12));
         Button save = btn("Pair & save", BLUE, onAccent(), 99);
         save.setOnClickListener(v -> {
@@ -9829,7 +9839,7 @@ tintSeek(temp, BLUE, BLUE);
     }
     void discoverMdns(Map<String, String[]> found) {
         String[] services = {"_amzn-wplay._tcp.local", "_androidtvremote2._tcp.local",
-                "_googlecast._tcp.local", "_roku._tcp.local"};
+                "_androidtvremote._tcp.local", "_googlecast._tcp.local", "_roku._tcp.local"};
         java.util.Set<String> txtAsked = new java.util.HashSet<>();
         try (DatagramSocket sock = new DatagramSocket()) {
             sock.setBroadcast(true); sock.setSoTimeout(400);
@@ -9931,6 +9941,13 @@ tintSeek(temp, BLUE, BLUE);
                 mergeTv(found, ip, label, "androidtv");
                 // Still note ADB below if open (merge keeps longer label).
             }
+        }
+        // Android TV Remote service (v2 pairing 6467 / control 6466):
+        // present on Android/Google TV even when ADB debugging is off,
+        // so a Hauser-type set still shows up in discovery. Control
+        // itself rides ADB once network debugging is enabled.
+        if (portOpen(ip, 6466, 250) || portOpen(ip, 6467, 250)) {
+            mergeTv(found, ip, "Android TV (remote service)", "androidtv");
         }
         // ADB: Fire TV / Android TV with ADB debugging on. Platform is a
         // guess -- prefer what the user already picked for this TV.
@@ -10066,8 +10083,20 @@ tintSeek(temp, BLUE, BLUE);
             }
             default: {
                 String out = adbShell(ip, "echo couchcommander");
-                if (!out.contains("couchcommander"))
-                    throw new Exception("ADB didn't answer — enable ADB/Network debugging on the TV and accept the prompt");
+                if (!out.contains("couchcommander")) {
+                    boolean remoteSvc = portOpen(ip, 6466, 400)
+                            || portOpen(ip, 6467, 400);
+                    boolean cast = portOpen(ip, 8008, 400)
+                            || portOpen(ip, 8009, 400);
+                    throw new Exception(remoteSvc || cast
+                        ? "TV found at " + ip + " (Android TV service answering) but "
+                          + "ADB debugging is off. On the TV: Settings → System → "
+                          + "About → tap Build 7 times → Developer options → "
+                          + "USB/Network debugging ON, then pair again and accept Allow."
+                        : "Nothing answered at " + ip + ". Check the TV is on, on the "
+                          + "same Wi-Fi (not guest), the IP in TV Settings → Network, "
+                          + "and enable network debugging (Developer options).");
+                }
             }
         }
         captureTvMac(smart); // best effort; enables Wake-on-LAN power-on

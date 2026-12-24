@@ -28,6 +28,13 @@ grid, brand search, test-key wizard) with original code and artwork.
 - **All buttons** shows every button in the code set. Long-press a device on
   the home screen to rename/delete. Red power button on each home card blasts Power without opening the remote. Gear (top right) opens Settings: Light/Dark/OLED (true black, battery-saving on OLED screens)/System theme, full RGB accent color wheel (drag anywhere with live preview + clear selection marker; color commits app-wide when you lift your finger, brightness slider likewise, hex/RGB readout, preset quick picks, reset to default blue; auto contrast text), button size (Compact/Comfortable/Large), haptic feedback and button sound toggles — all saved and applied instantly.
 
+## Hauser Android TV (v7.22)
+Hauser walks 39 candidate IR sets, synthesized CVTE/MStar chassis
+sets first (00BF / 00F7 / 08F7 / 8890 / 0707 headers), then 34 OEM
+clones. Smart TV discovery probes the Android TV Remote service
+(6466/6467) as well as ADB/Cast/mDNS/SSDP, and pairing errors
+distinguish "TV found, debugging off" from "nothing answered".
+
 ## Circular D-pad (v7.21)
 Every pad (IR and Smart TV) uses a circular Roku-style D-pad: one disc
 with four quadrant direction zones around an accent OK center, replacing
@@ -45,7 +52,7 @@ PowerOn with a blank/power-saver active-app = Off/wakeable.
 Power-off verification treats a visible screensaver as still on;
 wake confirmation still requires a real app/Home after Home +
 PowerOn. Settings > Updates shows the current version and a
-What's new in 7.21 line.
+What's new in 7.22 line.
 
 ## LAN first for known Smart TVs (v7.16)
 Linked IR remotes (and embedded smart links) send every command
@@ -71,7 +78,7 @@ an honest no-capture note (Tizen remote API has no capture call).
 Protected video may capture black.
 
 ## Database & protocols
-- Built-in (v3): 9,651 remotes / 1,896 brands / 751 TV brands from Flipper-IRDB (curated + IR_Plus + Pronto conversions) and probonopd/irdb (JP1). TV 3,267, Receiver 869, Cable Box 499, DVD 467, Projector 244, Light 210, AC 198, Fan 182, Soundbar 125, Blu-ray 116, Speaker 86, Heater 60, Streaming 47, Other 3,281. Gzipped asset ~2.9 MB. v7.20 added Hauser (11 candidate sets) plus 282 more TV brands x 5 candidate OEM sets (tools/add_hauser.py, tools/expand_tv_brands.py) for white-label brands absent from all source DBs.
+- Built-in (v3): 9,679 remotes / 1,896 brands / 751 TV brands from Flipper-IRDB (curated + IR_Plus + Pronto conversions) and probonopd/irdb (JP1). TV 3,295, Receiver 869, Cable Box 499, DVD 467, Projector 244, Light 210, AC 198, Fan 182, Soundbar 125, Blu-ray 116, Speaker 86, Heater 60, Streaming 47, Other 3,281. Gzipped asset ~2.9 MB. v7.20 added Hauser (11 candidate sets; v7.22 expanded to 39, CVTE/MStar synthesized sets first) plus 282 more TV brands x 5 candidate OEM sets (tools/add_hauser.py, tools/expand_tv_brands.py) for white-label brands absent from all source DBs.
   AC 161, Fan 161, Projector 126, Receiver 103, Cable Box 48, DVD 30,
   Blu-ray 53, Streaming 26, Light 168, Heater 36, Speaker 78).
   Includes Hisense HS215 soundbar (NEC addr 0x04: Power 0x20, Mute 0x21,
