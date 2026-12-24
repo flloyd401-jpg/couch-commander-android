@@ -399,6 +399,16 @@ public class MainActivity extends Activity {
     // memory only; refresh token encrypted in the secret store.
     volatile String hubspaceBearer = "";
     volatile long hubspaceBearerAt = 0;
+    // v7.50 Midea MSmartHome: last state actually read from each
+    // humidifier (by LAN device id), one local connection at a
+    // time, and a busy guard so taps can't stack sessions. Token/
+    // key live only in the encrypted secret store.
+    final Map<String, MideaProtocol.State> mideaStates =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    final java.util.Set<String> mideaBusy =
+            java.util.Collections.newSetFromMap(
+                    new java.util.concurrent.ConcurrentHashMap<>());
+    final Object mideaLocalLock = new Object();
     String lastRouteKey = "";
     long lastRouteToastAt = 0;
     final Runnable powerPeriodic = new Runnable() {
@@ -3150,6 +3160,7 @@ public class MainActivity extends Activity {
         l.addView(ghSearch, lp(-1, -2, 14));
         l.addView(universalBulbCard(), lp(-1, -2, 14));
         l.addView(hubspaceCard(), lp(-1, -2, 14));
+        l.addView(mideaCard(), lp(-1, -2, 14));
         long scanAt = prefs.getLong("google_home_scan_at", 0);
         if (scanAt > 0 && !googleHomeDevices.isEmpty())
             l.addView(text("Last scan: "
@@ -3354,7 +3365,10 @@ public class MainActivity extends Activity {
             // detail here squeezed the name column to ~zero width
             // and the meta text wrapped into a huge blank card
             // (Justin Dec 24, 2026, Midea humidifier screenshot).
-            pillLabel = "midea".equals(kind) ? "Midea LAN" : "Wi-Fi";
+            pillLabel = "midea".equals(kind)
+                    ? (mideaCanControl(d) ? "Local ready"
+                            : "Midea LAN")
+                    : "Wi-Fi";
             pillBg = TINT; pillFg = accentInk();
         } else {
             pillLabel = d.optString("detail", "Wi-Fi");
@@ -4548,6 +4562,1173 @@ public class MainActivity extends Activity {
         }
         return st;
     }
+    // ---------- Midea MSmartHome sign-in + local control (v7.50) ----------
+    // Justin Dec 24, 2026: "Use whatever API token whatever app
+    // would need to use the sign in to it to be able to utilize
+    // local LAN connection." So: sign in to MSmartHome (SmartHome
+    // cloud) once, fetch the humidifier's per-device token/key,
+    // verify it against the humidifier on Wi-Fi, store it only in
+    // the encrypted secret store, and control locally from then
+    // on. The password is never stored or logged; token/key are
+    // never logged, shown, or put in diagnostics. Power/humidity
+    // shown always come from a device reply, never assumed.
+    boolean mideaSignedIn() {
+        return !prefs.getString("midea_email", "").isEmpty();
+    }
+    boolean mideaDeviceIdValid(JSONObject d) {
+        String id = d.optString("deviceId");
+        return !id.isEmpty() && !"0".equals(id);
+    }
+    boolean mideaCanControl(JSONObject d) {
+        if (!"midea".equals(d.optString("kind"))
+                || !mideaDeviceIdValid(d)) return false;
+        if ("2".equals(d.optString("protocol"))) return true;
+        return prefs.getBoolean(
+                "midea_linked_" + d.optString("deviceId"), false);
+    }
+    int mideaTypeOf(JSONObject d) {
+        int t = MideaProtocol.typeFromHex(d.optString("type"));
+        if (t != 0) return t;
+        return d.optString("detail").toLowerCase(Locale.US)
+                .contains("dehumid")
+                ? MideaProtocol.TYPE_DEHUMIDIFIER
+                : MideaProtocol.TYPE_HUMIDIFIER;
+    }
+    JSONObject firstMideaDevice() {
+        loadGoogleHomeDevices();
+        for (JSONObject d : googleHomeDevices)
+            if ("midea".equals(d.optString("kind"))
+                    && mideaDeviceIdValid(d)) return d;
+        return null;
+    }
+    View mideaCard() {
+        boolean in = mideaSignedIn();
+        loadGoogleHomeDevices();
+        boolean anyLinked = false;
+        for (JSONObject d : googleHomeDevices)
+            if (mideaCanControl(d)) anyLinked = true;
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(ghCardBg());
+        card.setPadding(dp(22), dp(20), dp(22), dp(20));
+        LinearLayout head = row();
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.addView(text("Midea / MSmartHome humidifier", 17, INK,
+                true));
+        TextView pill = ghPill(anyLinked ? "Local ready"
+                : in ? "Signed in" : "Cloud sign-in",
+                anyLinked || in
+                        ? blend(GH_GREEN, CARD,
+                                darkMode ? 0.30f : 0.16f)
+                        : CHIP,
+                anyLinked || in
+                        ? (darkMode ? 0xFF81C995 : 0xFF137333)
+                        : SUB);
+        LinearLayout.LayoutParams pp =
+                new LinearLayout.LayoutParams(-2, -2);
+        pp.leftMargin = dp(8); pill.setLayoutParams(pp);
+        head.addView(pill);
+        card.addView(head);
+        String summary = prefs.getString("midea_cloud_summary", "");
+        card.addView(text(!in && anyLinked
+                ? "Your humidifier already answers locally "
+                        + "(protocol V2 needs no token), so its "
+                        + "controls work without signing in. "
+                        + "Sign in only if you want the account "
+                        + "linked here too."
+                : in
+                ? "Signed in to MSmartHome as "
+                        + prefs.getString("midea_email", "") + ". "
+                        + (anyLinked
+                                ? "Its token/key is stored encrypted "
+                                        + "on this phone and control "
+                                        + "is local on your Wi-Fi — "
+                                        + "no cloud round-trip. "
+                                : "Scan Wi-Fi, then Re-link on the "
+                                        + "humidifier card to fetch "
+                                        + "its token/key and unlock "
+                                        + "local control. ")
+                        + (summary.isEmpty() ? "" : summary + " ")
+                        + "Re-linking asks for the password again "
+                        + "because it is never stored. Signing out "
+                        + "clears the account and the stored "
+                        + "token/key."
+                : "Your Midea humidifier/dehumidifier answers on "
+                        + "Wi-Fi, but protocol V3 needs the "
+                        + "per-device token/key Midea's cloud "
+                        + "issues to the MSmartHome (SmartHome) "
+                        + "account it was paired to — a Google "
+                        + "Home link alone isn't enough. Sign in "
+                        + "once here, Couch Commander fetches and "
+                        + "verifies that token/key, stores it "
+                        + "encrypted on this phone, and then "
+                        + "controls it locally. Your password is "
+                        + "never stored.",
+                14, SUB, false), lp(-1, -2, 8));
+        LinearLayout r = row();
+        Button main = btn(in ? "Re-link humidifier"
+                : "Sign in to MSmartHome", GH_BLUE, Color.WHITE, 99);
+        main.setOnClickListener(v ->
+                showMideaSignIn(firstMideaDevice()));
+        r.addView(main, new LinearLayout.LayoutParams(0, dp(52), 1));
+        if (in) {
+            Button out = btn("Sign out", CHIP, RED, 99);
+            LinearLayout.LayoutParams op =
+                    new LinearLayout.LayoutParams(0, dp(52), 1);
+            op.leftMargin = dp(8); out.setLayoutParams(op);
+            out.setOnClickListener(v -> mideaSignOut());
+            r.addView(out);
+        }
+        card.addView(r, lp(-1, -2, 12));
+        return card;
+    }
+    void mideaSignOut() {
+        loadGoogleHomeDevices();
+        java.util.Set<String> ids = new HashSet<>();
+        for (String id : prefs.getString("midea_linked_ids", "")
+                .split(","))
+            if (!id.trim().isEmpty()) ids.add(id.trim());
+        for (JSONObject d : googleHomeDevices)
+            if ("midea".equals(d.optString("kind"))
+                    && mideaDeviceIdValid(d))
+                ids.add(d.optString("deviceId"));
+        SharedPreferences.Editor ed = prefs.edit();
+        for (String id : ids) {
+            storeSecret("midea_token_" + id, "");
+            storeSecret("midea_key_" + id, "");
+            ed.remove("midea_linked_" + id);
+        }
+        ed.remove("midea_email").remove("midea_cloud_summary")
+                .remove("midea_linked_ids").apply();
+        for (JSONObject d : googleHomeDevices) d.remove("linked");
+        saveGoogleHomeDevices();
+        mideaStates.clear();
+        toast("Signed out of MSmartHome — account and stored "
+                + "token/key cleared");
+        rebuildKeepingScroll(this::showGoogleHome);
+    }
+    void showMideaSignIn(JSONObject device) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(22), dp(14), dp(22), dp(4));
+        box.addView(text("Use the same email + password as the "
+                + "MSmartHome / SmartHome app account that owns "
+                + "the humidifier. It goes straight to Midea's "
+                + "sign-in and is never stored — only the "
+                + "humidifier's token/key stays on this phone, "
+                + "encrypted, so control is local after this. "
+                + "If the humidifier isn't in that app yet, "
+                + "pair it there first; a Google Home link "
+                + "alone isn't enough.", 14, SUB, false));
+        EditText email = setupInput("MSmartHome email", false);
+        email.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
+        String saved = prefs.getString("midea_email", "");
+        if (!saved.isEmpty()) email.setText(saved);
+        box.addView(email, lp(-1, -2, 12));
+        EditText pass = setupInput("MSmartHome password", true);
+        box.addView(pass, lp(-1, -2, 8));
+        AlertDialog dialog = themedDialog()
+                .setTitle("Sign in to MSmartHome")
+                .setView(box)
+                .setPositiveButton("Sign in & link", null)
+                .setNegativeButton("Cancel", null).create();
+        dialog.setOnShowListener(dlg -> {
+            styleOledDialog(dialog); styleDialogButtons(dialog,
+                    false);
+            dialog.getButton(DialogInterface.BUTTON_POSITIVE)
+                    .setOnClickListener(v -> {
+                        String user = email.getText().toString()
+                                .trim();
+                        String pw = pass.getText().toString();
+                        if (user.isEmpty() || pw.isEmpty()) {
+                            toast("Email + password first");
+                            return;
+                        }
+                        pass.setText("");
+                        dialog.dismiss();
+                        toast("Signing in to MSmartHome…");
+                        bg(() -> {
+                            try {
+                                String result =
+                                        mideaSignInAndLink(user, pw,
+                                                device);
+                                onUi(() -> {
+                                    if (activityGone()) return;
+                                    rebuildKeepingScroll(
+                                            this::showGoogleHome);
+                                    mideaResultDialog(
+                                            result.contains("Linked")
+                                                    ? "MSmartHome linked"
+                                                    : "MSmartHome sign-in",
+                                            result);
+                                });
+                            } catch (Exception e) {
+                                String msg = e.getMessage() == null
+                                        ? "MSmartHome sign-in failed"
+                                        : e.getMessage();
+                                onUi(() -> {
+                                    if (activityGone()) return;
+                                    rebuildKeepingScroll(
+                                            this::showGoogleHome);
+                                    mideaResultDialog(
+                                            "MSmartHome sign-in "
+                                                    + "didn't finish",
+                                            msg);
+                                });
+                            }
+                        });
+                    });
+        });
+        dialog.show();
+    }
+    void mideaResultDialog(String title, String msg) {
+        AlertDialog d = themedDialog().setTitle(title)
+                .setMessage(msg)
+                .setPositiveButton("OK", null).create();
+        d.setOnShowListener(x -> {
+            styleOledDialog(d); styleDialogButtons(d, false);
+        });
+        d.show();
+    }
+
+    // ----- MSmartHome cloud (token/key fetch only) -----
+    static final class MideaCloud {
+        String account = "";
+        String apiBase = MideaProtocol.DEFAULT_API_BASE;
+        String uid = "";
+        String accessToken = "";
+        byte[] aesKey;
+        byte[] aesIv;
+    }
+    interface MideaCall { String run() throws Exception; }
+
+    Map<String, String> mideaHeaders(String body, MideaCloud s) {
+        String random = Long.toString(
+                System.currentTimeMillis() / 1000L);
+        Map<String, String> h = new HashMap<>();
+        h.put("x-recipe-app", MideaProtocol.APP_ID);
+        h.put("authorization",
+                MideaProtocol.authorizationHeader());
+        h.put("content-type", "application/json; charset=utf-8");
+        h.put("secretVersion", "1");
+        h.put("sign", MideaProtocol.sign(body, random));
+        h.put("random", random);
+        if (s != null && !s.uid.isEmpty()) h.put("uid", s.uid);
+        if (s != null && !s.accessToken.isEmpty())
+            h.put("accessToken", s.accessToken);
+        return h;
+    }
+    /** POST JSON, return the reply body. Never logs the body:
+     * requests carry password hashes, replies carry token/key. */
+    String mideaHttpPost(String url, String body,
+                         Map<String, String> headers)
+            throws Exception {
+        HttpURLConnection c = (HttpURLConnection)
+                new URL(url).openConnection();
+        Compat.enableTls12(c);
+        c.setRequestMethod("POST");
+        c.setConnectTimeout(10000); c.setReadTimeout(15000);
+        c.setRequestProperty("User-Agent", "Dart/3.0 (dart:io)");
+        for (Map.Entry<String, String> e : headers.entrySet())
+            c.setRequestProperty(e.getKey(), e.getValue());
+        c.setDoOutput(true);
+        try (OutputStream os = c.getOutputStream()) {
+            os.write(body.getBytes(StandardCharsets.UTF_8));
+        }
+        int code = c.getResponseCode();
+        InputStream in = code >= 400 ? c.getErrorStream()
+                : c.getInputStream();
+        String resp = "";
+        if (in != null) {
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192]; int n;
+            while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+            in.close();
+            resp = new String(bos.toByteArray(),
+                    StandardCharsets.UTF_8);
+        }
+        c.disconnect();
+        if (resp.isEmpty())
+            throw new Exception("MSmartHome cloud answered HTTP "
+                    + code + " with no reply — check the phone's "
+                    + "internet connection and try again.");
+        return resp;
+    }
+    String mideaRetry9999(MideaCall call) throws Exception {
+        String body = "";
+        for (int attempt = 0; attempt < 3; attempt++) {
+            body = call.run();
+            if (MideaProtocol.errorCode(body) != 9999) return body;
+            if (attempt < 2) {
+                try {
+                    Thread.sleep(700L * (attempt + 1));
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    return body;
+                }
+            }
+        }
+        return body;
+    }
+    String mideaCloudPost(MideaCloud s, String endpoint,
+                          String extraJson, boolean includeUid,
+                          String clientTypeJson) throws Exception {
+        return mideaRetry9999(() -> {
+            String stamp = MideaProtocol.stampUtc(
+                    System.currentTimeMillis());
+            String reqId = MideaProtocol.reqIdRandom();
+            String uid = includeUid && !s.uid.isEmpty()
+                    ? s.uid : null;
+            String body = "{" + MideaProtocol.generalJson(
+                    s.account, uid, stamp, reqId, clientTypeJson)
+                    + (extraJson == null ? "" : extraJson) + "}";
+            return mideaHttpPost(
+                    MideaProtocol.apiUrl(s.apiBase, endpoint),
+                    body, mideaHeaders(body, s));
+        });
+    }
+    String mideaCloudPost(MideaCloud s, String endpoint,
+                          String extraJson) throws Exception {
+        return mideaCloudPost(s, endpoint, extraJson, true, "\"1\"");
+    }
+    JSONObject mideaCheck(String body) throws Exception {
+        int code = MideaProtocol.errorCode(body);
+        if (code != 0)
+            throw new Exception(MideaProtocol.cloudErrorMessage(
+                    code, MideaProtocol.errorMsg(body)));
+        try {
+            return new JSONObject(body);
+        } catch (Exception e) {
+            throw new Exception("MSmartHome cloud sent a reply "
+                    + "Couch Commander couldn't read. Try again; "
+                    + "if it keeps happening, the cloud API may "
+                    + "have changed.");
+        }
+    }
+    /** Best-effort regional reroute; default base on any failure. */
+    void mideaReroute(MideaCloud s) {
+        try {
+            String extra = ",\"clientSrc\":8,\"userType\":\"0\""
+                    + ",\"userName\":\""
+                    + MideaProtocol.encryptAccountForRoute(
+                            s.account) + "\"";
+            String body = mideaCloudPost(s,
+                    "/v1/unitcenter/router/user/name", extra,
+                    false, "8");
+            if (MideaProtocol.errorCode(body) == 0) {
+                String base = MideaProtocol.apiBaseFromMasUrl(
+                        MideaProtocol.jsonStringField(body,
+                                "masUrl"));
+                if (!base.isEmpty()) { s.apiBase = base; return; }
+            }
+        } catch (Exception ignored) {}
+        try {
+            String extra = ",\"userType\":\"0\",\"userName\":\""
+                    + MideaProtocol.jsonEscape(s.account) + "\"";
+            String body = mideaCloudPost(s,
+                    "/v1/multicloud/platform/user/route", extra,
+                    false, "\"1\"");
+            if (MideaProtocol.errorCode(body) == 0) {
+                String base = MideaProtocol.apiBaseFromMasUrl(
+                        MideaProtocol.jsonStringField(body,
+                                "masUrl"));
+                if (!base.isEmpty()) s.apiBase = base;
+            }
+        } catch (Exception ignored) {}
+    }
+    MideaCloud mideaCloudLogin(String account, String password)
+            throws Exception {
+        MideaCloud s = new MideaCloud();
+        s.account = account;
+        mideaReroute(s);
+        String idBody = mideaCloudPost(s, "/v1/user/login/id/get",
+                ",\"loginAccount\":\""
+                        + MideaProtocol.jsonEscape(account) + "\"",
+                false, "\"1\"");
+        JSONObject idJson = mideaCheck(idBody);
+        JSONObject idData = idJson.optJSONObject("data");
+        String loginId = idData == null ? ""
+                : idData.optString("loginId");
+        if (loginId.isEmpty())
+            loginId = idJson.optString("loginId");
+        if (loginId.isEmpty())
+            throw new Exception(MideaProtocol.cloudErrorMessage(
+                    3102, ""));
+        final String loginIdFinal = loginId;
+        String loginBody = mideaRetry9999(() -> {
+            String stamp = MideaProtocol.stampUtc(
+                    System.currentTimeMillis());
+            String body = MideaProtocol.loginBody(account,
+                    password, loginIdFinal, stamp,
+                    MideaProtocol.reqIdRandom());
+            return mideaHttpPost(MideaProtocol.apiUrl(s.apiBase,
+                    "/mj/user/login"), body, mideaHeaders(body, s));
+        });
+        JSONObject loginJson = mideaCheck(loginBody);
+        JSONObject data = loginJson.optJSONObject("data");
+        if (data == null) data = loginJson;
+        s.uid = data.optString("uid");
+        s.accessToken = data.optString("accessToken");
+        String randomData = data.optString("randomData");
+        if (s.uid.isEmpty() || s.accessToken.isEmpty())
+            throw new Exception("MSmartHome sign-in failed — "
+                    + "check the email/password are the ones "
+                    + "from the MSmartHome / SmartHome app that "
+                    + "owns the humidifier.");
+        try {
+            byte[][] keys = MideaProtocol.aesKeysFromLogin(
+                    s.accessToken, randomData);
+            s.aesKey = keys[0]; s.aesIv = keys[1];
+        } catch (Exception ignored) {
+            // SN matching unavailable; name/type matching remains.
+            s.aesKey = null; s.aesIv = null;
+        }
+        return s;
+    }
+    List<JSONObject> mideaListAppliances(MideaCloud s)
+            throws Exception {
+        String body = mideaCloudPost(s,
+                "/v1/appliance/user/list/get", "");
+        JSONObject json = mideaCheck(body);
+        JSONObject data = json.optJSONObject("data");
+        JSONArray list = data == null ? null
+                : data.optJSONArray("list");
+        if (list == null) list = json.optJSONArray("list");
+        List<JSONObject> out = new ArrayList<>();
+        if (list == null) return out;
+        for (int i = 0; i < list.length(); i++) {
+            JSONObject a = list.optJSONObject(i);
+            if (a == null) continue;
+            JSONObject o = new JSONObject();
+            String id = a.optString("id");
+            if (id.isEmpty()) id = a.optString("applianceCode");
+            o.put("id", id);
+            o.put("name", a.optString("name"));
+            String rawType = a.optString("type").trim();
+            if (rawType.equals("253")) rawType = "FD";
+            else if (rawType.equals("161")) rawType = "A1";
+            else if (rawType.equals("252")) rawType = "FC";
+            o.put("type", MideaProtocol.normalizeType(rawType));
+            o.put("modelNumber", a.optString("modelNumber"));
+            o.put("onlineStatus", a.optString("onlineStatus"));
+            String sn = a.optString("sn");
+            String plainSn = "";
+            if (!sn.isEmpty() && MideaProtocol.isHex(sn)
+                    && s.aesKey != null && s.aesIv != null) {
+                try {
+                    plainSn = MideaProtocol.decryptSn(sn, s.aesKey,
+                            s.aesIv);
+                } catch (Exception ignored) {}
+            } else if (!sn.isEmpty()
+                    && !MideaProtocol.isHex(sn)) {
+                plainSn = sn;
+            }
+            o.put("sn", plainSn);
+            out.add(o);
+        }
+        return out;
+    }
+    String mideaApplianceSummary(List<JSONObject> appliances) {
+        if (appliances.isEmpty())
+            return "No appliances on that MSmartHome account.";
+        StringBuilder sb = new StringBuilder();
+        sb.append(appliances.size()).append(" appliance(s) on "
+                + "the account");
+        List<String> humid = new ArrayList<>();
+        for (JSONObject a : appliances) {
+            int t = MideaProtocol.typeFromHex(a.optString("type"));
+            if (MideaProtocol.isHumidifierType(t)) {
+                String name = a.optString("name").trim();
+                humid.add((name.isEmpty()
+                        ? "Midea " + MideaProtocol.typeLabel(t)
+                        : name) + " (" + a.optString("type")
+                        + ")");
+            }
+        }
+        if (!humid.isEmpty()) {
+            sb.append(": ");
+            for (int i = 0; i < humid.size(); i++) {
+                if (i > 0) sb.append(", ");
+                sb.append(humid.get(i));
+            }
+            sb.append(".");
+        } else {
+            sb.append(", but no humidifier/dehumidifier (FD/A1) "
+                    + "among them — pair it in MSmartHome first.");
+        }
+        return sb.toString();
+    }
+    /** getToken for one udpid + applianceCode. Returns
+     * {token,key,udpId} rows, udpId matches first. Errors are
+     * collected (code/message only, never token values). */
+    List<String[]> mideaGetToken(MideaCloud s, String udpid,
+                                 String applianceCode,
+                                 List<String> errors) {
+        List<String[]> out = new ArrayList<>();
+        try {
+            String extra = ",\"udpid\":\"" + udpid + "\""
+                    + ",\"applianceCodes\":\""
+                    + MideaProtocol.jsonEscape(applianceCode)
+                    + "\"";
+            String body = mideaCloudPost(s,
+                    "/v1/iot/secure/getToken", extra);
+            int code = MideaProtocol.errorCode(body);
+            if (code != 0) {
+                String m = MideaProtocol.cloudErrorMessage(code,
+                        MideaProtocol.errorMsg(body));
+                if (!errors.contains(m)) errors.add(m);
+                return out;
+            }
+            JSONObject data = new JSONObject(body)
+                    .optJSONObject("data");
+            JSONArray tokens = data == null ? null
+                    : data.optJSONArray("tokenlist");
+            if (tokens == null && data != null)
+                tokens = data.optJSONArray("tokenList");
+            if (tokens == null || tokens.length() == 0) {
+                errors.add("Midea returned no token for this "
+                        + "humidifier.");
+                return out;
+            }
+            for (int i = 0; i < tokens.length(); i++) {
+                JSONObject t = tokens.optJSONObject(i);
+                if (t == null) continue;
+                String token = t.optString("token").trim();
+                String key = t.optString("key").trim();
+                String gotUdp = t.optString("udpId").trim();
+                if (!MideaProtocol.isHex(token)
+                        || !MideaProtocol.isHex(key)
+                        || token.length() < 32
+                        || key.length() < 32) continue;
+                String[] row = {token, key, gotUdp};
+                if (gotUdp.equalsIgnoreCase(udpid)) out.add(0, row);
+                else out.add(row);
+            }
+            if (out.isEmpty())
+                errors.add("Midea returned a token in a shape "
+                        + "Couch Commander couldn't use.");
+        } catch (Exception e) {
+            errors.add(e.getMessage() == null
+                    ? "getToken failed" : e.getMessage());
+        }
+        return out;
+    }
+    void mideaRememberLinked(String deviceId) {
+        java.util.Set<String> ids = new HashSet<>();
+        for (String id : prefs.getString("midea_linked_ids", "")
+                .split(","))
+            if (!id.trim().isEmpty()) ids.add(id.trim());
+        ids.add(deviceId);
+        StringBuilder sb = new StringBuilder();
+        for (String id : ids) {
+            if (sb.length() > 0) sb.append(",");
+            sb.append(id);
+        }
+        prefs.edit().putBoolean("midea_linked_" + deviceId, true)
+                .putString("midea_linked_ids", sb.toString())
+                .apply();
+    }
+    /** Fetch token/key candidates and verify each against the
+     * humidifier locally; first success wins and is stored. */
+    MideaProtocol.State mideaLinkDevice(MideaCloud s,
+            List<JSONObject> appliances, JSONObject d)
+            throws Exception {
+        int type = mideaTypeOf(d);
+        String lanId = d.optString("deviceId");
+        long deviceId = Long.parseLong(lanId);
+        if ("2".equals(d.optString("protocol"))) {
+            // V2 needs no token; prove local control directly.
+            return mideaLocalQuery(d, null, null);
+        }
+        String lanSn = d.optString("sn").trim();
+        List<JSONObject> candidates = new ArrayList<>();
+        for (JSONObject a : appliances)
+            if (MideaProtocol.typeFromHex(a.optString("type"))
+                    == type && !a.optString("id").isEmpty())
+                candidates.add(a);
+        Collections.sort(candidates, (a, b) ->
+                Integer.compare(mideaMatchScore(a, lanSn, type),
+                        mideaMatchScore(b, lanSn, type)));
+        List<String> codes = new ArrayList<>();
+        boolean snMatch = !candidates.isEmpty()
+                && mideaMatchScore(candidates.get(0), lanSn, type)
+                        == 0;
+        if (snMatch) {
+            codes.add(candidates.get(0).optString("id"));
+        } else {
+            for (JSONObject a : candidates) {
+                if (codes.size() >= 3) break;
+                if (!codes.contains(a.optString("id")))
+                    codes.add(a.optString("id"));
+            }
+        }
+        if (!codes.contains(lanId)) codes.add(lanId);
+        List<String> errors = new ArrayList<>();
+        if (candidates.isEmpty())
+            errors.add("That account's appliance list has no "
+                    + MideaProtocol.typeLabel(type).toLowerCase(
+                            Locale.US)
+                    + " (type " + Integer.toHexString(type)
+                            .toUpperCase(Locale.US) + ").");
+        java.util.Set<String> tried = new HashSet<>();
+        for (String code : codes) {
+            for (int method = 1; method <= 2; method++) {
+                String udpid = MideaProtocol.udpid(deviceId,
+                        method);
+                List<String[]> rows = mideaGetToken(s, udpid, code,
+                        errors);
+                for (String[] row : rows) {
+                    if (!tried.add(row[0] + "|" + row[1]))
+                        continue;
+                    try {
+                        MideaProtocol.State st =
+                                mideaLocalQuery(d, row[0], row[1]);
+                        storeSecret("midea_token_" + lanId, row[0]);
+                        storeSecret("midea_key_" + lanId, row[1]);
+                        mideaRememberLinked(lanId);
+                        try { d.put("linked", true); }
+                        catch (Exception ignored) {}
+                        saveGoogleHomeDevices();
+                        mideaStates.put(lanId, st);
+                        return st;
+                    } catch (Exception e) {
+                        String m = e.getMessage() == null
+                                ? "local check failed"
+                                : e.getMessage();
+                        if (!errors.contains(m)) errors.add(m);
+                        try { Thread.sleep(300); }
+                        catch (InterruptedException ie) {
+                            Thread.currentThread().interrupt();
+                        }
+                    }
+                }
+            }
+        }
+        StringBuilder sb = new StringBuilder();
+        sb.append("Signed in, but couldn't link ")
+                .append(d.optString("name").isEmpty()
+                        ? "the humidifier" : d.optString("name"))
+                .append(" locally. ");
+        int shown = 0;
+        for (String e : errors) {
+            if (shown++ >= 3) break;
+            sb.append(e).append(" ");
+        }
+        sb.append("Check the humidifier is online on this Wi-Fi "
+                + "and owned by this account in MSmartHome "
+                + "(re-pair it there if needed), then Re-link. "
+                + "No token was stored.");
+        throw new Exception(sb.toString());
+    }
+    int mideaMatchScore(JSONObject cloud, String lanSn, int type) {
+        String cloudSn = cloud.optString("sn").trim();
+        if (!lanSn.isEmpty() && !cloudSn.isEmpty()
+                && cloudSn.equalsIgnoreCase(lanSn)) return 0;
+        String name = cloud.optString("name")
+                .toLowerCase(Locale.US);
+        if (type == MideaProtocol.TYPE_DEHUMIDIFIER
+                ? name.contains("dehumid")
+                : name.contains("humid")
+                        && !name.contains("dehumid")) return 1;
+        return 2;
+    }
+    String mideaSignInAndLink(String account, String password,
+                              JSONObject device) throws Exception {
+        MideaCloud s = mideaCloudLogin(account, password);
+        prefs.edit().putString("midea_email", account).apply();
+        List<JSONObject> appliances = mideaListAppliances(s);
+        String summary = mideaApplianceSummary(appliances);
+        prefs.edit().putString("midea_cloud_summary", summary)
+                .apply();
+        List<JSONObject> targets = new ArrayList<>();
+        if (device != null) {
+            targets.add(device);
+        } else {
+            loadGoogleHomeDevices();
+            for (JSONObject d : googleHomeDevices)
+                if ("midea".equals(d.optString("kind")))
+                    targets.add(d);
+        }
+        if (targets.isEmpty())
+            return "Signed in to MSmartHome as " + account + ". "
+                    + summary + " No humidifier has been found "
+                    + "on this Wi-Fi yet — tap Scan this Wi-Fi, "
+                    + "then Sign in / Re-link on its card to "
+                    + "fetch its token/key and link it. No token "
+                    + "stored yet.";
+        List<String> messages = new ArrayList<>();
+        List<String> failures = new ArrayList<>();
+        for (JSONObject d : targets) {
+            if (!mideaDeviceIdValid(d)) {
+                messages.add("That humidifier card predates "
+                        + "v7.50 and has no saved device id — "
+                        + "tap Scan this Wi-Fi again, then "
+                        + "Re-link.");
+                continue;
+            }
+            try {
+                MideaProtocol.State st =
+                        mideaLinkDevice(s, appliances, d);
+                String name = d.optString("name").isEmpty()
+                        ? "Midea humidifier" : d.optString("name");
+                messages.add("Linked " + name + " locally — "
+                        + MideaProtocol.summary(st)
+                        + ". Power, humidity and fan now talk "
+                        + "straight to it on your Wi-Fi. Your "
+                        + "password was not stored"
+                        + ("2".equals(d.optString("protocol"))
+                                ? "; protocol V2 needs no token."
+                                : "; the token/key is encrypted "
+                                        + "on this phone."));
+            } catch (Exception e) {
+                failures.add(e.getMessage() == null
+                        ? "Linking failed" : e.getMessage());
+            }
+        }
+        if (messages.isEmpty() && !failures.isEmpty()) {
+            StringBuilder sb = new StringBuilder();
+            for (String f : failures) sb.append(f).append("\n\n");
+            sb.append(summary);
+            throw new Exception(sb.toString().trim());
+        }
+        StringBuilder sb = new StringBuilder();
+        for (String m : messages) sb.append(m).append("\n\n");
+        for (String f : failures) sb.append(f).append("\n\n");
+        sb.append(summary);
+        return sb.toString().trim();
+    }
+
+    // ----- local LAN session (one connection at a time) -----
+    final class MideaSession {
+        final JSONObject d;
+        final long deviceId;
+        final int type;
+        final int protocol;
+        java.net.Socket sock;
+        InputStream in;
+        OutputStream out;
+        byte[] tcpKey;
+        int counter = 0;
+        int serial = 0;
+        final ByteArrayOutputStream pending =
+                new ByteArrayOutputStream();
+
+        MideaSession(JSONObject d, String tokenHex, String keyHex)
+                throws Exception {
+            this.d = d;
+            this.deviceId = Long.parseLong(
+                    d.optString("deviceId"));
+            this.type = mideaTypeOf(d);
+            this.protocol = "2".equals(d.optString("protocol"))
+                    ? 2 : 3;
+            String ip = d.optString("ip");
+            if (ip.isEmpty())
+                throw new Exception("No Wi-Fi address saved for "
+                        + "the humidifier — Scan Wi-Fi again.");
+            int port = d.optInt("port",
+                    MideaProtocol.DEFAULT_PORT);
+            if (port <= 0 || port > 65535)
+                port = MideaProtocol.DEFAULT_PORT;
+            sock = new java.net.Socket();
+            try {
+                sock.connect(new InetSocketAddress(ip, port),
+                        4000);
+                sock.setTcpNoDelay(true);
+                in = sock.getInputStream();
+                out = sock.getOutputStream();
+                if (protocol == 3) {
+                    String token = tokenHex != null ? tokenHex
+                            : loadSecret("midea_token_"
+                                    + d.optString("deviceId"));
+                    String key = keyHex != null ? keyHex
+                            : loadSecret("midea_key_"
+                                    + d.optString("deviceId"));
+                    if (!MideaProtocol.isHex(token)
+                            || !MideaProtocol.isHex(key)
+                            || token.length() < 32
+                            || !(key.length() == 32
+                                    || key.length() == 48
+                                    || key.length() == 64))
+                        throw new Exception("No usable local "
+                                + "token/key stored — Re-link "
+                                + "MSmartHome from the account "
+                                + "card above.");
+                    byte[] tokenBytes = MideaProtocol.unhex(token);
+                    byte[] keyBytes = MideaProtocol.unhex(key);
+                    out.write(MideaProtocol.encode8370Handshake(
+                            tokenBytes, counter));
+                    out.flush();
+                    counter++;
+                    byte[] frame = read8370Frame(4000);
+                    tcpKey = MideaProtocol.tcpKeyFromHandshake(
+                            frame, keyBytes);
+                }
+            } catch (Exception e) {
+                close();
+                if (e instanceof java.net.SocketTimeoutException
+                        || e instanceof java.net.ConnectException)
+                    throw new Exception("Humidifier didn't answer "
+                            + "at " + ip + ":" + port + " — check "
+                            + "it's powered and on this Wi-Fi, "
+                            + "then Scan Wi-Fi again if its "
+                            + "address changed.");
+                throw e;
+            }
+        }
+        void close() {
+            try { if (sock != null) sock.close(); }
+            catch (Exception ignored) {}
+        }
+        void readMore(long deadline) throws Exception {
+            long remain = deadline - System.currentTimeMillis();
+            if (remain <= 0)
+                throw new java.net.SocketTimeoutException(
+                        "timeout");
+            sock.setSoTimeout((int) Math.max(1,
+                    Math.min(1000, remain)));
+            byte[] buf = new byte[4096];
+            int n = in.read(buf);
+            if (n < 0)
+                throw new Exception("Humidifier closed the local "
+                        + "connection — it may be busy with the "
+                        + "MSmartHome/Google Home app; wait a "
+                        + "few seconds and tap Status.");
+            pending.write(buf, 0, n);
+        }
+        byte[] consume(int n) {
+            byte[] all = pending.toByteArray();
+            byte[] frame = Arrays.copyOf(all, n);
+            pending.reset();
+            if (all.length > n)
+                pending.write(all, n, all.length - n);
+            return frame;
+        }
+        void drop(int n) {
+            byte[] all = pending.toByteArray();
+            pending.reset();
+            if (all.length > n)
+                pending.write(all, n, all.length - n);
+        }
+        byte[] read8370Frame(int timeoutMs) throws Exception {
+            long deadline = System.currentTimeMillis() + timeoutMs;
+            while (true) {
+                byte[] all = pending.toByteArray();
+                if (MideaProtocol.isErrorFrame(all, 0,
+                        all.length))
+                    throw new Exception("Humidifier rejected "
+                            + "the local token (ERROR) — "
+                            + "Re-link MSmartHome.");
+                int total = MideaProtocol.frame8370Total(all, 0,
+                        all.length);
+                if (total > 0 && all.length >= total)
+                    return consume(total);
+                if (total == -2 && all.length >= 6) {
+                    int at = indexOf8370(all);
+                    if (at > 0) { drop(at); continue; }
+                    if (at < 0 && all.length > 1) {
+                        drop(all.length - 1);
+                        continue;
+                    }
+                }
+                if (System.currentTimeMillis() >= deadline)
+                    throw new java.net.SocketTimeoutException(
+                            "handshake timeout");
+                try {
+                    readMore(deadline);
+                } catch (java.net.SocketTimeoutException te) {
+                    if (System.currentTimeMillis() >= deadline)
+                        throw te;
+                }
+            }
+        }
+        int indexOf8370(byte[] b) {
+            for (int i = 1; i + 1 < b.length; i++)
+                if ((b[i] & 0xFF) == 0x83
+                        && (b[i + 1] & 0xFF) == 0x70) return i;
+            return -1;
+        }
+        void writeCommand(byte[] aa) throws Exception {
+            byte[] packet = MideaProtocol.packetBuilder(deviceId,
+                    aa, System.currentTimeMillis());
+            byte[] wire;
+            if (protocol == 3) {
+                byte[] pad = new byte[16];
+                new java.security.SecureRandom().nextBytes(pad);
+                wire = MideaProtocol.encode8370Encrypted(packet,
+                        tcpKey, counter++, pad);
+            } else {
+                wire = packet;
+            }
+            out.write(wire);
+            out.flush();
+        }
+        MideaProtocol.State readState(int timeoutMs)
+                throws Exception {
+            long deadline = System.currentTimeMillis() + timeoutMs;
+            while (true) {
+                byte[] all = pending.toByteArray();
+                if (protocol == 3) {
+                    if (MideaProtocol.isErrorFrame(all, 0,
+                            all.length))
+                        throw new Exception("Humidifier "
+                                + "rejected the local token "
+                                + "(ERROR) — Re-link MSmartHome.");
+                    int total = MideaProtocol.frame8370Total(all,
+                            0, all.length);
+                    if (total > 0 && all.length >= total) {
+                        byte[] frame = consume(total);
+                        byte[] inner = MideaProtocol
+                                .decode8370Encrypted(frame,
+                                        tcpKey);
+                        MideaProtocol.State st =
+                                stateFromInner(inner);
+                        if (st != null) return st;
+                        continue;
+                    }
+                    if (total == -2 && all.length >= 6) {
+                        int at = indexOf8370(all);
+                        if (at > 0) { drop(at); continue; }
+                        if (at < 0 && all.length > 1) {
+                            drop(all.length - 1);
+                            continue;
+                        }
+                    }
+                } else {
+                    int at = indexOf5a5a(all);
+                    if (at > 0) { drop(at); continue; }
+                    if (at < 0) {
+                        if (all.length > 1)
+                            drop(all.length
+                                    - ((all[all.length - 1]
+                                            & 0xFF) == 0x5A
+                                            ? 1 : 0));
+                        // fall through to read
+                    } else {
+                        int total = MideaProtocol.v2FrameTotal(
+                                all, 0, all.length);
+                        if (total > 0 && all.length >= total) {
+                            MideaProtocol.State st =
+                                    tryV2Frame(all, total);
+                            if (st != null) {
+                                consume(total);
+                                return st;
+                            }
+                            int field = (all[4] & 0xFF)
+                                    | ((all[5] & 0xFF) << 8);
+                            if (total == field
+                                    && all.length >= field + 16) {
+                                st = tryV2Frame(all, field + 16);
+                                if (st != null) {
+                                    consume(field + 16);
+                                    return st;
+                                }
+                            }
+                            consume(total);
+                            continue;
+                        }
+                        if (total == -2 && all.length >= 6) {
+                            drop(2);
+                            continue;
+                        }
+                    }
+                }
+                if (System.currentTimeMillis() >= deadline) {
+                    MideaProtocol.State forced =
+                            protocol == 2 ? tryForcedV2() : null;
+                    if (forced != null) return forced;
+                    throw new java.net.SocketTimeoutException(
+                            "Humidifier didn't reply on Wi-Fi — "
+                                    + "check it's powered and on "
+                                    + "this network, then tap "
+                                    + "Status.");
+                }
+                try {
+                    readMore(deadline);
+                } catch (java.net.SocketTimeoutException te) {
+                    if (System.currentTimeMillis() >= deadline) {
+                        MideaProtocol.State forced =
+                                protocol == 2 ? tryForcedV2()
+                                        : null;
+                        if (forced != null) return forced;
+                        throw new java.net.SocketTimeoutException(
+                                "Humidifier didn't reply on "
+                                        + "Wi-Fi — check it's "
+                                        + "powered and on this "
+                                        + "network, then tap "
+                                        + "Status.");
+                    }
+                }
+            }
+        }
+        int indexOf5a5a(byte[] b) {
+            for (int i = 0; i + 1 < b.length; i++)
+                if ((b[i] & 0xFF) == 0x5A
+                        && (b[i + 1] & 0xFF) == 0x5A) return i;
+            return -1;
+        }
+        MideaProtocol.State stateFromInner(byte[] inner)
+                throws Exception {
+            byte[] aa = MideaProtocol.extractAaFrame(inner);
+            if (aa == null) return null; // heartbeat
+            MideaProtocol.State st =
+                    MideaProtocol.parseAaFrame(aa, type);
+            return st != null
+                    && MideaProtocol.isStatusBody(st.bodyType)
+                    ? st : null;
+        }
+        MideaProtocol.State tryV2Frame(byte[] all, int total) {
+            try {
+                return stateFromInner(Arrays.copyOf(all, total));
+            } catch (Exception e) {
+                return null;
+            }
+        }
+        MideaProtocol.State tryForcedV2() {
+            byte[] all = pending.toByteArray();
+            int at = indexOf5a5a(all);
+            if (at > 0) { drop(at); all = pending.toByteArray(); }
+            if (all.length < 56) return null;
+            int field = (all[4] & 0xFF) | ((all[5] & 0xFF) << 8);
+            if (field >= 56 && all.length >= field) {
+                MideaProtocol.State st = tryV2Frame(all, field);
+                if (st != null) { consume(field); return st; }
+            }
+            return null;
+        }
+        MideaProtocol.State query() throws Exception {
+            writeCommand(MideaProtocol.queryCommand(type,
+                    serial++ & 0xFF));
+            return readState(4000);
+        }
+        MideaProtocol.State setFrom(MideaProtocol.State cur,
+                                    boolean power, int fan,
+                                    int target) throws Exception {
+            writeCommand(MideaProtocol.setCommand(type, cur,
+                    power, fan, target, serial++ & 0xFF));
+            try {
+                return readState(2500);
+            } catch (java.net.SocketTimeoutException te) {
+                // No set-confirmation frame: ask for status in
+                // the same session before claiming anything.
+                try {
+                    return query();
+                } catch (Exception e) {
+                    throw new Exception("Sent to the humidifier, "
+                            + "but it didn't confirm — tap "
+                            + "Status to check what it did.");
+                }
+            }
+        }
+    }
+    MideaProtocol.State mideaLocalQuery(JSONObject d,
+                                        String tokenHex,
+                                        String keyHex)
+            throws Exception {
+        synchronized (mideaLocalLock) {
+            MideaSession session =
+                    new MideaSession(d, tokenHex, keyHex);
+            try {
+                return session.query();
+            } finally {
+                session.close();
+            }
+        }
+    }
+    static final class MideaResult {
+        MideaProtocol.State state;
+        String note = "";
+    }
+    /** Query first, then set only the requested field, all in
+     * one local session. No blind sets. */
+    MideaResult mideaLocalCommand(JSONObject d, String action)
+            throws Exception {
+        synchronized (mideaLocalLock) {
+            MideaSession session = new MideaSession(d, null, null);
+            try {
+                MideaProtocol.State cur = session.query();
+                MideaResult result = new MideaResult();
+                result.state = cur;
+                if ("status".equals(action)) return result;
+                boolean power = cur.power;
+                int fan = cur.fan > 0 ? cur.fan : 60;
+                int target = cur.target >= 30 && cur.target <= 80
+                        ? cur.target : 50;
+                if ("power".equals(action)) {
+                    power = !cur.power;
+                } else if ("humUp".equals(action)
+                        || "humDown".equals(action)) {
+                    int base = ((target + 2) / 5) * 5;
+                    int next = MideaProtocol.clampTarget(base
+                            + ("humUp".equals(action) ? 5 : -5));
+                    if (next == cur.target) {
+                        result.note = "Already at "
+                                + (next <= 30 ? "minimum"
+                                        : "maximum")
+                                + " target " + next + "%.";
+                        return result;
+                    }
+                    target = next;
+                    if (cur.target < 30 || cur.target > 80)
+                        result.note = "Target wasn't reported; "
+                                + "set to " + next + "%.";
+                } else if ("fan".equals(action)) {
+                    fan = cur.fan > 0
+                            ? MideaProtocol.nextFanSpeed(
+                                    session.type, cur.fan)
+                            : 60;
+                }
+                result.state = session.setFrom(cur, power, fan,
+                        target);
+                return result;
+            } finally {
+                session.close();
+            }
+        }
+    }
+    void mideaCommand(JSONObject d, TextView status,
+                      Button powerBtn, Button fanBtn,
+                      String action) {
+        String key = d.optString("deviceId") + "@"
+                + d.optString("ip");
+        if (!mideaBusy.add(key)) {
+            toast("Already asking the humidifier…");
+            return;
+        }
+        status.setText("Asking the humidifier on Wi-Fi…");
+        bg(() -> {
+            try {
+                MideaResult result = mideaLocalCommand(d, action);
+                mideaStates.put(d.optString("deviceId"),
+                        result.state);
+                String line = MideaProtocol.summary(result.state)
+                        + (result.note.isEmpty() ? ""
+                                : " — " + result.note);
+                mideaBusy.remove(key);
+                onUi(() -> {
+                    status.setText(line
+                            + " — read from the humidifier. "
+                            + "Tap Status to ask again.");
+                    if (powerBtn != null)
+                        powerBtn.setText(result.state.power
+                                ? "Power: On" : "Power: Off");
+                    if (fanBtn != null && result.state.fan > 0)
+                        fanBtn.setText("Fan: "
+                                + result.state.fan);
+                });
+            } catch (Exception e) {
+                String msg = e.getMessage() == null
+                        ? "Humidifier didn't answer"
+                        : e.getMessage();
+                mideaBusy.remove(key);
+                onUi(() -> {
+                    status.setText(msg);
+                    toast(msg);
+                });
+            }
+        });
+    }
+
     void openGoogleHomeApp() {
         // v7.30: manifest <queries> declares the Google Home
         // package -- Android 11+ package visibility otherwise
@@ -4731,17 +5912,33 @@ public class MainActivity extends Activity {
     }
 
     String humidifierHint(JSONObject d) {
-        if ("midea".equals(d.optString("kind")))
-            return "Found on your Wi-Fi by Midea LAN discovery ("
-                    + d.optString("detail") + "). "
-                    + ("3".equals(d.optString("protocol"))
-                    ? "Protocol V3 needs the per-device token/key "
-                    + "Midea's cloud issues to your MSmartHome "
-                    + "account before local control unlocks — "
-                    + "until then control it in Google Home / "
-                    + "MSmartHome. No token is guessed."
-                    : "Protocol V2 — local control route; "
-                    + "Google Home still controls it too.");
+        if ("midea".equals(d.optString("kind"))) {
+            MideaProtocol.State st =
+                    mideaStates.get(d.optString("deviceId"));
+            if (st != null && st.known)
+                return MideaProtocol.summary(st)
+                        + " — read from the humidifier on your "
+                        + "Wi-Fi. Tap Status to ask again.";
+            if (d.optString("deviceId").isEmpty()
+                    || "0".equals(d.optString("deviceId")))
+                return "Found before v7.50, so its device id "
+                        + "wasn't saved. Tap Scan Wi-Fi again, "
+                        + "then sign in to MSmartHome to link it "
+                        + "for local control.";
+            if (mideaCanControl(d))
+                return "Local control ready ("
+                        + d.optString("detail") + "). Power and "
+                        + "humidity are read from the humidifier "
+                        + "itself — tap Status to ask it.";
+            return "Found on your Wi-Fi (" + d.optString("detail")
+                    + "). Protocol V3 needs the per-device "
+                    + "token/key from your MSmartHome account "
+                    + "before local control unlocks. Sign in "
+                    + "below with the account the humidifier was "
+                    + "paired to — a Google Home link alone "
+                    + "isn't enough. Your password is never "
+                    + "stored; control is then local.";
+        }
         return "Smart humidifier/dehumidifier seen on Wi-Fi. "
                 + "Brands with a real local route are controlled "
                 + "here when found; cloud-only ones (many Levoit/"
@@ -4751,9 +5948,66 @@ public class MainActivity extends Activity {
     }
     void addHumidifierControls(LinearLayout card, JSONObject d,
                                TextView status) {
+        boolean midea = "midea".equals(d.optString("kind"));
+        if (midea && mideaCanControl(d)) {
+            // Real local controls. Labels come from the last
+            // device reply; every tap queries first, then sets
+            // only the requested field.
+            MideaProtocol.State st =
+                    mideaStates.get(d.optString("deviceId"));
+            LinearLayout r1 = row();
+            Button power = btn(st != null && st.known
+                    ? (st.power ? "Power: On" : "Power: Off")
+                    : "Power", GH_BLUE, Color.WHITE, 99);
+            power.setOnClickListener(v ->
+                    mideaCommand(d, status, power, null, "power"));
+            r1.addView(power,
+                    new LinearLayout.LayoutParams(0, dp(50), 2));
+            Button humDown = btn("Humidity −", CHIP, INK, 99);
+            LinearLayout.LayoutParams hdp =
+                    new LinearLayout.LayoutParams(0, dp(50), 1);
+            hdp.leftMargin = dp(8); humDown.setLayoutParams(hdp);
+            humDown.setOnClickListener(v ->
+                    mideaCommand(d, status, power, null, "humDown"));
+            r1.addView(humDown);
+            Button humUp = btn("Humidity +", CHIP, INK, 99);
+            LinearLayout.LayoutParams hup =
+                    new LinearLayout.LayoutParams(0, dp(50), 1);
+            hup.leftMargin = dp(8); humUp.setLayoutParams(hup);
+            humUp.setOnClickListener(v ->
+                    mideaCommand(d, status, power, null, "humUp"));
+            r1.addView(humUp);
+            card.addView(r1, lp(-1, -2, 12));
+            LinearLayout r2 = row();
+            Button fan = btn(st != null && st.fan > 0
+                    ? "Fan: " + st.fan : "Fan cycle", CHIP, INK, 99);
+            fan.setOnClickListener(v ->
+                    mideaCommand(d, status, power, fan, "fan"));
+            r2.addView(fan,
+                    new LinearLayout.LayoutParams(0, dp(50), 1));
+            Button refresh = btn("Status / Refresh", CHIP, INK, 99);
+            LinearLayout.LayoutParams rfp =
+                    new LinearLayout.LayoutParams(0, dp(50), 1);
+            rfp.leftMargin = dp(8); refresh.setLayoutParams(rfp);
+            refresh.setOnClickListener(v ->
+                    mideaCommand(d, status, power, fan, "status"));
+            r2.addView(refresh);
+            card.addView(r2, lp(-1, -2, 8));
+        } else if (midea
+                && !d.optString("deviceId").isEmpty()
+                && !"0".equals(d.optString("deviceId"))) {
+            Button signIn = btn("Sign in to MSmartHome",
+                    GH_BLUE, Color.WHITE, 99);
+            signIn.setOnClickListener(v -> showMideaSignIn(d));
+            card.addView(signIn, lp(-1, dp(52), 12));
+        } else if (midea) {
+            Button scan = btn("Scan Wi-Fi again", GH_BLUE,
+                    Color.WHITE, 99);
+            scan.setOnClickListener(v -> scanGoogleHome());
+            card.addView(scan, lp(-1, dp(52), 12));
+        }
         LinearLayout r = row();
-        Button open = btn("Control in Google Home app",
-                GH_BLUE, Color.WHITE, 99);
+        Button open = btn("Google Home app", CHIP, INK, 99);
         open.setOnClickListener(v -> openGoogleHomeApp());
         r.addView(open, new LinearLayout.LayoutParams(0, dp(50), 1));
         Button ir = btn("Add IR remote", CHIP, INK, 99);
@@ -4765,13 +6019,15 @@ public class MainActivity extends Activity {
                         java.util.Locale.US).contains("dehumid")
                         ? "Dehumidifier" : "Humidifier"));
         r.addView(ir);
-        card.addView(r, lp(-1, -2, 12));
-        card.addView(text("Also searched: Midea/Comfee LAN, "
-                + "HomeKit, Matter, Tuya/Smart Life, Xiaomi miio. "
-                + "If yours only lives in Google Home and never "
-                + "answers locally, it won't appear — that's the "
-                + "cloud-only limit, stated plainly.",
-                12, SUB, false), lp(-1, -2, 8));
+        card.addView(r, lp(-1, -2, 8));
+        if (!midea)
+            card.addView(text("Also searched: Midea/Comfee LAN, "
+                    + "HomeKit, Matter, Tuya/Smart Life, Xiaomi "
+                    + "miio. If yours only lives in Google Home "
+                    + "and never answers locally, it won't "
+                    + "appear — that's the cloud-only limit, "
+                    + "stated plainly.", 12, SUB, false),
+                    lp(-1, -2, 8));
     }
     void discoverMidea(Map<String, JSONObject> found) {
         try (DatagramSocket sock = new DatagramSocket()) {
@@ -4813,9 +6069,26 @@ public class MainActivity extends Activity {
                             + hit[3] + " • port " + hit[4]);
                     o.put("protocol", hit[3]);
                     o.put("ip", p.getAddress().getHostAddress());
+                    // v7.50: real port (LE), device id + SN for
+                    // MSmartHome token matching and local control.
+                    o.put("type", hit[0]);
+                    try {
+                        o.put("port", Integer.parseInt(hit[4]));
+                    } catch (Exception ignored) {
+                        o.put("port", MideaProtocol.DEFAULT_PORT);
+                    }
+                    if (hit.length > 6) o.put("deviceId", hit[6]);
+                    if (hit.length > 7) o.put("sn", hit[7]);
+                    if (hit.length > 8 && !hit[8].isEmpty())
+                        o.put("subtype", hit[8]);
                     synchronized (found) {
-                        found.put("midea|" + o.optString("ip")
-                                + "|" + hit[0], o);
+                        String key = hit.length > 6
+                                && !hit[6].isEmpty()
+                                && !"0".equals(hit[6])
+                                ? "midea|" + hit[6]
+                                : "midea|" + o.optString("ip")
+                                        + "|" + hit[0];
+                        found.put(key, o);
                     }
                 } catch (Exception timeout) {}
             }
@@ -5799,7 +7072,7 @@ public class MainActivity extends Activity {
         // Updates from GitHub releases (UpdateProtocol.REPO_SLUG).
         LinearLayout updates = settingCard(l, "UPDATES");
         updates.addView(text("Current version: " + currentVersionName(), 17, INK, false));
-        updates.addView(text("What's new in 7.49:\n\u2022 Fixed the huge blank humidifier card in Google Home.\n\u2022 Your Midea humidifier now shows its name, model and IP properly.", 14, SUB, false), lp(-1, -2, 10));
+        updates.addView(text("What's new in 7.50:\n\u2022 Sign in to MSmartHome on the humidifier card to fetch its local token/key.\n\u2022 Control the Midea humidifier/dehumidifier locally: power, humidity, fan and live status.", 14, SUB, false), lp(-1, -2, 10));
         updates.addView(text("New versions are published as GitHub releases ("
                 + UpdateProtocol.REPO_SLUG + "). Downloading an update "
                 + "installs it over this copy — your devices and settings stay.",
@@ -5951,7 +7224,7 @@ public class MainActivity extends Activity {
                     .getPackageInfo(getPackageName(), 0).versionName;
             if (v != null && !v.isEmpty()) return v;
         } catch (Exception ignored) {}
-        return "7.49";
+        return "7.50";
     }
     int currentVersionCode() {
         try {
