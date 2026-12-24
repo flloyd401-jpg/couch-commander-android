@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Add Hauser TV candidate code sets to assets/irdb.json.gz (v7.23).
+"""Add Hauser TV candidate code sets to assets/irdb.json.gz (v7.26).
 
 Hauser is a white-label TV brand (sold e.g. in Azerbaijan as 32" Android
 smart TVs, "German brand" marketing). No Hauser entry exists in
@@ -13,6 +13,26 @@ import copy, gzip, json, os
 
 APP = os.path.expanduser("~/workspace/ir-remote-app")
 PATH = os.path.join(APP, "assets/irdb.json.gz")
+
+
+# v7.26: tester found his Hauser 32 LE 650US (Android 11) works with the
+# "Smart Tech" brand in Honor's Smart Remote app. Smart Tech TVs are made
+# by Express Luck; their original remote (306045097FHUN006) is shared with
+# Nevir/Schneider/Selecline/Tokai/Sogo/Sunstech/Vestel/OK/Manta/Hyundai,
+# and their Android sets use the CX-616 remote, which replacement listings
+# cross-reference to Kogan RCKGNTV005. Those sets now lead the Hauser walk
+# (try 1 = Smart Tech / Nevir-type) and also ship under brand "Smart Tech"
+# (tools/add_smart_tech.py). No published Smart Tech codes exist in
+# Flipper-IRDB/probonopd/Harmony, so these are the shared-remote clones.
+SMART_TECH = [
+    ("Nevir", "NEVIR NVR-7409-39HD-N", "Hauser TV - x (Smart Tech Nevir-type)"),
+    ("Kogan", "Kogan KALED50XU9210STB", "Hauser TV - x (Smart Tech CX-616 Kogan-type)"),
+    ("OK", "OLC-B-D4", "Hauser TV - x (Smart Tech OK RC5)"),
+    ("Schneider", "RC202 (11,11)", "Hauser TV - x (Smart Tech Schneider-type)"),
+    ("Vestel", "Unknown_TV 0,-1", "Hauser TV - x (Smart Tech Vestel RC5)"),
+    ("Manta", "Manta", "Hauser TV - x (Smart Tech Manta-type)"),
+    ("Hyundai", "l17t (170,3)", "Hauser TV - x (Smart Tech Hyundai-type)"),
+]
 
 # (source brand, source model, Hauser model label) in try order:
 # Chinese Android-TV platforms first (Hauser smart sets), then Vestel.
@@ -163,16 +183,16 @@ with gzip.open(PATH, "rt", encoding="utf-8") as f:
     db = json.load(f)
 remotes = [r for r in db["remotes"] if r["brand"].lower() != "hauser"]
 added = []
-for brand, model, label in CANDIDATES:
+for brand, model, label in SMART_TECH + CANDIDATES:
     src = [r for r in remotes if r["brand"] == brand and r["model"] == model]
     assert len(src) == 1, (brand, model, len(src))
     row = copy.deepcopy(src[0])
     row["brand"] = "Hauser"
     row["model"] = label
     row["type"] = "TV"
-    assert any("power" in b.lower() or b == "OFF" for b in row["buttons"]), label
+    assert any("power" in b.lower() or b in ("OFF","Standby") for b in row["buttons"]), label
     added.append(row)
-added = SYNTH + added
+added = added[:len(SMART_TECH)] + SYNTH + added[len(SMART_TECH):]
 _seen = set(); _dedup = []
 for _r in added:
     _sig = json.dumps(_r["buttons"], sort_keys=True)

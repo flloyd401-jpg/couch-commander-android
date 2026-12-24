@@ -3389,7 +3389,7 @@ public class MainActivity extends Activity {
         // Updates from GitHub releases (UpdateProtocol.REPO_SLUG).
         LinearLayout updates = settingCard(l, "UPDATES");
         updates.addView(text("Current version: " + currentVersionName(), 17, INK, false));
-        updates.addView(text("What's new in 7.25: counts corrected everywhere. The built-in database is 9,728 remotes across 1,896 brands (305,665 button codes) -- the home screen, Settings, README and release notes now all say the same true numbers (an earlier release note wrongly said 8,038 profiles / 10,400+ codes). No codes were added or removed in this build; Hauser still walks 88 candidate IR sets, and Android/Google TV code pairing from 7.24 is unchanged.",
+        updates.addView(text("What's new in 7.26: Hauser = Smart Tech. A tester found his Hauser 32 LE 650US (Android 11) answers to the Smart Tech brand in Honor Smart Remote, so Hauser try 1 is now the Smart Tech set (Express Luck shared-remote family: Nevir-type first, then CX-616/Kogan, OK RC5, Schneider, Vestel RC5, Manta, Hyundai), ahead of the previous 88 sets (92 total). Smart Tech also ships as its own brand with 12 TV sets. Database: 9,739 remotes / 1,896 brands / 306,073 button codes. Honest limit: no published Smart Tech codes exist, so these are shared-remote clones -- report which try number answers.",
                 13, SUB, false), lp(-1, -2, 4));
         updates.addView(text("New versions are published as GitHub releases ("
                 + UpdateProtocol.REPO_SLUG + "). Downloading an update "
@@ -3514,7 +3514,7 @@ public class MainActivity extends Activity {
                     .getPackageInfo(getPackageName(), 0).versionName;
             if (v != null && !v.isEmpty()) return v;
         } catch (Exception ignored) {}
-        return "7.25";
+        return "7.26";
     }
     String lastCheckedText() {
         long at = prefs.getLong("update_last_checked", 0);

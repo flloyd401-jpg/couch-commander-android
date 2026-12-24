@@ -1,6 +1,6 @@
 # Couch Commander - Universal Remote
 
-Latest: v7.25 -- counts corrected everywhere: 9,728 built-in IR remotes / 1,896 brands / 305,665 button codes (home, Settings, README and release notes agree). Includes 7.24 Android/Google TV code pairing and Power-first wizard.
+Latest: v7.26 -- Hauser = Smart Tech: Hauser try 1 is now the Smart Tech set (tester-confirmed via Honor Smart Remote on a Hauser 32 LE 650US), Smart Tech ships as its own brand (12 TV sets), Hauser walks 92 sets. 9,739 built-in IR remotes / 1,896 brands / 306,073 button codes. Includes 7.24 Android/Google TV code pairing and Power-first wizard.
 
 Universal IR remote for HONOR Magic8 Pro (any Android phone with an IR blaster).
 UI modeled on HONOR Smart Remote / MagicOS (light theme, #256FFF accent, device
@@ -81,7 +81,7 @@ an honest no-capture note (Tizen remote API has no capture call).
 Protected video may capture black.
 
 ## Database & protocols
-- Built-in (v3): 9,728 remotes / 1,896 brands / 751 TV brands / 305,665 button codes from Flipper-IRDB (curated + IR_Plus + Pronto conversions) and probonopd/irdb (JP1). TV 3,344, Receiver 869, Cable Box 499, DVD 467, Projector 244, Light 210, AC 198, Fan 182, Soundbar 125, Blu-ray 116, Speaker 86, Heater 60, Streaming 47, Other 3,281. Gzipped asset ~2.9 MB. v7.20 added Hauser (11 candidate sets; v7.22 expanded to 39, v7.23 to 88, CVTE/MStar synthesized sets first) plus 282 more TV brands x 5 candidate OEM sets (tools/add_hauser.py, tools/expand_tv_brands.py) for white-label brands absent from all source DBs.
+- Built-in (v3): 9,739 remotes / 1,896 brands / 751 TV brands / 306,073 button codes from Flipper-IRDB (curated + IR_Plus + Pronto conversions) and probonopd/irdb (JP1). TV 3,355, Receiver 869, Cable Box 499, DVD 467, Projector 244, Light 210, AC 198, Fan 182, Soundbar 125, Blu-ray 116, Speaker 86, Heater 60, Streaming 47, Other 3,281. Gzipped asset ~2.9 MB. v7.20 added Hauser (11 candidate sets; v7.22 expanded to 39, v7.23 to 88; v7.26 leads with Smart Tech shared-remote sets, 92 total, and adds Smart Tech brand x12, tools/add_smart_tech.py) plus 282 more TV brands x 5 candidate OEM sets (tools/add_hauser.py, tools/expand_tv_brands.py) for white-label brands absent from all source DBs.
   AC 161, Fan 161, Projector 126, Receiver 103, Cable Box 48, DVD 30,
   Blu-ray 53, Streaming 26, Light 168, Heater 36, Speaker 78).
   Includes Hisense HS215 soundbar (NEC addr 0x04: Power 0x20, Mute 0x21,
