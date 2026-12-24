@@ -351,6 +351,10 @@ public class MainActivity extends Activity {
     // their order and never contend on one ADB/SSAP session.
     final java.util.concurrent.ExecutorService lanKeyPool =
             Executors.newSingleThreadExecutor();
+    // v7.29 Google Home tab: last local Cast/Matter scan, persisted
+    // so the tab still shows the house when opened offline.
+    final List<JSONObject> googleHomeDevices = new ArrayList<>();
+    volatile boolean googleHomeScanning = false;
     String lastRouteKey = "";
     long lastRouteToastAt = 0;
     final Runnable powerPeriodic = new Runnable() {
@@ -2693,6 +2697,13 @@ public class MainActivity extends Activity {
             rp.topMargin = dp(10); refreshStates.setLayoutParams(rp);
             l.addView(refreshStates);
         }
+        Button googleHome = btn("Google Home", CHIP, INK, 99);
+        googleHome.setTextSize(14);
+        googleHome.setContentDescription("Google Home devices on this Wi-Fi");
+        googleHome.setOnClickListener(v -> showGoogleHome());
+        LinearLayout.LayoutParams ghp = new LinearLayout.LayoutParams(dp(170), dp(42));
+        ghp.topMargin = dp(10); googleHome.setLayoutParams(ghp);
+        l.addView(googleHome);
         addLinkSuggestion(l);
         if (!saved.isEmpty() || !lights.isEmpty() || !rooms.isEmpty())
             l.addView(roomSelector());
@@ -2800,6 +2811,471 @@ public class MainActivity extends Activity {
         refreshPowerStates(false);
         ui.removeCallbacks(powerPeriodic);
         ui.postDelayed(powerPeriodic, 30000);
+    }
+    // ---------- Google Home tab (v7.29, local Cast + Matter) ----------
+    // No Google-account sign-in: Google's Home APIs need a developer
+    // project + OAuth + downloadable SDK + Play services + a supported
+    // hub, and cloud-to-cloud is for device makers. Locally, Cast
+    // devices (speakers/displays/TVs/groups in Google Home) answer
+    // discovery + CastV2 control with no account, and Matter devices
+    // can be seen (control needs commissioning into our own fabric or
+    // the Home APIs -- never claimed here).
+    void loadGoogleHomeDevices() {
+        if (!googleHomeDevices.isEmpty()) return;
+        try {
+            JSONArray a = new JSONArray(
+                    prefs.getString("google_home_devices", "[]"));
+            for (int i = 0; i < a.length(); i++)
+                googleHomeDevices.add(a.getJSONObject(i));
+        } catch (Exception ignored) {}
+    }
+    void saveGoogleHomeDevices() {
+        try {
+            JSONArray a = new JSONArray();
+            for (JSONObject o : googleHomeDevices) a.put(o);
+            prefs.edit().putString("google_home_devices", a.toString())
+                    .putLong("google_home_scan_at",
+                            System.currentTimeMillis()).apply();
+        } catch (Exception ignored) {}
+    }
+    void showGoogleHome() {
+        backAction = this::showHome;
+        loadGoogleHomeDevices();
+        LinearLayout l = root();
+        l.addView(header("Google Home", this::showHome));
+        l.addView(text("Speakers, displays, Cast TVs and Matter devices "
+                + "on this Wi-Fi — found locally, no sign-in. Cast "
+                + "devices can be controlled here (volume, mute, stop "
+                + "casting, play/pause). Matter devices are shown; "
+                + "controlling them needs Google Home or pairing them "
+                + "into Couch Commander (see below).",
+                14, SUB, false), lp(-1, -2, 8));
+        LinearLayout actions = row();
+        Button scan = btn(googleHomeScanning ? "Scanning…"
+                : "Scan this Wi-Fi", BLUE, onAccent(), 99);
+        scan.setEnabled(!googleHomeScanning);
+        scan.setOnClickListener(v -> scanGoogleHome());
+        actions.addView(scan, new LinearLayout.LayoutParams(0, dp(52), 1));
+        Button openApp = btn("Open Google Home app", CHIP, INK, 99);
+        LinearLayout.LayoutParams oap =
+                new LinearLayout.LayoutParams(0, dp(52), 1);
+        oap.leftMargin = dp(10); openApp.setLayoutParams(oap);
+        openApp.setOnClickListener(v -> openGoogleHomeApp());
+        actions.addView(openApp);
+        l.addView(actions, lp(-1, -2, 16));
+        long scanAt = prefs.getLong("google_home_scan_at", 0);
+        if (scanAt > 0 && !googleHomeDevices.isEmpty())
+            l.addView(text("Last scan: "
+                    + android.text.format.DateFormat.getTimeFormat(this)
+                            .format(new Date(scanAt))
+                    + " • " + googleHomeDevices.size() + " device(s)",
+                    13, SUB, false), lp(-1, -2, 10));
+        if (googleHomeDevices.isEmpty()) {
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setBackground(round(CARD, 24));
+            card.setPadding(dp(22), dp(22), dp(22), dp(22));
+            card.addView(text(googleHomeScanning
+                    ? "Scanning your Wi-Fi…" : "Nothing found yet",
+                    17, INK, true));
+            card.addView(text("Tap Scan this Wi-Fi with the phone on the "
+                    + "same network as your speakers/TVs (not a guest "
+                    + "network). Nest speakers/displays, Chromecasts, "
+                    + "Google TVs and speaker groups answer as Cast; "
+                    + "Matter lights/plugs/locks answer as Matter.",
+                    14, SUB, false), lp(-1, -2, 8));
+            l.addView(card, lp(-1, -2, 16));
+        } else {
+            for (JSONObject d : new ArrayList<>(googleHomeDevices))
+                l.addView(googleHomeCard(d), lp(-1, -2, 12));
+        }
+        // Honest limits, in the open -- not buried.
+        LinearLayout limits = new LinearLayout(this);
+        limits.setOrientation(LinearLayout.VERTICAL);
+        limits.setBackground(round(CARD, 24));
+        limits.setPadding(dp(22), dp(22), dp(22), dp(22));
+        limits.addView(text("About signing in to Google Home", 17, INK, true));
+        limits.addView(text("Google doesn't offer a general \"sign in and "
+                + "control my whole Google Home\" API for apps like this. "
+                + "The official Home APIs need a Google developer project, "
+                + "OAuth approval, Google's downloadable SDK, Play "
+                + "services, Android 10+ and a supported Nest hub — and "
+                + "they only cover supported Matter/cloud devices, not "
+                + "every device in the Google Home app. So this tab "
+                + "works locally instead: Cast control is real and "
+                + "account-free; Matter devices are visible here and "
+                + "fully controllable in the Google Home app (button "
+                + "above), or here once they're also added as Smart TVs/"
+                + "lights. The Vita edition can't do account sign-in at "
+                + "all (no Play services) — local Cast/Matter viewing is "
+                + "the route there too.",
+                14, SUB, false), lp(-1, -2, 8));
+        l.addView(limits, lp(-1, -2, 20));
+        setContentView(scroll(l));
+    }
+    View googleHomeCard(JSONObject d) {
+        String kind = d.optString("kind");
+        boolean cast = "cast".equals(kind);
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(round(CARD, 24));
+        card.setPadding(dp(20), dp(18), dp(20), dp(18));
+        card.addView(text(d.optString("name", "Device"), 17, INK, true));
+        StringBuilder meta = new StringBuilder(d.optString("detail"));
+        if (!d.optString("model").isEmpty())
+            meta.append(" • ").append(d.optString("model"));
+        if (!d.optString("ip").isEmpty())
+            meta.append(" • ").append(d.optString("ip"));
+        card.addView(text(meta.toString(), 13, SUB, false), lp(-1, -2, 4));
+        TextView status = text(cast ? "Tap Status to ask it what's on"
+                : "Visible on Wi-Fi — control in Google Home app",
+                13, SUB, false);
+        card.addView(status, lp(-1, -2, 6));
+        if (cast) {
+            LinearLayout r1 = row();
+            Button st = btn("Status", CHIP, INK, 99);
+            st.setOnClickListener(v -> castCommand(d, "status", status));
+            r1.addView(st, new LinearLayout.LayoutParams(0, dp(48), 1));
+            Button playPause = btn("Play / Pause", CHIP, INK, 99);
+            LinearLayout.LayoutParams pp =
+                    new LinearLayout.LayoutParams(0, dp(48), 1);
+            pp.leftMargin = dp(8); playPause.setLayoutParams(pp);
+            playPause.setOnClickListener(
+                    v -> castCommand(d, "playpause", status));
+            r1.addView(playPause);
+            Button stop = btn("Stop casting", CHIP, RED, 99);
+            LinearLayout.LayoutParams sp =
+                    new LinearLayout.LayoutParams(0, dp(48), 1);
+            sp.leftMargin = dp(8); stop.setLayoutParams(sp);
+            stop.setOnClickListener(v -> castCommand(d, "stop", status));
+            r1.addView(stop);
+            card.addView(r1, lp(-1, -2, 12));
+            LinearLayout r2 = row();
+            Button volDown = btn("Vol −", CHIP, INK, 99);
+            volDown.setOnClickListener(v -> castCommand(d, "voldown", status));
+            r2.addView(volDown, new LinearLayout.LayoutParams(0, dp(48), 1));
+            Button mute = btn("Mute", CHIP, INK, 99);
+            LinearLayout.LayoutParams mp =
+                    new LinearLayout.LayoutParams(0, dp(48), 1);
+            mp.leftMargin = dp(8); mute.setLayoutParams(mp);
+            mute.setOnClickListener(v -> castCommand(d, "mute", status));
+            r2.addView(mute);
+            Button volUp = btn("Vol +", CHIP, INK, 99);
+            LinearLayout.LayoutParams vp =
+                    new LinearLayout.LayoutParams(0, dp(48), 1);
+            vp.leftMargin = dp(8); volUp.setLayoutParams(vp);
+            volUp.setOnClickListener(v -> castCommand(d, "volup", status));
+            r2.addView(volUp);
+            card.addView(r2, lp(-1, -2, 8));
+        } else {
+            Button openApp = btn("Control in Google Home app",
+                    CHIP, INK, 99);
+            openApp.setOnClickListener(v -> openGoogleHomeApp());
+            card.addView(openApp, lp(-1, dp(48), 12));
+        }
+        return card;
+    }
+    void openGoogleHomeApp() {
+        try {
+            Intent i = getPackageManager().getLaunchIntentForPackage(
+                    GoogleHomeProtocol.GOOGLE_HOME_PACKAGE);
+            if (i != null) { startActivity(i); return; }
+        } catch (Exception ignored) {}
+        toast("Google Home app isn't installed on this phone");
+    }
+    void scanGoogleHome() {
+        if (googleHomeScanning) return;
+        googleHomeScanning = true;
+        rebuildKeepingScroll(this::showGoogleHome);
+        new Thread(() -> {
+            Map<String, JSONObject> found =
+                    new java.util.concurrent.ConcurrentHashMap<>();
+            WifiManager.MulticastLock lock = multicastLock();
+            try {
+                // mDNS: Cast + Matter operational/commissionable.
+                try (DatagramSocket sock = new DatagramSocket()) {
+                    sock.setBroadcast(true); sock.setSoTimeout(400);
+                    InetAddress group = InetAddress.getByName("224.0.0.251");
+                    long deadline = System.currentTimeMillis() + 4500;
+                    int sends = 0;
+                    byte[] buf = new byte[8192];
+                    java.util.Set<String> txtAsked = new HashSet<>();
+                    while (System.currentTimeMillis() < deadline) {
+                        if (sends < 2) {
+                            for (String svc :
+                                    GoogleHomeProtocol.MDNS_SERVICES) {
+                                byte[] q = StreamingProtocol.mdnsQuery(svc);
+                                sock.send(new DatagramPacket(q, q.length,
+                                        group, 5353));
+                            }
+                            sends++;
+                        }
+                        try {
+                            DatagramPacket p =
+                                    new DatagramPacket(buf, buf.length);
+                            sock.receive(p);
+                            String[] hit = GoogleHomeProtocol.parseMdns(
+                                    p.getData(), p.getLength());
+                            if (hit == null) continue;
+                            String ip = p.getAddress().getHostAddress();
+                            mergeGoogleHome(found, hit, ip);
+                            if (hit[1].isEmpty() || hit[2].isEmpty()) {
+                                if (!hit[4].isEmpty()
+                                        && txtAsked.add(hit[4])) {
+                                    for (int qt : new int[]{16, 33}) {
+                                        byte[] q = StreamingProtocol
+                                                .mdnsQuery(hit[4], qt);
+                                        sock.send(new DatagramPacket(q,
+                                                q.length, group, 5353));
+                                    }
+                                }
+                            }
+                        } catch (Exception timeout) {}
+                    }
+                } catch (Exception ignored) {}
+                // Subnet :8008 sweep catches Cast devices that missed
+                // mDNS (AP multicast filtering is common).
+                String ownIp = localIpv4();
+                List<String> hosts = StreamingProtocol.subnetHosts(ownIp);
+                java.util.concurrent.ExecutorService pool =
+                        Executors.newFixedThreadPool(48);
+                for (String ip : hosts) {
+                    pool.submit(() -> {
+                        if (!portOpen(ip, 8008, 220)) return;
+                        String body = httpProbe(ip, 8008,
+                                "/setup/eureka_info?options=detail", 700);
+                        if (body.isEmpty()) return;
+                        String name = jsonStringField(body, "name");
+                        String model = jsonStringField(body, "model_name");
+                        if (model.isEmpty())
+                            model = jsonStringField(body, "modelName");
+                        if (name.isEmpty() && model.isEmpty()) return;
+                        mergeGoogleHome(found, new String[]{"cast",
+                                name.isEmpty() ? model : name, model,
+                                GoogleHomeProtocol.castKind(name, model, ""),
+                                ""}, ip);
+                    });
+                }
+                pool.shutdown();
+                try {
+                    pool.awaitTermination(10,
+                            java.util.concurrent.TimeUnit.SECONDS);
+                } catch (Exception ignored) {}
+                pool.shutdownNow();
+            } finally {
+                if (lock != null)
+                    try { lock.release(); } catch (Exception ignored) {}
+            }
+            List<JSONObject> out = new ArrayList<>(found.values());
+            Collections.sort(out, (a, b) -> {
+                int ka = "cast".equals(a.optString("kind")) ? 0 : 1;
+                int kb = "cast".equals(b.optString("kind")) ? 0 : 1;
+                if (ka != kb) return ka - kb;
+                return a.optString("name")
+                        .compareToIgnoreCase(b.optString("name"));
+            });
+            onUi(() -> {
+                googleHomeScanning = false;
+                googleHomeDevices.clear();
+                googleHomeDevices.addAll(out);
+                saveGoogleHomeDevices();
+                toast(out.isEmpty()
+                        ? "No Cast/Matter devices answered on this Wi-Fi"
+                        : "Found " + out.size() + " device(s)");
+                rebuildKeepingScroll(this::showGoogleHome);
+            });
+        }).start();
+    }
+    void mergeGoogleHome(Map<String, JSONObject> found, String[] hit,
+                         String ip) {
+        try {
+            String key = hit[0] + "|" + (ip == null ? "" : ip) + "|"
+                    + hit[4];
+            JSONObject old = found.get(key);
+            JSONObject o = old != null ? old : new JSONObject();
+            o.put("kind", hit[0]);
+            if (!hit[1].isEmpty()) o.put("name", hit[1]);
+            if (o.optString("name").isEmpty())
+                o.put("name", "cast".equals(hit[0])
+                        ? "Cast device" : "Matter device");
+            if (!hit[2].isEmpty()) o.put("model", hit[2]);
+            if (!hit[3].isEmpty()) o.put("detail", hit[3]);
+            if (ip != null && !ip.isEmpty()) o.put("ip", ip);
+            found.put(key, o);
+        } catch (Exception ignored) {}
+    }
+    /** One CastV2 session: connect, read receiver status, optionally
+     *  act, report the resulting status line. TLS with a permissive
+     *  trust manager -- Cast receivers present self-signed certs and
+     *  this is a LAN-only control channel (same as pychromecast). */
+    void castCommand(JSONObject d, String action, TextView status) {
+        String ip = d.optString("ip");
+        if (ip.isEmpty()) { toast("No IP for this device — rescan"); return; }
+        status.setText("Asking " + d.optString("name") + "…");
+        new Thread(() -> {
+            String result;
+            try {
+                result = castSession(ip, action);
+            } catch (Exception e) {
+                result = "No reply from " + ip
+                        + " — same Wi-Fi? (" + e.getClass().getSimpleName()
+                        + ")";
+            }
+            final String r = result;
+            onUi(() -> status.setText(r));
+        }).start();
+    }
+    String castSession(String ip, String action) throws Exception {
+        javax.net.ssl.SSLContext ctx =
+                javax.net.ssl.SSLContext.getInstance("TLS");
+        ctx.init(null, new javax.net.ssl.TrustManager[]{
+                new javax.net.ssl.X509TrustManager() {
+                    public void checkClientTrusted(
+                            java.security.cert.X509Certificate[] c,
+                            String a) {}
+                    public void checkServerTrusted(
+                            java.security.cert.X509Certificate[] c,
+                            String a) {}
+                    public java.security.cert.X509Certificate[]
+                            getAcceptedIssuers() {
+                        return new java.security.cert.X509Certificate[0];
+                    }
+                }}, new java.security.SecureRandom());
+        try (javax.net.ssl.SSLSocket sock =
+                     (javax.net.ssl.SSLSocket) ctx.getSocketFactory()
+                             .createSocket()) {
+            sock.connect(new InetSocketAddress(ip, 8009), 4000);
+            sock.setSoTimeout(4000);
+            sock.startHandshake();
+            OutputStream out = sock.getOutputStream();
+            InputStream in = sock.getInputStream();
+            String sender = "sender-couchcommander";
+            out.write(GoogleHomeProtocol.castFrame(sender, "receiver-0",
+                    GoogleHomeProtocol.NS_CONNECTION,
+                    GoogleHomeProtocol.connectPayload()));
+            out.write(GoogleHomeProtocol.castFrame(sender, "receiver-0",
+                    GoogleHomeProtocol.NS_RECEIVER,
+                    GoogleHomeProtocol.getReceiverStatusPayload(1)));
+            out.flush();
+            String statusJson = readCastPayload(in,
+                    GoogleHomeProtocol.NS_RECEIVER, "RECEIVER_STATUS");
+            if (statusJson == null)
+                return "Connected, but no status reply";
+            double level = GoogleHomeProtocol.jsonDouble(
+                    statusJson, "level", -1);
+            boolean muted = GoogleHomeProtocol.jsonBool(
+                    statusJson, "muted", false);
+            String sessionId = GoogleHomeProtocol.jsonString(
+                    statusJson, "sessionId");
+            String transportId = GoogleHomeProtocol.jsonString(
+                    statusJson, "transportId");
+            int req = 2;
+            switch (action) {
+                case "volup":
+                case "voldown": {
+                    double next = (level < 0 ? 0.5 : level)
+                            + ("volup".equals(action) ? 0.05 : -0.05);
+                    out.write(GoogleHomeProtocol.castFrame(sender,
+                            "receiver-0", GoogleHomeProtocol.NS_RECEIVER,
+                            GoogleHomeProtocol.setVolumePayload(
+                                    next, null, req++)));
+                    break;
+                }
+                case "mute":
+                    out.write(GoogleHomeProtocol.castFrame(sender,
+                            "receiver-0", GoogleHomeProtocol.NS_RECEIVER,
+                            GoogleHomeProtocol.setVolumePayload(
+                                    -1, !muted, req++)));
+                    break;
+                case "stop":
+                    if (sessionId.isEmpty())
+                        return GoogleHomeProtocol
+                                .receiverStatusLine(statusJson)
+                                + " • nothing to stop";
+                    out.write(GoogleHomeProtocol.castFrame(sender,
+                            "receiver-0", GoogleHomeProtocol.NS_RECEIVER,
+                            GoogleHomeProtocol.stopPayload(
+                                    sessionId, req++)));
+                    break;
+                case "playpause": {
+                    if (transportId.isEmpty())
+                        return GoogleHomeProtocol
+                                .receiverStatusLine(statusJson)
+                                + " • nothing playing";
+                    out.write(GoogleHomeProtocol.castFrame(sender,
+                            transportId, GoogleHomeProtocol.NS_CONNECTION,
+                            GoogleHomeProtocol.connectPayload()));
+                    out.write(GoogleHomeProtocol.castFrame(sender,
+                            transportId, GoogleHomeProtocol.NS_MEDIA,
+                            GoogleHomeProtocol.mediaStatusPayload(req++)));
+                    out.flush();
+                    String media = readCastPayload(in,
+                            GoogleHomeProtocol.NS_MEDIA, "MEDIA_STATUS");
+                    if (media == null)
+                        return "Playing app didn't report media status";
+                    long mediaSessionId = (long) GoogleHomeProtocol
+                            .jsonDouble(media, "mediaSessionId", -1);
+                    String playerState = GoogleHomeProtocol.jsonString(
+                            media, "playerState");
+                    if (mediaSessionId < 0)
+                        return "No media session to play/pause";
+                    String cmd = "PLAYING".equals(playerState)
+                            ? "PAUSE" : "PLAY";
+                    out.write(GoogleHomeProtocol.castFrame(sender,
+                            transportId, GoogleHomeProtocol.NS_MEDIA,
+                            GoogleHomeProtocol.mediaCommandPayload(
+                                    cmd, mediaSessionId, req++)));
+                    out.flush();
+                    String after = readCastPayload(in,
+                            GoogleHomeProtocol.NS_MEDIA, "MEDIA_STATUS");
+                    String nowState = after == null ? cmd
+                            : GoogleHomeProtocol.jsonString(
+                                    after, "playerState");
+                    return ("PAUSE".equals(cmd) ? "Paused" : "Playing")
+                            + " • " + nowState;
+                }
+                default:
+                    return GoogleHomeProtocol
+                            .receiverStatusLine(statusJson);
+            }
+            out.write(GoogleHomeProtocol.castFrame(sender, "receiver-0",
+                    GoogleHomeProtocol.NS_RECEIVER,
+                    GoogleHomeProtocol.getReceiverStatusPayload(req)));
+            out.flush();
+            String after = readCastPayload(in,
+                    GoogleHomeProtocol.NS_RECEIVER, "RECEIVER_STATUS");
+            return GoogleHomeProtocol.receiverStatusLine(
+                    after != null ? after : statusJson);
+        }
+    }
+    /** Read framed CastV2 messages until one matches namespace+type. */
+    String readCastPayload(InputStream in, String namespace, String type)
+            throws Exception {
+        long deadline = System.currentTimeMillis() + 5000;
+        while (System.currentTimeMillis() < deadline) {
+            byte[] head = castReadFully(in, 4);
+            if (head == null) return null;
+            int len = ((head[0] & 0xFF) << 24) | ((head[1] & 0xFF) << 16)
+                    | ((head[2] & 0xFF) << 8) | (head[3] & 0xFF);
+            if (len <= 0 || len > 262144) return null;
+            byte[] body = castReadFully(in, len);
+            if (body == null) return null;
+            String[] msg = GoogleHomeProtocol.parseCastMessage(body, len);
+            if (msg != null && namespace.equals(msg[0])
+                    && msg[1].contains("\"" + type + "\""))
+                return msg[1];
+        }
+        return null;
+    }
+    byte[] castReadFully(InputStream in, int n) throws Exception {
+        byte[] buf = new byte[n];
+        int got = 0;
+        while (got < n) {
+            int r = in.read(buf, got, n - got);
+            if (r < 0) return null;
+            got += r;
+        }
+        return buf;
     }
     // ---------- Home power-state fetch (v7.3) ----------
     void registerPowerBinding(String key, JSONObject obj, boolean light,
@@ -3485,6 +3961,7 @@ public class MainActivity extends Activity {
         // Updates from GitHub releases (UpdateProtocol.REPO_SLUG).
         LinearLayout updates = settingCard(l, "UPDATES");
         updates.addView(text("Current version: " + currentVersionName(), 17, INK, false));
+        updates.addView(text("What's new in 7.29: Google Home tab (home screen button). It finds Cast speakers/displays/TVs/speaker groups and Matter devices on this Wi-Fi locally -- no sign-in -- and controls Cast devices right here: status (what's playing + volume), Play/Pause, Stop casting, Vol +/-, Mute, over the same local Cast channel the Cast SDK uses. Matter devices are shown with their pairing state; controlling them still needs the Google Home app (one-tap button included) or adding them as Smart TVs/lights, because Google offers no general sign-in-and-control-my-home API for apps like this -- the official Home APIs need a developer project, OAuth, Google's SDK, Play services and a supported hub. The tab says all of this in the open. Database unchanged: 9,751 remotes / 1,896 brands / 306,591 button codes.", 14, SUB, false), lp(-1, -2, 10));
         updates.addView(text("What's new in 7.28: diagnostics-first Hauser/Smart Tech round. The test wizard now always shows the effective IR output (Sending via: Built-in IR blaster / USB dongle / none, setting + carrier ranges) and the last send (protocol, address/command, carrier actually transmitted, pattern length, OK/failed) so 'sent but ignored' splits from 'never transmitted'. New Blaster self-test button (wizard, wizard end, Settings > IR output) sends a known-good Samsung TV Power code -- if a Samsung toggles or another phone's camera sees the LED flash, the blaster works and the code set is wrong. Smart Tech/Hauser tries reordered: CX-616 Kogan-type first, then Nevir, Vestel RC5, OK RC5, Schneider, Manta, Hyundai, then carrier variants of the top sets (NEC tries at 36/40kHz, RC5 tries at 38kHz -- full button sets, carrier honored everywhere incl. widgets). Smart Tech 18 sets, Hauser 98. Database: 9,751 remotes / 1,896 brands / 306,591 button codes. Share diagnostics now includes the effective-output line and last send.", 14, SUB, false), lp(-1, -2, 10));
         updates.addView(text("What's new in 7.27: CRITICAL IR output fix. A tester on an Honor 400 Pro (built-in blaster) got 'No supported USB IR dongle plugged in' -- a stale USB output setting was overriding the phone's own emitter. Auto now always prefers the built-in blaster and never uses USB while one is present, a stored USB setting with no dongle plugged in migrates back to Auto on launch, invalid output values reset to Auto, and Settings shows whether the built-in blaster is detected. Explicit USB still works when a dongle is actually plugged in. Includes 7.26 Hauser = Smart Tech sets. Database unchanged: 9,739 remotes / 1,896 brands / 306,073 button codes.", 14, SUB, false), lp(-1, -2, 10));
         updates.addView(text("What's new in 7.26: Hauser = Smart Tech. A tester found his Hauser 32 LE 650US (Android 11) answers to the Smart Tech brand in Honor Smart Remote, so Hauser try 1 is now the Smart Tech set (Express Luck shared-remote family: Nevir-type first, then CX-616/Kogan, OK RC5, Schneider, Vestel RC5, Manta, Hyundai), ahead of the previous 88 sets (92 total). Smart Tech also ships as its own brand with 12 TV sets. Database: 9,739 remotes / 1,896 brands / 306,073 button codes. Honest limit: no published Smart Tech codes exist, so these are shared-remote clones -- report which try number answers.",
@@ -3612,7 +4089,7 @@ public class MainActivity extends Activity {
                     .getPackageInfo(getPackageName(), 0).versionName;
             if (v != null && !v.isEmpty()) return v;
         } catch (Exception ignored) {}
-        return "7.28";
+        return "7.29";
     }
     String lastCheckedText() {
         long at = prefs.getLong("update_last_checked", 0);
@@ -11117,12 +11594,12 @@ tintSeek(temp, BLUE, BLUE);
         }
     }
     Object[] adbRead(InputStream in) throws Exception {
-        byte[] head = readFully(in, 24);
+        byte[] head = castReadFully(in, 24);
         int cmd = StreamingProtocol.readLe(head, 0);
         int arg0 = StreamingProtocol.readLe(head, 4);
         int arg1 = StreamingProtocol.readLe(head, 8);
         int len = StreamingProtocol.readLe(head, 12);
-        byte[] payload = len > 0 ? readFully(in, len) : new byte[0];
+        byte[] payload = len > 0 ? castReadFully(in, len) : new byte[0];
         return new Object[]{cmd, arg0, arg1, payload};
     }
     byte[] readFully(InputStream in, int n) throws Exception {
