@@ -273,12 +273,12 @@ public class MainActivity extends Activity {
     // Fire TV / Android TV / Samsung) with NO IR blaster needed, so phones
     // without a blaster (most Samsung/Pixel) are first-class too. IR types
     // and Smart light coexist unchanged.
-    static final String[] TYPES = {"Smart TV", "TV", "Soundbar", "AC", "Fan", "Cable Box", "DVD", "Blu-ray",
+    static final String[] TYPES = {"Smart TV", "TV", "Soundbar", "AC", "Fan", "Air Purifier", "Cable Box", "DVD", "Blu-ray",
             "Projector", "Receiver", "Streaming", "Light", "Heater", "Speaker", "Other", "Smart light"};
     static final Map<String, String> ONLINE_CAT = new LinkedHashMap<>();
     static {
         ONLINE_CAT.put("TV", "TVs"); ONLINE_CAT.put("Soundbar", "SoundBars"); ONLINE_CAT.put("AC", "ACs");
-        ONLINE_CAT.put("Fan", "Fans"); ONLINE_CAT.put("Cable Box", "Cable_Boxes"); ONLINE_CAT.put("DVD", "DVD_Players");
+        ONLINE_CAT.put("Fan", "Fans"); ONLINE_CAT.put("Air Purifier", "Air_Purifiers"); ONLINE_CAT.put("Cable Box", "Cable_Boxes"); ONLINE_CAT.put("DVD", "DVD_Players");
         ONLINE_CAT.put("Blu-ray", "Blu-Ray"); ONLINE_CAT.put("Projector", "Projectors");
         ONLINE_CAT.put("Receiver", "Audio_and_Video_Receivers"); ONLINE_CAT.put("Streaming", "Streaming_Devices");
         ONLINE_CAT.put("Light", "LED_Lighting"); ONLINE_CAT.put("Heater", "Heaters"); ONLINE_CAT.put("Speaker", "Speakers");
@@ -965,6 +965,16 @@ public class MainActivity extends Activity {
         ALIASES.put("EQ", new String[]{"eq", "soundmode", "sound", "audio", "surround"});
         ALIASES.put("Info", new String[]{"info", "display"});
         ALIASES.put("Guide", new String[]{"guide", "epg"});
+        ALIASES.put("Auto", new String[]{"auto", "automode", "fan_auto", "fanauto"});
+        ALIASES.put("Purify", new String[]{"purify", "purifyair", "plasma", "ion", "ionizer", "anion", "sterilise", "sterilize"});
+        ALIASES.put("Turbo", new String[]{"turbo", "boost", "max"});
+        ALIASES.put("Sleep", new String[]{"sleep", "night", "nightmode", "moon"});
+        ALIASES.put("Ion", new String[]{"ion", "ionizer", "ion_generator", "anion", "plasma", "purify"});
+        ALIASES.put("Plasma", new String[]{"plasma", "ion", "purify"});
+        ALIASES.put("Night", new String[]{"night", "nightmode", "sleep", "moon"});
+        ALIASES.put("Display", new String[]{"display", "brightness", "light", "mood_light"});
+        ALIASES.put("Lock", new String[]{"lock", "childlock"});
+        ALIASES.put("Filter", new String[]{"filter", "filter_reset", "filterreset"});
     }
     JSONArray findButton(JSONObject remote, String function) {
         JSONObject btns = remote.optJSONObject("buttons");
@@ -2530,6 +2540,12 @@ public class MainActivity extends Activity {
             btns.add(quickBtn("Temp −", () -> sendAcTemp(r, "Temp-")));
             btns.add(quickBtn("Temp +", () -> sendAcTemp(r, "Temp+")));
             for (String fn : new String[]{"Mode", "Fan Speed", "Swing", "Timer"})
+                if (hasFunction(r, fn)) { final String f = fn;
+                    btns.add(quickBtn(fn, () -> send(r, f))); }
+        } else if (type.equals("Air Purifier")) {
+            for (String fn : new String[]{"Speed", "Auto", "Timer", "Turbo",
+                    "Sleep", "Purify", "Ion", "Plasma", "Night", "Mode",
+                    "Display", "Lock", "Filter", "Oscillate"})
                 if (hasFunction(r, fn)) { final String f = fn;
                     btns.add(quickBtn(fn, () -> send(r, f))); }
         } else if (type.equals("Fan")) {
@@ -5588,7 +5604,7 @@ public class MainActivity extends Activity {
         // Updates from GitHub releases (UpdateProtocol.REPO_SLUG).
         LinearLayout updates = settingCard(l, "UPDATES");
         updates.addView(text("Current version: " + currentVersionName(), 17, INK, false));
-        updates.addView(text("What's new in 7.42:\n\u2022 Settings gear redrawn as a proper gear.\n\u2022 Google Home redo and polish from 7.41 included.", 14, SUB, false), lp(-1, -2, 10));
+        updates.addView(text("What's new in 7.43:\n\u2022 Air Purifier device type: Asept-Air LIFE CELL + every remote purifier brand.\n\u2022 Settings gear fix from 7.42 included.", 14, SUB, false), lp(-1, -2, 10));
         updates.addView(text("New versions are published as GitHub releases ("
                 + UpdateProtocol.REPO_SLUG + "). Downloading an update "
                 + "installs it over this copy — your devices and settings stay.",
@@ -6954,6 +6970,7 @@ public class MainActivity extends Activity {
     String[] wizardSteps(String type) {
         if (type.equals("AC")) return new String[]{"Power", "Temp+", "Temp-", "Mode", "Fan Speed"};
         if (type.equals("Fan")) return new String[]{"Power", "Speed", "Oscillate", "Timer"};
+        if (type.equals("Air Purifier")) return new String[]{"Power", "Speed", "Auto", "Timer"};
         if (type.equals("Light")) return new String[]{"Power", "Vol+", "Vol-"};
         return new String[]{"Power", "Vol+", "Vol-", "Mute", "Input"}; // v7.24: Power first, then Vol+/Vol- (Justin/tester order)
     }
@@ -7222,6 +7239,18 @@ public class MainActivity extends Activity {
             tr.addView(minus); tr.addView(plus); card.addView(tr, lp(-2, -2, 14));
             l.addView(card, lp(-1, -2, 18));
             addChipRow(l, r, new String[]{"Mode", "Fan Speed", "Swing", "Timer"});
+        } else if (type.equals("Air Purifier")) {
+            View purSpacerTop = new View(this);
+            l.addView(purSpacerTop, new LinearLayout.LayoutParams(-1, 0, 1));
+            IconView purIcon = new IconView(this, "purifier", accentInk(), TINT, 99, null);
+            LinearLayout.LayoutParams pip = new LinearLayout.LayoutParams(dp(96), dp(96));
+            pip.gravity = Gravity.CENTER_HORIZONTAL; l.addView(purIcon, pip);
+            addChipRow(l, r, new String[]{"Speed", "Auto", "Timer", "Turbo"});
+            addChipRow(l, r, new String[]{"Purify", "Ion", "Plasma", "Sleep"});
+            addChipRow(l, r, new String[]{"Night", "Mode", "Display", "Lock"});
+            addChipRow(l, r, new String[]{"Filter", "Oscillate", "Light", "Info"});
+            View purSpacerBottom = new View(this);
+            l.addView(purSpacerBottom, new LinearLayout.LayoutParams(-1, 0, 1));
         } else if (type.equals("Fan")) {
             // Center the sparse fan controls vertically (spacers take the
             // slack; scroll() stretches root to viewport height) and surface
@@ -9855,7 +9884,7 @@ tintSeek(temp, BLUE, BLUE);
     static String typeKind(String type) {
         switch (type == null ? "" : type) {
             case "TV": case "Smart TV": return "tv"; case "Soundbar": return "soundbar"; case "AC": return "snow";
-            case "Fan": return "fan"; case "Cable Box": return "cable"; case "DVD": case "Blu-ray": return "disc";
+            case "Fan": return "fan"; case "Air Purifier": return "purifier"; case "Cable Box": return "cable"; case "DVD": case "Blu-ray": return "disc";
             case "Projector": return "projector"; case "Receiver": return "receiver";
             case "Streaming": return "stream"; case "Light": case "Smart light": return "light"; case "Heater": return "flame";
             case "Speaker": return "speaker"; default: return "spark";
@@ -10187,6 +10216,13 @@ tintSeek(temp, BLUE, BLUE);
                     for (int i=0;i<4;i++){ double a=i*Math.PI/2+0.6;
                         cv.drawCircle(cx+(float)Math.cos(a)*s*0.58f,cy+(float)Math.sin(a)*s*0.58f,s*0.34f,p); }
                     cv.drawCircle(cx,cy,s*0.2f,p); break;
+                case "purifier": stroke(sw);
+                    // tower purifier: rounded body, grille lines, clean-air swirl
+                    cv.drawRoundRect(new RectF(cx-s*0.62f,cy-s*0.95f,cx+s*0.62f,cy+s*0.95f),s*0.3f,s*0.3f,p);
+                    line(cv,cx-s*0.38f,cy-s*0.55f,cx+s*0.38f,cy-s*0.55f);
+                    line(cv,cx-s*0.38f,cy-s*0.28f,cx+s*0.38f,cy-s*0.28f);
+                    line(cv,cx-s*0.38f,cy-s*0.01f,cx+s*0.38f,cy-s*0.01f);
+                    fill(); cv.drawCircle(cx,cy+s*0.48f,s*0.16f,p); break;
                 case "cable": stroke(sw);
                     cv.drawRoundRect(new RectF(cx-s,cy-s*0.5f,cx+s,cy+s*0.5f),s*0.18f,s*0.18f,p);
                     fill(); cv.drawCircle(cx+s*0.62f,cy,s*0.14f,p); break;

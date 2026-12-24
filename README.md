@@ -1,6 +1,6 @@
 # Couch Commander - Universal Remote
 
-Latest: v7.42 -- settings gear redrawn as a proper filled 8-tooth gear (was a circle with spoke-lines). 9,751 built-in IR remotes / 1,896 brands / 306,591 button codes. Runs on Android 4.4+.
+Latest: v7.43 -- Air Purifier device type (Asept-Air LIFE CELL candidate walk + every remote purifier brand, 122 purifier brands). 10,342 built-in IR remotes / 1,959 brands / 311,090 button codes. Runs on Android 4.4+.
 
 Universal IR remote for HONOR Magic8 Pro (any Android phone with an IR blaster).
 UI modeled on HONOR Smart Remote / MagicOS (light theme, #256FFF accent, device
@@ -81,7 +81,7 @@ an honest no-capture note (Tizen remote API has no capture call).
 Protected video may capture black.
 
 ## Database & protocols
-- Built-in (v3): 9,751 remotes / 1,896 brands / 751 TV brands / 306,591 button codes from Flipper-IRDB (curated + IR_Plus + Pronto conversions) and probonopd/irdb (JP1). TV 3,367, Receiver 869, Cable Box 499, DVD 467, Projector 244, Light 210, AC 198, Fan 182, Soundbar 125, Blu-ray 116, Speaker 86, Heater 60, Streaming 47, Other 3,281. Gzipped asset ~2.9 MB. v7.20 added Hauser (11 candidate sets; v7.22 expanded to 39, v7.23 to 88; v7.26 leads with Smart Tech shared-remote sets and adds Smart Tech brand, v7.28 reorders tries + carrier variants for 98 Hauser / 18 Smart Tech sets, tools/add_smart_tech.py + tools/reorder_smart_tech.py) plus 282 more TV brands x 5 candidate OEM sets (tools/add_hauser.py, tools/expand_tv_brands.py) for white-label brands absent from all source DBs.
+- Built-in (v3): 10,342 remotes / 1,959 brands / 751 TV brands / 122 air-purifier brands / 311,090 button codes from Flipper-IRDB (curated + IR_Plus + Pronto conversions) and probonopd/irdb (JP1). TV 3,367, Receiver 869, Cable Box 499, DVD 467, Air Purifier 607, Projector 244, Light 210, AC 198, Fan 170, Soundbar 125, Blu-ray 116, Speaker 86, Heater 60, Streaming 47, Other 3,277. v7.43 (tools/add_air_purifiers.py) moved 16 real purifier sets (Winix/Rabbit Air/Prime3/3M/Shark/Blueair/Dyson Purifier/IQAir) from Fan/Other into the new Air Purifier type, added Asept-Air LIFE CELL 1550 with 26 candidate tries (no published Asept-Air codes exist; clones of real purifier/fan sets, wizard walks them), and 5 candidate sets each for 113 more purifier brands that ship a remote (many newer models are app/RF-only and may not answer IR -- labelled candidate). Gzipped asset ~2.9 MB. v7.20 added Hauser (11 candidate sets; v7.22 expanded to 39, v7.23 to 88; v7.26 leads with Smart Tech shared-remote sets and adds Smart Tech brand, v7.28 reorders tries + carrier variants for 98 Hauser / 18 Smart Tech sets, tools/add_smart_tech.py + tools/reorder_smart_tech.py) plus 282 more TV brands x 5 candidate OEM sets (tools/add_hauser.py, tools/expand_tv_brands.py) for white-label brands absent from all source DBs.
   AC 161, Fan 161, Projector 126, Receiver 103, Cable Box 48, DVD 30,
   Blu-ray 53, Streaming 26, Light 168, Heater 36, Speaker 78).
   Includes Hisense HS215 soundbar (NEC addr 0x04: Power 0x20, Mute 0x21,
