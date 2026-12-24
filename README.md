@@ -64,7 +64,7 @@ an honest no-capture note (Tizen remote API has no capture call).
 Protected video may capture black.
 
 ## Database & protocols
-- Built-in (v3): 8,230 remotes / 1,669 brands / 468 TV brands from Flipper-IRDB (curated + IR_Plus + Pronto conversions) and probonopd/irdb (JP1). TV 1,846, Receiver 869, Cable Box 499, DVD 467, Projector 244, Light 210, AC 198, Fan 182, Soundbar 125, Blu-ray 116, Speaker 86, Heater 60, Streaming 47, Other 3,283. Gzipped asset ~2.7 MB.
+- Built-in (v3): 9,651 remotes / 1,896 brands / 751 TV brands from Flipper-IRDB (curated + IR_Plus + Pronto conversions) and probonopd/irdb (JP1). TV 3,267, Receiver 869, Cable Box 499, DVD 467, Projector 244, Light 210, AC 198, Fan 182, Soundbar 125, Blu-ray 116, Speaker 86, Heater 60, Streaming 47, Other 3,281. Gzipped asset ~2.9 MB. v7.20 added Hauser (11 candidate sets) plus 282 more TV brands x 5 candidate OEM sets (tools/add_hauser.py, tools/expand_tv_brands.py) for white-label brands absent from all source DBs.
   AC 161, Fan 161, Projector 126, Receiver 103, Cable Box 48, DVD 30,
   Blu-ray 53, Streaming 26, Light 168, Heater 36, Speaker 78).
   Includes Hisense HS215 soundbar (NEC addr 0x04: Power 0x20, Mute 0x21,

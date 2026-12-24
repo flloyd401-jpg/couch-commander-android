@@ -3375,8 +3375,8 @@ public class MainActivity extends Activity {
         // Updates from GitHub releases (UpdateProtocol.REPO_SLUG).
         LinearLayout updates = settingCard(l, "UPDATES");
         updates.addView(text("Current version: " + currentVersionName(), 17, INK, false));
-        updates.addView(text("What's new in 7.19: Roku power fix -- a visible screensaver now reads On (green, controllable) and a screen-off / standby Roku reads Off (red), matching the Vita edition. "
-                + "Blank/power-saver panels still read Off/wakeable.",
+        updates.addView(text("What's new in 7.20: Hauser TVs added. Search Hauser when adding a TV -- 11 candidate code sets (Android TV / Haier / Hisense / DYON / Strong / TCL / Orion / OK / Vestel / SEG type) for the test wizard to walk through, since Hauser is a white-label brand with no published codes. "
+                + "282 more TV brands added the same way (Skyworth, Alba, ChiQ, Kivi, Walker, Polaroid...). Tell us which try number worked for yours.",
                 13, SUB, false), lp(-1, -2, 4));
         updates.addView(text("New versions are published as GitHub releases ("
                 + UpdateProtocol.REPO_SLUG + "). Downloading an update "
@@ -3498,7 +3498,7 @@ public class MainActivity extends Activity {
                     .getPackageInfo(getPackageName(), 0).versionName;
             if (v != null && !v.isEmpty()) return v;
         } catch (Exception ignored) {}
-        return "7.19";
+        return "7.20";
     }
     String lastCheckedText() {
         long at = prefs.getLong("update_last_checked", 0);
