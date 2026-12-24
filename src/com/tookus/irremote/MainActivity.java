@@ -2593,8 +2593,8 @@ public class MainActivity extends Activity {
         boolean irReady = hasIr() || findDongle() != null;
         int smartTvCount = 0;
         for (JSONObject r : saved) if ("Smart TV".equals(r.optString("type"))) smartTvCount++;
-        TextView sub = text(hasIr() ? "● IR blaster ready  •  " + db.size() + " remotes in database"
-                : findDongle() != null ? "● USB IR dongle ready  •  " + db.size() + " remotes in database"
+        TextView sub = text(hasIr() ? "● IR blaster ready  •  " + String.format(java.util.Locale.US, "%,d", db.size()) + " remotes in database"
+                : findDongle() != null ? "● USB IR dongle ready  •  " + String.format(java.util.Locale.US, "%,d", db.size()) + " remotes in database"
                 : smartTvCount > 0 ? "● Smart TV control ready (no IR blaster needed)"
                 : "○ No IR blaster — Smart TVs & lights still work", 14,
                 (irReady || smartTvCount > 0) ? GREEN : RED, false);
@@ -3389,7 +3389,7 @@ public class MainActivity extends Activity {
         // Updates from GitHub releases (UpdateProtocol.REPO_SLUG).
         LinearLayout updates = settingCard(l, "UPDATES");
         updates.addView(text("Current version: " + currentVersionName(), 17, INK, false));
-        updates.addView(text("What's new in 7.24: test wizard order is Power first, then Vol+ and Vol-. Hauser still answered none of the 88 IR sets, so Android/Google TVs can now pair with the 6-character code shown on the TV (Android TV Remote protocol, ports 6467/6466) -- no IR blaster and no developer options / ADB debugging needed. Smart TVs > Android/Google TV > Pair with TV code, or Link smart TV > Pair with TV code. Full pad, power, volume and streaming launch ride the paired session. If a TV still won't respond, Share diagnostics (wizard end screen / Settings > Power state check) sends us the blaster, discovery and pairing log.",
+        updates.addView(text("What's new in 7.25: counts corrected everywhere. The built-in database is 9,728 remotes across 1,896 brands (305,665 button codes) -- the home screen, Settings, README and release notes now all say the same true numbers (an earlier release note wrongly said 8,038 profiles / 10,400+ codes). No codes were added or removed in this build; Hauser still walks 88 candidate IR sets, and Android/Google TV code pairing from 7.24 is unchanged.",
                 13, SUB, false), lp(-1, -2, 4));
         updates.addView(text("New versions are published as GitHub releases ("
                 + UpdateProtocol.REPO_SLUG + "). Downloading an update "
@@ -3498,7 +3498,7 @@ public class MainActivity extends Activity {
         LinearLayout about = settingCard(l, "ABOUT");
         about.addView(text("Couch Commander - Universal Remote "
                 + currentVersionName(), 17, INK, false));
-        about.addView(text(db.size() + " remotes in built-in database  •  " + saved.size() + " saved devices  •  " + lights.size() + " smart lights", 13, SUB, false), lp(-1, -2, 4));
+        about.addView(text(String.format(java.util.Locale.US, "%,d", db.size()) + " remotes in built-in database  •  " + saved.size() + " saved devices  •  " + lights.size() + " smart lights", 13, SUB, false), lp(-1, -2, 4));
         Button reset = btn("Reset appearance to defaults", CHIP, RED, 99);
         reset.setOnClickListener(v -> {
             prefs.edit().remove("theme").remove("accent").remove("density").remove("animations").apply();
@@ -3514,7 +3514,7 @@ public class MainActivity extends Activity {
                     .getPackageInfo(getPackageName(), 0).versionName;
             if (v != null && !v.isEmpty()) return v;
         } catch (Exception ignored) {}
-        return "7.24";
+        return "7.25";
     }
     String lastCheckedText() {
         long at = prefs.getLong("update_last_checked", 0);
@@ -4357,7 +4357,7 @@ public class MainActivity extends Activity {
             + "You get a full network remote — D-pad, volume, channels, playback, keyboard — plus "
             + "streaming launch/search. This works on any Android, blaster or not.\n\n"
             + "IR devices: 1. Add device → pick the type (TV, soundbar, AC, fan, anything IR).\n\n"
-            + "2. Search the brand. Codes come from a built-in database of " + db.size()
+            + "2. Search the brand. Codes come from a built-in database of " + String.format(java.util.Locale.US, "%,d", db.size())
             + " remotes, plus online search for more.\n\n"
             + "3. Test wizard: point the top of your phone at the device. We send Power, "
             + "then volume/temp, mute and input from each code set and ask if it responded. "

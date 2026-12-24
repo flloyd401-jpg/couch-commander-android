@@ -1,6 +1,6 @@
 # Couch Commander - Universal Remote
 
-Latest: v7.24 -- wizard Power first then Vol+/Vol-; Android/Google TV code pairing (Android TV Remote protocol 6467/6466, no debugging needed) for sets like Hauser that ignore IR; Share diagnostics.
+Latest: v7.25 -- counts corrected everywhere: 9,728 built-in IR remotes / 1,896 brands / 305,665 button codes (home, Settings, README and release notes agree). Includes 7.24 Android/Google TV code pairing and Power-first wizard.
 
 Universal IR remote for HONOR Magic8 Pro (any Android phone with an IR blaster).
 UI modeled on HONOR Smart Remote / MagicOS (light theme, #256FFF accent, device
@@ -30,10 +30,11 @@ grid, brand search, test-key wizard) with original code and artwork.
 - **All buttons** shows every button in the code set. Long-press a device on
   the home screen to rename/delete. Red power button on each home card blasts Power without opening the remote. Gear (top right) opens Settings: Light/Dark/OLED (true black, battery-saving on OLED screens)/System theme, full RGB accent color wheel (drag anywhere with live preview + clear selection marker; color commits app-wide when you lift your finger, brightness slider likewise, hex/RGB readout, preset quick picks, reset to default blue; auto contrast text), button size (Compact/Comfortable/Large), haptic feedback and button sound toggles — all saved and applied instantly.
 
-## Hauser Android TV (v7.22)
-Hauser walks 39 candidate IR sets, synthesized CVTE/MStar chassis
-sets first (00BF / 00F7 / 08F7 / 8890 / 0707 headers), then 34 OEM
-clones. Smart TV discovery probes the Android TV Remote service
+## Hauser Android TV (v7.22-v7.24)
+Hauser walks 88 candidate IR sets (v7.23), synthesized CVTE/MStar chassis
+sets first (00BF / 00F7 / 08F7 / 8890 / 0707 headers), then OEM
+clones. None confirmed yet on the tester's set; v7.24 adds Android TV
+code pairing as the network path. Smart TV discovery probes the Android TV Remote service
 (6466/6467) as well as ADB/Cast/mDNS/SSDP, and pairing errors
 distinguish "TV found, debugging off" from "nothing answered".
 
@@ -80,7 +81,7 @@ an honest no-capture note (Tizen remote API has no capture call).
 Protected video may capture black.
 
 ## Database & protocols
-- Built-in (v3): 9,728 remotes / 1,896 brands / 751 TV brands from Flipper-IRDB (curated + IR_Plus + Pronto conversions) and probonopd/irdb (JP1). TV 3,344, Receiver 869, Cable Box 499, DVD 467, Projector 244, Light 210, AC 198, Fan 182, Soundbar 125, Blu-ray 116, Speaker 86, Heater 60, Streaming 47, Other 3,281. Gzipped asset ~2.9 MB. v7.20 added Hauser (11 candidate sets; v7.22 expanded to 39, v7.23 to 88, CVTE/MStar synthesized sets first) plus 282 more TV brands x 5 candidate OEM sets (tools/add_hauser.py, tools/expand_tv_brands.py) for white-label brands absent from all source DBs.
+- Built-in (v3): 9,728 remotes / 1,896 brands / 751 TV brands / 305,665 button codes from Flipper-IRDB (curated + IR_Plus + Pronto conversions) and probonopd/irdb (JP1). TV 3,344, Receiver 869, Cable Box 499, DVD 467, Projector 244, Light 210, AC 198, Fan 182, Soundbar 125, Blu-ray 116, Speaker 86, Heater 60, Streaming 47, Other 3,281. Gzipped asset ~2.9 MB. v7.20 added Hauser (11 candidate sets; v7.22 expanded to 39, v7.23 to 88, CVTE/MStar synthesized sets first) plus 282 more TV brands x 5 candidate OEM sets (tools/add_hauser.py, tools/expand_tv_brands.py) for white-label brands absent from all source DBs.
   AC 161, Fan 161, Projector 126, Receiver 103, Cable Box 48, DVD 30,
   Blu-ray 53, Streaming 26, Light 168, Heater 36, Speaker 78).
   Includes Hisense HS215 soundbar (NEC addr 0x04: Power 0x20, Mute 0x21,
