@@ -40,10 +40,14 @@ public final class GoogleHomeProtocol {
             "_hap._tcp.local",   // HomeKit bulbs/plugs
             "_hue._tcp.local",   // Philips Hue Bridge
             "_miio._udp.local",  // Xiaomi / Yeelight (miio)
+            "_wled._tcp.local",  // WLED strips/bulbs (v7.33)
+            "_shelly._tcp.local", // Shelly bulbs/relays (v7.33)
+            "_elg._tcp.local",   // Elgato lights (v7.33)
     };
     static final String[] MDNS_KNOWN = {"_googlecast._tcp",
             "_matterc._udp", "_matter._tcp", "_hap._tcp",
-            "_hue._tcp", "_miio._udp"};
+            "_hue._tcp", "_miio._udp", "_wled._tcp",
+            "_shelly._tcp", "_elg._tcp"};
     public static final String NS_CONNECTION =
             "urn:x-cast:com.google.cast.tp.connection";
     public static final String NS_RECEIVER =
@@ -180,6 +184,16 @@ public final class GoogleHomeProtocol {
                     "Yeelight", "Xiaomi miio device — Yeelight bulbs "
                     + "also answer the Yeelight scan (LAN Control on)",
                     fqdn};
+        }
+        if (service.contains("_wled") || service.contains("_shelly")
+                || service.contains("_elg")) {
+            String brand = service.contains("_wled") ? "WLED"
+                    : service.contains("_shelly") ? "Shelly" : "Elgato";
+            String name = firstNonEmpty(txt.get("md"),
+                    StreamingProtocol.cleanInstanceName(instance));
+            return new String[]{"light",
+                    name.isEmpty() ? brand + " light" : name, brand,
+                    brand + " bulb — local control right here", fqdn};
         }
         boolean commissionable = service.contains("matterc");
         String name = firstNonEmpty(txt.get("dn"),

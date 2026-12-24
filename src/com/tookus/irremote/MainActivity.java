@@ -3184,6 +3184,9 @@ public class MainActivity extends Activity {
         if (b.equals("Hubspace")) return hubspaceSignedIn();
         return b.equals("WiZ") || b.equals("Yeelight")
                 || b.equals("LIFX") || b.equals("Govee")
+                || b.equals("Kasa") || b.equals("Shelly")
+                || b.equals("WLED") || b.equals("MagicHome")
+                || b.equals("Elgato") || b.equals("Tasmota")
                 || (b.equals("Tuya") && !loadSecret(
                         "tuya_key_" + d.optString("deviceId")).isEmpty());
     }
@@ -3970,7 +3973,8 @@ public class MainActivity extends Activity {
             // Matter/HomeKit/Hue/Xiaomi bulbs already arrived via
             // the mDNS pass above.
             List<Thread> bulbThreads = new ArrayList<>();
-            for (String brand : new String[]{"WiZ", "Yeelight", "LIFX"}) {
+            for (String brand : new String[]{"WiZ", "Yeelight", "LIFX",
+                    "Kasa", "MagicHome"}) {
                 Thread t = new Thread(() -> {
                     try {
                         for (JSONObject o : discoverBroadcast(brand))
@@ -4988,6 +4992,7 @@ public class MainActivity extends Activity {
         // Updates from GitHub releases (UpdateProtocol.REPO_SLUG).
         LinearLayout updates = settingCard(l, "UPDATES");
         updates.addView(text("Current version: " + currentVersionName(), 17, INK, false));
+        updates.addView(text("What's new in 7.33: every smart bulb app. Not just EcoSmart -- the Smart light picker now lists every bulb brand/app there is and routes each the honest way: direct local control for Govee, Philips Hue, WiZ, LIFX, Yeelight, Nanoleaf, Razer, plus NEW TP-Link Kasa, Shelly, WLED, MagicHome/MagicLight, Elgato and Tasmota (scan in the Google Home tab finds Kasa/MagicHome/WLED/Shelly/Elgato too, control right in the tab); every Tuya/Smart Life white-label app (Merkury, Geeni, Feit, Globe Suite, Treatlife, Gosund, Teckin, Jinvoo, AvatarControls, Nexxt, Brilliant, Atomi, Lumary, Moes, Energizer, Tzumi, Sylvania WiFi, Cree) via Tuya discovery + local key; every Hubspace app (EcoSmart, Hampton Bay, Commercial Electric, Defiant) via Hubspace sign-in; Zigbee bulbs (IKEA Tradfri, Innr, Sengled Zigbee, Osram/Sylvania Smart+, Ledvance, Gledopto, tint, Paulmann) through a Hue Bridge; and cloud-only apps (Sengled WiFi, Wyze, Cync, Tapo, SwitchBot, Meross, Sonoff stock, Dirigera, Aqara, Lutron, Hive, SmartThings, Thread bulbs) shown in the Google Home tab where they announce, controlled in Google Home -- no fake local control. Database unchanged: 9,751 remotes / 1,896 brands / 306,591 button codes.", 14, SUB, false), lp(-1, -2, 10));
         updates.addView(text("What's new in 7.32: EcoSmart / Hubspace bulbs. GameRoom-style EcoSmart bulbs connected through Hubspace (Home Depot / Afero) have no local protocol at all -- Afero is device -> hub -> cloud by design, so no Wi-Fi scan can ever find or control them locally. The Google Home tab now has an EcoSmart / Hubspace sign-in: use your Hubspace email + password once (never stored; only an encrypted refresh token stays on the phone) and your bulbs appear under Lights & bulbs by their real names with On/Off, Dim/Bright and Warm/Daylight/colour presets, plus Add to Smart lights for the full pad/rooms/widgets and real On/Off state from Hubspace. A Wi-Fi scan also refreshes them. Database unchanged: 9,751 remotes / 1,896 brands / 306,591 button codes.", 14, SUB, false), lp(-1, -2, 10));
         updates.addView(text("What's new in 7.31: Google Home bulbs. The Google Home tab now hunts game-room light bulbs every local way they announce themselves -- WiZ, Yeelight, LIFX and Govee LAN broadcast, Tuya/Smart Life discovery beacons (UDP 6666/6667), plus Matter, HomeKit, Hue Bridge and Xiaomi miio over mDNS -- and groups them under Lights & bulbs with On/Off, Dim/Bright and Warm/Daylight/colour presets right in the tab, plus Add to Smart lights for the full pad/rooms/widgets. WiZ/Yeelight/LIFX/Govee need no account (Yeelight: LAN Control on). Tuya bulbs are found with no sign-in but local control needs their 16-character local key pasted once (Tuya IoT Platform project; stored encrypted on-phone, never exported) -- no key, Google Home still controls them. Matter/HomeKit bulbs are shown honestly as visible-but-commissioning-needed. Tuya is also a Smart lights brand now. Database unchanged: 9,751 remotes / 1,896 brands / 306,591 button codes.", 14, SUB, false), lp(-1, -2, 10));
         updates.addView(text("What's new in 7.30: Google Home polish. The home-screen entry is now its own Google Home icon with the name beside it. Inside, devices are grouped by what they are -- TVs & streamers, Speakers, Speaker groups, Smart displays, Matter -- each with its own icon. TVs (like a 2K TV set) get a TV layout: big Play/Pause, What's on, volume/mute/stop, and Open TV remote (or Add as Smart TV for the full D-pad/inputs/apps remote); speakers get volume first and big. Fixed Open Google Home app falsely saying it isn't installed: Android 11+ package visibility hid the installed app, now declared in the manifest with launch fallbacks. Database unchanged: 9,751 remotes / 1,896 brands / 306,591 button codes.", 14, SUB, false), lp(-1, -2, 10));
@@ -6762,7 +6767,8 @@ public class MainActivity extends Activity {
     // Providers dispatch in smartSend()/smartFetchState(); protocol payloads
     // live in GoveeProtocol / SmartLightProtocol (unit-tested).
     static final String[] LIGHT_BRANDS = {"Govee", "Philips Hue", "WiZ", "LIFX",
-            "Yeelight", "Nanoleaf", "Razer Chroma", "Tuya"};
+            "Yeelight", "Nanoleaf", "Razer Chroma", "Tuya", "Hubspace",
+            "Kasa", "Shelly", "WLED", "MagicHome", "Elgato", "Tasmota"};
 
     void loadLights() {
         lights.clear();
@@ -7142,6 +7148,9 @@ public class MainActivity extends Activity {
             case "Razer Chroma": razerSend(r, action, v1, v2, v3, bri); break;
             case "Tuya": tuyaSend(r, action, v1, v2, v3, bri); break;
             case "Hubspace": hubspaceSend(r, action, v1, v2, v3); break;
+            case "Kasa": case "Shelly": case "WLED":
+            case "MagicHome": case "Elgato": case "Tasmota":
+                bulbSendBlocking(r, action, v1, v2, v3, bri); break;
             default: throw new Exception("unknown brand");
         }
     }
@@ -7181,6 +7190,66 @@ public class MainActivity extends Activity {
                 }
             } catch (Exception ignored) {}
             return "";
+        }
+    }
+    /** v7.33 every-bulb local engines: Kasa/Shelly/WLED/
+     *  MagicHome/Elgato/Tasmota. Payloads in BulbProtocol. */
+    void bulbSendBlocking(JSONObject r, String action, int v1,
+                          int v2, int v3, int bri) throws Exception {
+        String brand = r.optString("brand"), ip = r.optString("ip");
+        if (ip.isEmpty()) throw new Exception(brand + " light has no IP");
+        switch (brand) {
+            case "Kasa":
+                udpSend(ip, BulbProtocol.KASA_PORT,
+                        BulbProtocol.kasaEncrypt(BulbProtocol
+                                .kasaCommand(action, v1, v2, v3, bri)));
+                break;
+            case "Shelly": {
+                // Gen2 RPC first, Gen1 REST fallback (older bulbs).
+                HttpRes res = http("GET", "http://" + ip
+                        + BulbProtocol.shellyGen2Path(action, v1, v2, v3, bri),
+                        null, null);
+                if (res.code >= 400) {
+                    res = http("GET", "http://" + ip
+                            + BulbProtocol.shellyGen1Path(action, v1, v2, v3, bri),
+                            null, null);
+                    if (res.code >= 400)
+                        throw new Exception("Shelly rejected it (" + res.code + ")");
+                }
+                break; }
+            case "WLED": {
+                HttpRes res = http("POST", "http://" + ip + "/json/state",
+                        BulbProtocol.wledBody(action, v1, v2, v3, bri), null);
+                if (res.code >= 400)
+                    throw new Exception("WLED rejected it (" + res.code + ")");
+                break; }
+            case "MagicHome": {
+                byte[] frame = action.equals("power")
+                        ? BulbProtocol.magicPower(v1 == 1)
+                        : BulbProtocol.magicColor(action, v1, v2, v3, bri);
+                try (java.net.Socket sock = new java.net.Socket()) {
+                    sock.connect(new InetSocketAddress(ip,
+                            BulbProtocol.MAGIC_TCP_PORT), 4000);
+                    sock.setSoTimeout(3000);
+                    OutputStream os = sock.getOutputStream();
+                    os.write(frame); os.flush();
+                }
+                break; }
+            case "Elgato": {
+                HttpRes res = http("PUT", "http://" + ip + ":"
+                        + BulbProtocol.ELGATO_PORT + "/elgato/lights",
+                        BulbProtocol.elgatoBody(action, v1, v2, v3, bri), null);
+                if (res.code >= 400)
+                    throw new Exception("Elgato rejected it (" + res.code + ")");
+                break; }
+            case "Tasmota": {
+                HttpRes res = http("GET", "http://" + ip
+                        + BulbProtocol.tasmotaPath(action, v1, v2, v3, bri),
+                        null, null);
+                if (res.code >= 400)
+                    throw new Exception("Tasmota rejected it (" + res.code + ")");
+                break; }
+            default: throw new Exception("unknown brand");
         }
     }
     String yeelightTcp(String ip, String msg, boolean readReply) throws Exception {
@@ -7323,7 +7392,32 @@ public class MainActivity extends Activity {
                 if (dps[1] >= 0) st.brightness = dps[1];
                 return st; }
             case "Hubspace": return hubspaceFetchState(r);
-            default: return new SmartLightProtocol.State(); // Razer has no state readback
+            case "Kasa": {
+                byte[] resp = udpRequestBytes(ip, BulbProtocol.KASA_PORT,
+                        BulbProtocol.kasaEncrypt(
+                                BulbProtocol.kasaSysinfo()), 1500);
+                return BulbProtocol.parseKasaState(
+                        BulbProtocol.kasaDecrypt(resp,
+                                resp == null ? 0 : resp.length)); }
+            case "Shelly": {
+                HttpRes res = http("GET", "http://" + ip
+                        + "/rpc/Light.GetStatus?id=0", null, null);
+                if (res.code >= 400)
+                    res = http("GET", "http://" + ip + "/light/0",
+                            null, null);
+                return BulbProtocol.parseShellyState(res.body); }
+            case "WLED":
+                return BulbProtocol.parseWledState(http("GET",
+                        "http://" + ip + "/json/state", null, null).body);
+            case "Elgato":
+                return BulbProtocol.parseElgatoState(http("GET",
+                        "http://" + ip + ":" + BulbProtocol.ELGATO_PORT
+                        + "/elgato/lights", null, null).body);
+            case "Tasmota":
+                return BulbProtocol.parseTasmotaState(http("GET",
+                        "http://" + ip + "/cm?cmnd=Status%200",
+                        null, null).body);
+            default: return new SmartLightProtocol.State(); // Razer/MagicHome: no state readback
         }
     }
     GoveeProtocol.LightState goveeFetchState(JSONObject r) throws Exception {
@@ -7426,6 +7520,12 @@ public class MainActivity extends Activity {
             sock.setBroadcast(true);
             byte[] q; int port; String dest = "255.255.255.255";
             switch (brand) {
+                case "Kasa": q = BulbProtocol.kasaEncrypt(
+                        BulbProtocol.kasaSysinfo());
+                    port = BulbProtocol.KASA_PORT; break;
+                case "MagicHome": q = BulbProtocol.MAGIC_DISCOVERY
+                        .getBytes(StandardCharsets.UTF_8);
+                    port = BulbProtocol.MAGIC_UDP_PORT; break;
                 case "WiZ": q = SmartLightProtocol.wizGetPilot().getBytes(StandardCharsets.UTF_8);
                     port = SmartLightProtocol.WIZ_PORT; break;
                 case "LIFX": q = SmartLightProtocol.lifxGetService();
@@ -7452,7 +7552,17 @@ public class MainActivity extends Activity {
                     byte[] data = new byte[pkt.getLength()];
                     System.arraycopy(pkt.getData(), 0, data, 0, pkt.getLength());
                     String text = new String(data, StandardCharsets.UTF_8);
-                    if (brand.equals("WiZ") && text.contains("getPilot")) {
+                    if (brand.equals("Kasa")) {
+                        String[] d = BulbProtocol.parseKasaSysinfo(
+                                BulbProtocol.kasaDecrypt(data, data.length));
+                        if (d != null) found.put(ip, newLight("Kasa",
+                                d[0], ip, d[1], d[2]));
+                    } else if (brand.equals("MagicHome")) {
+                        String[] d = BulbProtocol.parseMagicDiscovery(text);
+                        if (d != null) found.put(d[0], newLight("MagicHome",
+                                "MagicHome " + (d[2].isEmpty() ? "light" : d[2]),
+                                d[0], d[2], d[1]));
+                    } else if (brand.equals("WiZ") && text.contains("getPilot")) {
                         JSONObject o = newLight("WiZ", "WiZ light", ip, "",
                                 SmartLightProtocol.wizMac(text));
                         found.put(ip, o);
@@ -7487,17 +7597,12 @@ public class MainActivity extends Activity {
         l.addView(header("Smart light", this::showTypes));
         l.addView(text("Which brand? Lights live on the home screen next to your IR remotes.",
                 15, SUB, false), lp(-1, -2, 4));
-        String[][] rows = {
-            {"Govee", "Wi-Fi LAN (enable LAN Control) or cloud API key"},
-            {"Philips Hue", "Hue Bridge on your Wi-Fi, link-button pairing"},
-            {"WiZ", "Local Wi-Fi, no account needed"},
-            {"LIFX", "Local Wi-Fi, no account needed"},
-            {"Yeelight", "Local Wi-Fi (enable LAN Control)"},
-            {"Nanoleaf", "Panels/shapes, hold-power pairing"},
-            {"Razer Chroma", "Via your PC running Razer Synapse"},
-            {"Tuya", "Smart Life bulbs — found in Google Home tab, local key once"},
-        };
-        for (String[] row : rows) {
+        l.addView(text("Every bulb app there is: direct local brands, "
+                + "the Tuya/Smart Life and Hubspace white-label apps, "
+                + "Zigbee bulbs through a Hue Bridge, and cloud-only "
+                + "apps via the Google Home tab (labelled honestly).",
+                14, SUB, false), lp(-1, -2, 8));
+        for (String[] row : BulbProtocol.CATALOG) {
             LinearLayout card = row(); card.setGravity(Gravity.CENTER_VERTICAL);
             card.setBackground(round(CARD, 22)); card.setPadding(dp(18), dp(16), dp(18), dp(16));
             IconView icon = new IconView(this, "light", accentInk(), TINT, 16, null);
@@ -7506,17 +7611,23 @@ public class MainActivity extends Activity {
             LinearLayout mid = new LinearLayout(this); mid.setOrientation(LinearLayout.VERTICAL);
             mid.setPadding(dp(14), 0, 0, 0);
             mid.addView(text(row[0], 18, INK, true));
-            mid.addView(text(row[1], 14, SUB, false));
+            mid.addView(text(row[2], 14, SUB, false));
             mid.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
             card.addView(mid);
-            final String brand = row[0];
+            final String brand = row[0], engine = row[1];
             card.setOnClickListener(v -> {
-                if (brand.equals("Govee")) showGoveeSetup();
-                else if (brand.equals("Philips Hue")) showHueSetup();
-                else if (brand.equals("Nanoleaf")) showNanoleafSetup();
-                else if (brand.equals("Razer Chroma")) showRazerSetup();
-                else if (brand.equals("Tuya")) showGoogleHome();
-                else showGenericLanSetup(brand);
+                if (engine.equals("Govee")) showGoveeSetup();
+                else if (engine.equals("Philips Hue")) showHueSetup();
+                else if (engine.equals("Nanoleaf")) showNanoleafSetup();
+                else if (engine.equals("Razer Chroma")) showRazerSetup();
+                else if (engine.equals("Tuya") || engine.equals("Hubspace")) {
+                    toast(brand + ": found / signed in in the Google Home tab");
+                    showGoogleHome();
+                } else if (engine.equals("GoogleHome")) {
+                    toast(brand + " has no local protocol — Google Home tab "
+                            + "shows it if it announces, Google Home controls it");
+                    showGoogleHome();
+                } else showGenericLanSetup(brand, engine);
             });
             l.addView(card, lp(-1, -2, 12));
         }
@@ -7661,9 +7772,12 @@ public class MainActivity extends Activity {
     }
 
     void showGenericLanSetup(String brand) {
+        showGenericLanSetup(brand, brand);
+    }
+    void showGenericLanSetup(String display, String brand) {
         backAction = this::showSmartBrandPicker;
         LinearLayout l = root();
-        l.addView(header(brand + " lights", this::showSmartBrandPicker));
+        l.addView(header(display + " lights", this::showSmartBrandPicker));
         String prep = brand.equals("Yeelight")
                 ? "In the Yeelight (or Mi Home) app: open the light → settings → LAN Control → ON. "
                 + "Without it the light won't answer. Phone and lights on the same Wi-Fi."
@@ -7700,7 +7814,7 @@ public class MainActivity extends Activity {
         addIp.setOnClickListener(v -> {
             String ip = ipIn.getText().toString().trim();
             if (!GoveeProtocol.isIpv4(ip)) { toast("Enter a valid IP like 192.168.1.50"); return; }
-            JSONObject o = addLight(newLight(brand, brand + " light", ip, "", ""));
+            JSONObject o = addLight(newLight(brand, display + " light", ip, "", ""));
             toast("Added — tap power to test"); showLight(lights.indexOf(o));
         });
         setContentView(scroll(l));

@@ -1,6 +1,6 @@
 # Couch Commander - Universal Remote
 
-Latest: v7.32 -- EcoSmart / Hubspace bulbs: GameRoom-style EcoSmart bulbs connected through Hubspace (Home Depot / Afero) have no local protocol (Afero is device -> hub -> cloud by design), so the Google Home tab signs in to Hubspace once (password never stored, encrypted refresh token only) and controls them by their real names in-tab + Add to Smart lights (9th smart-light brand, real state readback). Includes v7.31 Google Home bulbs: the Google Home tab finds game-room light bulbs every local way (WiZ/Yeelight/LIFX/Govee LAN, Tuya/Smart Life discovery beacons + local control with its local key pasted once, Matter/HomeKit/Hue/Xiaomi miio over mDNS) and controls them in-tab (On/Off, Dim/Bright, Warm/Daylight/colour presets, Add to Smart lights); Matter/HomeKit honestly view-only until commissioned. Includes v7.30 Google Home polish, v7.29 Google Home tab (local Cast/Matter, no sign-in), v7.28 diagnostics/self-test, v7.27 built-in-first fix, 7.24 Android/Google TV code pairing. 9,751 built-in IR remotes / 1,896 brands / 306,591 button codes.
+Latest: v7.33 -- every smart bulb app (60+ brands in the picker): direct local Govee/Hue/WiZ/LIFX/Yeelight/Nanoleaf/Razer plus NEW TP-Link Kasa, Shelly, WLED, MagicHome, Elgato, Tasmota (Google Home tab discovery+control too); all Tuya/Smart Life white-labels (Merkury/Geeni/Feit/Globe Suite/Treatlife/Gosund/Teckin/Jinvoo/AvatarControls/Nexxt/Brilliant/Atomi/Lumary/Moes/Energizer/Tzumi/Sylvania WiFi/Cree) via Tuya local key; all Hubspace apps (EcoSmart/Hampton Bay/Commercial Electric/Defiant) via Hubspace sign-in; Zigbee bulbs (IKEA Tradfri/Innr/Sengled Zigbee/Osram/Ledvance/Gledopto/tint/Paulmann) via Hue Bridge; cloud-only apps (Sengled WiFi/Wyze/Cync/Tapo/SwitchBot/Meross/Sonoff stock/Dirigera/Aqara/Lutron/Hive/SmartThings/Thread) honestly via Google Home. Vita parity: docs/vita-bulb-parity.md. Includes v7.32 Hubspace, v7.31 Google Home bulbs, v7.30 Google Home polish, v7.29 Google Home tab. 9,751 built-in IR remotes / 1,896 brands / 306,591 button codes.
 
 Universal IR remote for HONOR Magic8 Pro (any Android phone with an IR blaster).
 UI modeled on HONOR Smart Remote / MagicOS (light theme, #256FFF accent, device
@@ -140,6 +140,7 @@ Rewritten / not reused, and why:
 ## Smart lights (v4.2)
 Add device → Smart light → brand picker. Unified home cards + control screen
 (power/brightness/RGB wheel/white temp, rename/delete, state polling).
+v7.33 every-bulb catalog: BulbProtocol.CATALOG (60+ brands/apps) routes direct-local, Tuya white-label, Hubspace, Zigbee-via-Hue and cloud-only (Google Home) brands honestly; new local engines Kasa/Shelly/WLED/MagicHome/Elgato/Tasmota in BulbProtocol.java, tests tools/TestBulbs.java; Vita parity docs/vita-bulb-parity.md.
 Providers: Govee LAN UDP 4001/4002/4003 (LAN Control per light) + Govee cloud
 API key (encrypted at rest); Philips Hue Bridge v1 REST link-button pairing;
 WiZ UDP 38899; LIFX binary UDP 56700; Yeelight TCP 55443 (LAN Control);

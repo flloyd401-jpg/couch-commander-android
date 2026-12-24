@@ -715,6 +715,45 @@ final class CcEngine {
                 udpSend(ip, SmartLightProtocol.LIFX_PORT, pkt);
                 break; }
             case "Razer Chroma": razerSend(r, action, v1, v2, v3, bri); break;
+            case "Kasa":
+                udpSend(ip, BulbProtocol.KASA_PORT,
+                        BulbProtocol.kasaEncrypt(BulbProtocol
+                                .kasaCommand(action, v1, v2, v3, bri)));
+                break;
+            case "Shelly": {
+                HttpRes res = http("GET", "http://" + ip
+                        + BulbProtocol.shellyGen2Path(action, v1, v2, v3, bri),
+                        null, null);
+                if (res.code >= 400)
+                    http("GET", "http://" + ip + BulbProtocol
+                            .shellyGen1Path(action, v1, v2, v3, bri),
+                            null, null);
+                break; }
+            case "WLED":
+                http("POST", "http://" + ip + "/json/state",
+                        BulbProtocol.wledBody(action, v1, v2, v3, bri), null);
+                break;
+            case "MagicHome": {
+                byte[] frame = action.equals("power")
+                        ? BulbProtocol.magicPower(v1 == 1)
+                        : BulbProtocol.magicColor(action, v1, v2, v3, bri);
+                try (java.net.Socket sock = new java.net.Socket()) {
+                    sock.connect(new InetSocketAddress(ip,
+                            BulbProtocol.MAGIC_TCP_PORT), 3000);
+                    java.io.OutputStream os = sock.getOutputStream();
+                    os.write(frame); os.flush();
+                }
+                break; }
+            case "Elgato":
+                http("PUT", "http://" + ip + ":" + BulbProtocol.ELGATO_PORT
+                        + "/elgato/lights",
+                        BulbProtocol.elgatoBody(action, v1, v2, v3, bri), null);
+                break;
+            case "Tasmota":
+                http("GET", "http://" + ip
+                        + BulbProtocol.tasmotaPath(action, v1, v2, v3, bri),
+                        null, null);
+                break;
             default: throw new Exception("unknown brand");
         }
     }
