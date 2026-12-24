@@ -6,6 +6,7 @@ import android.content.Context;
 import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.net.Uri;
+import android.content.res.AssetFileDescriptor;
 import android.os.ParcelFileDescriptor;
 import android.provider.OpenableColumns;
 
@@ -80,6 +81,25 @@ public class UpdateFileProvider extends ContentProvider {
     }
 
     @Override public String getType(Uri uri) { return APK_MIME; }
+
+    // Some OEM installers ask for stream types / an asset descriptor
+    // instead of openFile; the ContentProvider defaults return null
+    // there, which those installers report as "App not installed".
+    @Override public String[] getStreamTypes(Uri uri, String mimeFilter) {
+        return new String[]{APK_MIME};
+    }
+
+    @Override public AssetFileDescriptor openAssetFile(Uri uri, String mode)
+            throws FileNotFoundException {
+        return new AssetFileDescriptor(openFile(uri, mode), 0,
+                AssetFileDescriptor.UNKNOWN_LENGTH);
+    }
+
+    @Override public AssetFileDescriptor openTypedAssetFile(Uri uri,
+            String mimeType, android.os.Bundle opts)
+            throws FileNotFoundException {
+        return openAssetFile(uri, "r");
+    }
 
     @Override public Uri insert(Uri uri, ContentValues values) {
         throw new UnsupportedOperationException("read-only");

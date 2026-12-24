@@ -169,6 +169,28 @@ public final class UpdateProtocol {
         return truncateNotes(out.toString(), maxChars);
     }
 
+    /** GitHub asset digest "sha256:<hex>" -> lowercase hex, or ""
+     *  when absent/malformed (older assets have no digest). */
+    public static String sha256FromDigest(String digest) {
+        if (digest == null) return "";
+        String d = digest.trim().toLowerCase(Locale.US);
+        if (!d.startsWith("sha256:")) return "";
+        String hex = d.substring(7).trim();
+        if (hex.length() != 64) return "";
+        for (int i = 0; i < hex.length(); i++) {
+            char c = hex.charAt(i);
+            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')))
+                return "";
+        }
+        return hex;
+    }
+
+    public static String hex(byte[] bytes) {
+        StringBuilder sb = new StringBuilder(bytes.length * 2);
+        for (byte b : bytes) sb.append(String.format(Locale.US, "%02x", b));
+        return sb.toString();
+    }
+
     /** Safe local file name for a downloaded update APK. */
     public static String apkFileName(String version) {
         String v = normalizeVersion(version)

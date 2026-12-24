@@ -44,8 +44,21 @@ if [ ! -f debug.keystore ]; then
     -dname "CN=Android Debug,O=Tookus,C=US" >/dev/null 2>&1
 fi
 mkdir -p "$HOME/workspace/your_files"
-"$BT/apksigner" sign --ks debug.keystore --ks-pass pass:android --key-pass pass:android \
-  --out "$HOME/workspace/your_files/tookus-ir-remote.apk" build-tmp/aligned.apk
+# Sign with the RELEASE key whenever it exists. A debug-signed build
+# cannot update a release-signed install (or vice versa) -- Android
+# reports that only as "App not installed" -- so the signing key must
+# never depend on a manual re-sign step after this script.
+if [ -f release/couch-commander-release.keystore ] && [ -f release/keystore-password.txt ]; then
+  PASS=$(cat release/keystore-password.txt)
+  "$BT/apksigner" sign --ks release/couch-commander-release.keystore \
+    --ks-key-alias couchcommander --ks-pass "pass:$PASS" --key-pass "pass:$PASS" \
+    --out "$HOME/workspace/your_files/tookus-ir-remote.apk" build-tmp/aligned.apk
+  echo "signed with RELEASE key"
+else
+  "$BT/apksigner" sign --ks debug.keystore --ks-pass pass:android --key-pass pass:android \
+    --out "$HOME/workspace/your_files/tookus-ir-remote.apk" build-tmp/aligned.apk
+  echo "WARNING: signed with DEBUG key (no release keystore found)"
+fi
 cp "$HOME/workspace/your_files/tookus-ir-remote.apk" "$HOME/workspace/your_files/Couch Commander.apk"
 "$BT/apksigner" verify --verbose "$HOME/workspace/your_files/tookus-ir-remote.apk" | head -5
 "$BT/aapt2" dump badging "$HOME/workspace/your_files/tookus-ir-remote.apk" | head -8

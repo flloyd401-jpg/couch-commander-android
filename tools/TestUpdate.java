@@ -83,6 +83,14 @@ public class TestUpdate {
             && UpdateProtocol.formatReleaseNotes("  \n\n ",6000).equals(""));
         String longFmt=UpdateProtocol.formatReleaseNotes("word ".repeat(300),100);
         check("format truncates long", longFmt.length()<=101 && longFmt.endsWith("\u2026"));
+        String hex64="a".repeat(64);
+        check("digest parse", UpdateProtocol.sha256FromDigest("sha256:"+hex64).equals(hex64));
+        check("digest upper", UpdateProtocol.sha256FromDigest("SHA256:"+hex64.toUpperCase()).equals(hex64));
+        check("digest absent", UpdateProtocol.sha256FromDigest(null).equals("")
+            && UpdateProtocol.sha256FromDigest("").equals(""));
+        check("digest malformed", UpdateProtocol.sha256FromDigest("sha256:xyz").equals("")
+            && UpdateProtocol.sha256FromDigest("md5:"+hex64).equals(""));
+        check("hex encode", UpdateProtocol.hex(new byte[]{0x00,0x0f,(byte)0xff}).equals("000fff"));
         System.out.println(fails==0?"ALL PASS":fails+" FAILURES");
         if(fails>0) System.exit(1);
     }

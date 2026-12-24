@@ -1,6 +1,6 @@
 # Couch Commander - Universal Remote
 
-Latest: v7.46 -- update install verified before opening (fixes App not installed). Includes v7.45 smart humidifiers/dehumidifiers and v7.44 every remote category. 22,501 built-in IR remotes / 3,009 brands / 489,463 button codes. Runs on Android 4.4+.
+Latest: v7.47 -- update installs via PackageInstaller session with real failure reasons (deep fix for App not installed), SHA-256-verified downloads. Includes v7.45 smart humidifiers/dehumidifiers and v7.44 every remote category. 22,501 built-in IR remotes / 3,009 brands / 489,463 button codes. Runs on Android 4.4+.
 
 Universal IR remote for HONOR Magic8 Pro (any Android phone with an IR blaster).
 UI modeled on HONOR Smart Remote / MagicOS (light theme, #256FFF accent, device

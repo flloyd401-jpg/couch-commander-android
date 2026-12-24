@@ -498,6 +498,20 @@ public class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        if (prefs != null) {
+            String fail = prefs.getString("install_failure_pending", "");
+            if (!fail.isEmpty()) {
+                prefs.edit().remove("install_failure_pending").apply();
+                AlertDialog d = themedDialog()
+                    .setTitle("Update didn't install")
+                    .setMessage(fail)
+                    .setPositiveButton("OK", null).create();
+                d.setOnShowListener(x -> {
+                    styleOledDialog(d); styleDialogButtons(d, false);
+                });
+                d.show();
+            }
+        }
         if (backAction == null && !powerBindings.isEmpty())
             refreshPowerStates(false);
         // Back from the unknown-sources settings screen with an update
@@ -5746,7 +5760,7 @@ public class MainActivity extends Activity {
         // Updates from GitHub releases (UpdateProtocol.REPO_SLUG).
         LinearLayout updates = settingCard(l, "UPDATES");
         updates.addView(text("Current version: " + currentVersionName(), 17, INK, false));
-        updates.addView(text("What's new in 7.46:\n\u2022 Update install verified before opening (fixes App not installed).\n\u2022 22,501 remotes / 3,009 brands built in.", 14, SUB, false), lp(-1, -2, 10));
+        updates.addView(text("What's new in 7.47:\n\u2022 Update installs through Android directly, with the real reason if it fails.\n\u2022 Downloads verified byte-for-byte before installing.", 14, SUB, false), lp(-1, -2, 10));
         updates.addView(text("New versions are published as GitHub releases ("
                 + UpdateProtocol.REPO_SLUG + "). Downloading an update "
                 + "installs it over this copy — your devices and settings stay.",
@@ -5898,7 +5912,31 @@ public class MainActivity extends Activity {
                     .getPackageInfo(getPackageName(), 0).versionName;
             if (v != null && !v.isEmpty()) return v;
         } catch (Exception ignored) {}
-        return "7.46";
+        return "7.47";
+    }
+    int currentVersionCode() {
+        try {
+            return getPackageManager()
+                    .getPackageInfo(getPackageName(), 0).versionCode;
+        } catch (Exception e) { return 0; }
+    }
+    String signingCertSha() {
+        try {
+            int flags = Build.VERSION.SDK_INT >= 28
+                    ? android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
+                    : android.content.pm.PackageManager.GET_SIGNATURES;
+            android.content.pm.PackageInfo cur =
+                    getPackageManager().getPackageInfo(getPackageName(), flags);
+            byte[] cert = null;
+            if (Build.VERSION.SDK_INT >= 28 && cur.signingInfo != null
+                    && cur.signingInfo.getApkContentsSigners().length > 0)
+                cert = cur.signingInfo.getApkContentsSigners()[0].toByteArray();
+            else if (cur.signatures != null && cur.signatures.length > 0)
+                cert = cur.signatures[0].toByteArray();
+            if (cert == null) return "unknown";
+            return UpdateProtocol.hex(java.security.MessageDigest
+                    .getInstance("SHA-256").digest(cert));
+        } catch (Exception e) { return "unknown"; }
     }
     String lastCheckedText() {
         long at = prefs.getLong("update_last_checked", 0);
@@ -6060,6 +6098,8 @@ public class MainActivity extends Activity {
                 : apkAsset.optString("browser_download_url", "");
         final long apkSize = apkAsset == null ? 0
                 : apkAsset.optLong("size", 0);
+        final String apkDigest = apkAsset == null ? ""
+                : apkAsset.optString("digest", "");
         String intro = "You're on " + currentVersionName()
                 + ". Version " + latest + " is available \u2014 "
                 + "update now?";
@@ -6070,7 +6110,7 @@ public class MainActivity extends Activity {
                 .setNegativeButton("Later", null);
         if (apkAsset != null && apkUrl.startsWith("https://")) {
             b.setPositiveButton("Download & install",
-                    (d, w) -> downloadUpdate(apkUrl, latest, apkSize, htmlUrl));
+                    (d, w) -> downloadUpdate(apkUrl, latest, apkSize, htmlUrl, apkDigest));
             b.setNeutralButton("View release",
                     (d, w) -> openBrowser(htmlUrl));
         } else {
@@ -6190,7 +6230,8 @@ public class MainActivity extends Activity {
         }
     }
     void downloadUpdate(final String apkUrl, final String version,
-            final long expectedSize, final String htmlUrl) {
+            final long expectedSize, final String htmlUrl,
+            final String expectedDigest) {
         updateDownloadCancelled = false;
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -6243,12 +6284,15 @@ public class MainActivity extends Activity {
                 if (total <= 0) total = expectedSize;
                 InputStream in = conn.getInputStream();
                 FileOutputStream fos = new FileOutputStream(out);
+                java.security.MessageDigest sha =
+                        java.security.MessageDigest.getInstance("SHA-256");
                 byte[] buf = new byte[16384];
                 long done = 0; int n, lastPct = -1;
                 while ((n = in.read(buf)) > 0) {
                     if (updateDownloadCancelled)
                         throw new Exception("cancelled");
                     fos.write(buf, 0, n);
+                    sha.update(buf, 0, n);
                     done += n;
                     final int pct = total > 0
                             ? (int) Math.min(100, done * 100 / total) : -1;
@@ -6264,7 +6308,15 @@ public class MainActivity extends Activity {
                         });
                     }
                 }
+                fos.flush();
+                try { fos.getFD().sync(); } catch (Exception ignored) {}
                 fos.close(); in.close();
+                String wantSha = UpdateProtocol
+                        .sha256FromDigest(expectedDigest);
+                if (!wantSha.isEmpty() && !wantSha.equals(
+                        UpdateProtocol.hex(sha.digest())))
+                    throw new Exception("download does not match "
+                            + "GitHub's checksum \u2014 try again");
                 if (out.length() <= 0)
                     throw new Exception("downloaded file is empty");
                 if (expectedSize > 0 && out.length() != expectedSize)
@@ -6289,7 +6341,8 @@ public class MainActivity extends Activity {
                         .setMessage("Couldn't download the update: " + err)
                         .setPositiveButton("Retry", (d, w) ->
                                 downloadUpdate(apkUrl, version,
-                                        expectedSize, htmlUrl))
+                                        expectedSize, htmlUrl,
+                                        expectedDigest))
                         .setNeutralButton("View release",
                                 (d, w) -> openBrowser(htmlUrl))
                         .setNegativeButton("Cancel", null).create();
@@ -6388,12 +6441,91 @@ public class MainActivity extends Activity {
             dialog.show();
             return;
         }
+        // Install through a PackageInstaller session: we stream the
+        // APK bytes to Android ourselves, so no OEM installer ever has
+        // to read our content:// URI (the grant/provider handoff is
+        // what MagicOS and friends report as a bare "App not
+        // installed"), and the result broadcast carries the REAL
+        // failure reason if Android refuses.
+        if (Build.VERSION.SDK_INT >= 21) {
+            toast("Preparing install\u2026");
+            bg(() -> {
+                String err = installViaSession(apk);
+                if (err != null) onUi(() -> {
+                    toast("Direct install failed (" + err
+                            + ") \u2014 opening the installer instead");
+                    installViaIntent(apk);
+                });
+            });
+            return;
+        }
+        installViaIntent(apk);
+    }
+    /** Returns null once the session is committed (result arrives in
+     *  InstallResultReceiver), or a short error to fall back from. */
+    String installViaSession(File apk) {
+        android.content.pm.PackageInstaller installer =
+                getPackageManager().getPackageInstaller();
+        int sessionId = -1;
+        try {
+            android.content.pm.PackageInstaller.SessionParams params =
+                    new android.content.pm.PackageInstaller
+                            .SessionParams(android.content.pm
+                            .PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+            params.setAppPackageName(getPackageName());
+            params.setSize(apk.length());
+            sessionId = installer.createSession(params);
+            android.content.pm.PackageInstaller.Session session =
+                    installer.openSession(sessionId);
+            try {
+                java.io.OutputStream out =
+                        session.openWrite("couch-commander.apk", 0,
+                                apk.length());
+                InputStream in = new java.io.FileInputStream(apk);
+                byte[] buf = new byte[65536]; int n;
+                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                in.close();
+                session.fsync(out);
+                out.close();
+                Intent result = new Intent(this,
+                        InstallResultReceiver.class);
+                result.setAction(InstallResultReceiver.ACTION);
+                int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+                if (Build.VERSION.SDK_INT >= 31)
+                    flags |= PendingIntent.FLAG_MUTABLE;
+                PendingIntent pi = PendingIntent.getBroadcast(this,
+                        sessionId, result, flags);
+                session.commit(pi.getIntentSender());
+            } finally {
+                session.close();
+            }
+            return null;
+        } catch (Exception e) {
+            if (sessionId >= 0) {
+                try { installer.abandonSession(sessionId); }
+                catch (Exception ignored) {}
+            }
+            return e.getClass().getSimpleName()
+                    + (e.getMessage() == null ? "" : ": " + e.getMessage());
+        }
+    }
+    void installViaIntent(File apk) {
         try {
             Uri uri = UpdateFileProvider.uriForFile(apk);
-            Intent i = new Intent(Intent.ACTION_VIEW);
+            Intent i = new Intent(Intent.ACTION_INSTALL_PACKAGE);
             i.setDataAndType(uri, UpdateFileProvider.APK_MIME);
+            i.setClipData(ClipData.newRawUri("Couch Commander update", uri));
             i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
                     | Intent.FLAG_ACTIVITY_NEW_TASK);
+            // Explicit grants too: some OEM installers run the actual
+            // install in a second process that the intent flag alone
+            // does not reach.
+            try {
+                for (android.content.pm.ResolveInfo ri
+                        : getPackageManager().queryIntentActivities(i, 0))
+                    grantUriPermission(ri.activityInfo.packageName, uri,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } catch (Exception ignored) {}
             startActivity(i);
         } catch (Exception e) {
             Toast.makeText(this, "Couldn't open the installer: "
@@ -13284,6 +13416,13 @@ tintSeek(temp, BLUE, BLUE);
         if (!lastIrDiag.isEmpty())
             sb.append("Last IR send: ").append(lastIrDiag).append("\n");
         sb.append("Phone IP: ").append(localIpv4()).append("\n");
+        sb.append("App versionCode: ").append(currentVersionCode())
+                .append(" signing cert SHA-256: ")
+                .append(signingCertSha()).append("\n");
+        String lastInstall = prefs.getString("install_last_result", "");
+        if (!lastInstall.isEmpty())
+            sb.append("Last update install: ").append(lastInstall)
+                    .append("\n");
         sb.append(lastExitLine());
         for (JSONObject r : saved) {
             JSONObject sm = "Smart TV".equals(r.optString("type"))
