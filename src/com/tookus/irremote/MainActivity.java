@@ -637,7 +637,12 @@ public class MainActivity extends Activity {
             final String fe = err;
             onUi(() -> {
                 if (fe != null) {
-                    // Network failed: IR fallback (works in-room).
+                    // Network failed: IR fallback (works in-room), and
+                    // only now -- every network attempt above is already
+                    // persisted in the power diagnostics log (v7.12).
+                    if (smart != null) appendPowerLog(smart,
+                            "Network power " + (ftarget ? "ON" : "OFF")
+                            + " failed (" + fe + ") -> IR fallback blast");
                     JSONArray code = findButton(remote, "Power");
                     boolean blasted = code != null && sendCode(code);
                     toast(blasted ? "Network didn't answer — sent IR power to "
@@ -1979,12 +1984,17 @@ public class MainActivity extends Activity {
                 Integer cur = powerStateCache.get(devKey(r));
                 boolean knownOn = cur != null && cur >= 0 ? cur == 1
                         : smart == null || smart.optBoolean("on", true);
-                if (knownOn != turnOn) { smartTvPower(idx, null); delay = 1400; }
+                // Explicit room OFF always runs the verified off path
+                // (v7.12): cache/screensaver reads "off" while the set
+                // is still PowerOn, and a toggle would wake it.
+                if (!turnOn) { smartTvPower(idx, null, false); delay = 3500; }
+                else if (!knownOn) { smartTvPower(idx, null, true); delay = 1400; }
             } else if (hasFunction(r, "Power") && hasNetLink(r)) {
                 Integer cur = powerStateCache.get(devKey(r));
-                // Linked: network power toward the room state.
-                if (cur == null || cur < 0 || (cur == 1) != turnOn) {
-                    linkedPower(r, turnOn); delay = 1400;
+                // Linked: network power toward the room state. Room
+                // OFF always sends (v7.12, see Smart TV branch above).
+                if (!turnOn || cur == null || cur < 0 || (cur == 1) != turnOn) {
+                    linkedPower(r, turnOn); delay = turnOn ? 1400 : 3500;
                 }
             } else if (hasFunction(r, "Power")
                     && irAssumedOn(devKey(r)) != turnOn) {
@@ -3323,7 +3333,7 @@ public class MainActivity extends Activity {
             java.util.Set<String> wakeSeen = new java.util.HashSet<>();
             for (java.util.Map.Entry<String, String> e : wakeDebug.entrySet()) {
                 wakeSeen.add(e.getKey());
-                sb.append("\nWake log ").append(e.getKey()).append(":\n")
+                sb.append("\nPower log ").append(e.getKey()).append(":\n")
                         .append(e.getValue()).append("\n");
             }
             for (JSONObject r : saved) {
@@ -3333,7 +3343,7 @@ public class MainActivity extends Activity {
                 String k = sm.optString("id") + "@" + sm.optString("ip");
                 if (wakeSeen.contains(k)) continue;
                 String wl = storedWakeLog(sm);
-                if (wl != null) sb.append("\nWake log ").append(k)
+                if (wl != null) sb.append("\nPower log ").append(k)
                         .append(":\n").append(wl).append("\n");
             }
             Intent share = new Intent(Intent.ACTION_SEND);
@@ -3370,7 +3380,7 @@ public class MainActivity extends Activity {
             powerCard.addView(wakeTest, lp(-1, -2, 10));
             String wl = storedWakeLog(sm);
             if (wl != null)
-                powerCard.addView(text("Wake log — " + r.optString("name")
+                powerCard.addView(text("Power log — " + r.optString("name")
                         + ":\n" + wl, 12, SUB, false), lp(-1, -2, 6));
         }
         LinearLayout about = settingCard(l, "ABOUT");
@@ -3392,7 +3402,7 @@ public class MainActivity extends Activity {
                     .getPackageInfo(getPackageName(), 0).versionName;
             if (v != null && !v.isEmpty()) return v;
         } catch (Exception ignored) {}
-        return "7.11";
+        return "7.12";
     }
     String lastCheckedText() {
         long at = prefs.getLong("update_last_checked", 0);
@@ -8191,13 +8201,20 @@ tintSeek(temp, BLUE, BLUE);
     }
 
     void smartTvPower(int idx, TextView status) {
+        smartTvPower(idx, status, null);
+    }
+    /** target null = toggle from a fresh probe (home/pad); explicit
+     *  target (room on/off) never flips: room OFF on a screensaver
+     *  Roku must run the off path, not wake it (v7.12). */
+    void smartTvPower(int idx, TextView status, Boolean target) {
         JSONObject r = saved.get(idx);
         JSONObject smart = r.optJSONObject("smart");
         if (smart == null) { showLinkTv(idx); return; }
         bg(() -> {
-            // Fresh probe decides (v7.9): persisted "on" goes stale.
+            // Fresh probe decides toggles (v7.9): persisted "on" goes stale.
             Integer fst = probeSmartOn(smart);
-            boolean assumedOn = fst != null && fst == 1;
+            boolean assumedOn = target != null ? !target
+                    : fst != null && fst == 1;
             onUi(() -> toast(assumedOn ? "Turning off " + r.optString("name") + "…"
                     : "Waking " + r.optString("name") + "…"));
             String err = null;
@@ -8227,7 +8244,7 @@ tintSeek(temp, BLUE, BLUE);
                 SmartTvProtocol.parseMac(mac) != null);
         if (plan.equals("off")) {
             switch (platform) {
-                case "roku": smartTvKeyBlocking(smart, "poweroff"); break;
+                case "roku": rokuPowerOffBlocking(smart); break;
                 case "samsung":
                     try { smartTvKeyBlocking(smart, "poweroff"); }
                     catch (Exception e) { smartTvKeyBlocking(smart, "power"); }
@@ -8265,12 +8282,129 @@ tintSeek(temp, BLUE, BLUE);
                             + smart.optString("ip"), joined).apply();
         } catch (Exception ignored) {}
     }
+    /** Append one line to the persisted power (wake/off) log. */
+    void appendPowerLog(JSONObject smart, String line) {
+        String k = smart.optString("id") + "@" + smart.optString("ip");
+        String prev = storedWakeLog(smart);
+        String joined = (prev == null || prev.isEmpty() ? "" : prev + "\n")
+                + line;
+        wakeDebug.put(k, joined);
+        try {
+            if (prefs != null)
+                prefs.edit().putString("wake_log_" + k, joined).apply();
+        } catch (Exception ignored) {}
+    }
     String storedWakeLog(JSONObject sm) {
         String k = sm.optString("id") + "@" + sm.optString("ip");
         String wl = wakeDebug.get(k);
         if (wl == null && prefs != null)
             wl = prefs.getString("wake_log_" + k, null);
         return wl;
+    }
+
+    /** Parsed active-app for off classification; null = query failed. */
+    String rokuActiveParsed(JSONObject smart) {
+        String a = smart.optString("lastActiveApp");
+        return "(query failed)".equals(a) ? null : a;
+    }
+    String rokuStateLine(JSONObject smart, Integer st) {
+        return (st == null ? "no reply"
+                : st == 1 ? "ON (real app)" : "off/standby/screensaver")
+                + " power-mode=" + smart.optString("lastPowerMode")
+                + " active-app=" + (smart.optString("lastActiveApp").isEmpty()
+                        ? "(blank/none)" : smart.optString("lastActiveApp"));
+    }
+    /** Poll after an off key: confirmed when power-mode leaves PowerOn
+     *  (Ready/DisplayOff/...) or active-app goes screensaver/blank.
+     *  Two straight no-replies after a reachable baseline also count
+     *  (set dropped off the network); no-reply from an unreachable
+     *  baseline proves nothing. */
+    boolean verifyRokuOff(JSONObject smart, List<String> log,
+                          boolean baseReachable, String label) {
+        int noReply = 0, stillOn = 0;
+        for (int i = 0; i < 3; i++) {
+            try { Thread.sleep(900); } catch (Exception ignored) {}
+            Integer st = probeSmartOn(smart);
+            wakeLog(smart, log, "Verify " + label + " #" + (i + 1) + ": "
+                    + rokuStateLine(smart, st));
+            if (st == null) {
+                if (baseReachable && ++noReply >= 2) {
+                    wakeLog(smart, log, "Off CONFIRMED: TV stopped "
+                            + "answering after a reachable baseline");
+                    return true;
+                }
+                continue;
+            }
+            noReply = 0;
+            int cls = SmartTvProtocol.rokuOffState(
+                    smart.optString("lastPowerMode"), rokuActiveParsed(smart));
+            if (cls == 0) return true;
+            if (cls == 1 && ++stillOn >= 2) return false; // retry sooner
+        }
+        return false;
+    }
+    /** Verified Roku power OFF (v7.12; ON/wake already worked in
+     *  v7.11, OFF was one unverified PowerOff that Hisense sets could
+     *  ignore). Fresh probe -> ECP keypress/PowerOff -> verify
+     *  power-mode/active-app change -> retry PowerOff -> verify ->
+     *  keypress/Power toggle ONLY if still confirmed on (PowerOn +
+     *  real app; toggling Ready/unknown would wake it) -> verify.
+     *  Throws when unconfirmed so linked/widget callers fall back to
+     *  IR, after every network attempt is in the diagnostics log. */
+    void rokuPowerOffBlocking(JSONObject smart) throws Exception {
+        List<String> log = new ArrayList<>();
+        wakeLog(smart, log, "Power OFF start: roku ip="
+                + smart.optString("ip"));
+        Integer st = probeSmartOn(smart);
+        boolean baseReachable = st != null;
+        wakeLog(smart, log, "Fresh probe: " + rokuStateLine(smart, st));
+        if (st == null) {
+            rediscoverForWake(smart, log);
+            st = probeSmartOn(smart);
+            baseReachable = st != null;
+            wakeLog(smart, log, "Probe after rediscover: "
+                    + rokuStateLine(smart, st));
+        }
+        persistSaved();
+        String ip = smart.optString("ip");
+        for (int attempt = 1; attempt <= 2; attempt++) {
+            rokuEcp(smart, log, "keypress/PowerOff (attempt " + attempt + ")",
+                    StreamingProtocol.rokuKeyUrl(ip, "PowerOff"));
+            if (verifyRokuOff(smart, log, baseReachable,
+                    "after PowerOff #" + attempt)) {
+                wakeLog(smart, log, "Power OFF CONFIRMED after PowerOff #"
+                        + attempt + ": " + rokuStateLine(smart,
+                                probeSmartOn(smart)));
+                try { smart.put("on", false); } catch (Exception ignored) {}
+                persistSaved();
+                return;
+            }
+        }
+        st = probeSmartOn(smart);
+        wakeLog(smart, log, "Pre-toggle probe: " + rokuStateLine(smart, st));
+        if (st != null && SmartTvProtocol.rokuStillOn(
+                smart.optString("lastPowerMode"), rokuActiveParsed(smart))) {
+            rokuEcp(smart, log, "keypress/Power (toggle fallback, "
+                    + "confirmed still on)",
+                    StreamingProtocol.rokuKeyUrl(ip, "Power"));
+            if (verifyRokuOff(smart, log, true, "after Power toggle")) {
+                wakeLog(smart, log, "Power OFF CONFIRMED after Power "
+                        + "toggle: " + rokuStateLine(smart,
+                                probeSmartOn(smart)));
+                try { smart.put("on", false); } catch (Exception ignored) {}
+                persistSaved();
+                return;
+            }
+        } else {
+            wakeLog(smart, log, "Power toggle SKIPPED: not confirmed "
+                    + "still on (toggling Ready/unknown could wake it)");
+        }
+        wakeLog(smart, log, "Power OFF FAILED: no Ready/DisplayOff/"
+                + "screensaver confirmation. Last: "
+                + rokuStateLine(smart, st)
+                + ". Check Control by mobile apps = Permissive.");
+        throw new Exception("Roku didn't confirm off — see Settings > "
+                + "Power state check > power log");
     }
 
     /** Repeated magic packets: global + subnet broadcast + unicast,

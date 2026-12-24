@@ -126,6 +126,35 @@ public final class SmartTvProtocol {
         return 1;
     }
 
+    /** Roku power-OFF verification (v7.12). activeApp is the parsed
+     *  rokuActiveApp() string: null = active-app query failed,
+     *  "" = blank/none. Off is CONFIRMED when power-mode leaves
+     *  PowerOn (Ready / DisplayOff / Headless / Suspend ...) OR the
+     *  panel goes dark under PowerOn (screensaver/blank active-app --
+     *  how Hisense Roku TVs often answer PowerOff). Still-on needs
+     *  PowerOn + a real app; anything else is unknown, and the Power
+     *  toggle fallback must NOT fire on unknown (toggling a set that
+     *  is actually in Ready would wake it). */
+    public static boolean rokuOffConfirmed(String pm, String activeApp) {
+        if (pm == null || pm.trim().isEmpty()) return false;
+        if (!pm.trim().equalsIgnoreCase("PowerOn")) return true;
+        if (activeApp == null) return false; // query failed: unproven
+        if (activeApp.isEmpty() || rokuScreensaver(activeApp)) return true;
+        String[] parts = activeApp.split("\\|", -1);
+        return parts.length < 2
+                || (parts[0].trim().isEmpty() && parts[1].trim().isEmpty());
+    }
+    public static boolean rokuStillOn(String pm, String activeApp) {
+        return pm != null && pm.trim().equalsIgnoreCase("PowerOn")
+                && activeApp != null && !rokuOffConfirmed(pm, activeApp);
+    }
+    /** 0 = off confirmed, 1 = still on, -1 = unknown. */
+    public static int rokuOffState(String pm, String activeApp) {
+        if (rokuOffConfirmed(pm, activeApp)) return 0;
+        if (rokuStillOn(pm, activeApp)) return 1;
+        return -1;
+    }
+
     // ---------- Samsung Tizen KEY_ names ----------
     public static String samsungKey(String action) {
         switch (action) {

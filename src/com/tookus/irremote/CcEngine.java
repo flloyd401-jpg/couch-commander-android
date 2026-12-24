@@ -223,7 +223,12 @@ final class CcEngine {
                     smartTvPowerBlocking(smart, assumedOn);
                     smart.put("on", !assumedOn);
                     return;
-                } catch (Exception e) { /* fall through to IR */ }
+                } catch (Exception e) {
+                    // IR only after network attempts are logged (v7.12).
+                    appendPowerLog(smart, "Network power "
+                            + (assumedOn ? "OFF" : "ON") + " failed ("
+                            + e.getMessage() + ") -> IR fallback blast");
+                }
             }
         }
         String fn;
@@ -256,7 +261,10 @@ final class CcEngine {
         transmitAny(sig);
     }
 
-    /** Room power: lights/Smart TVs move toward the state, IR toggles. */
+    /** Room power: explicit target state (v7.12). Room OFF always
+     *  runs the verified off path for Smart/linked TVs -- cached
+     *  "off" can be a PowerOn screensaver set, and a toggle would
+     *  wake it. Pure IR toggles only when assumed state differs. */
     void roomPower(String roomId, boolean turnOn) throws Exception {
         JSONObject room = roomById(roomId);
         if (room == null) throw new Exception("room was deleted — reconfigure the widget");
@@ -264,12 +272,79 @@ final class CcEngine {
         for (String member : roomMembers(room)) {
             try {
                 Boolean on = cachedOn(member);
-                if (on != null && on == turnOn) continue;
-                execute(member, "power");
+                if (turnOn && on != null && on) continue;
+                executePowerTarget(member, turnOn);
                 Thread.sleep(350);
             } catch (Exception e) { last = e; }
         }
         if (last != null) throw last;
+    }
+    void executePowerTarget(String memberKey, boolean turnOn)
+            throws Exception {
+        JSONObject light = lightByKey(memberKey);
+        if (light != null) {
+            if (light.optBoolean("on") != turnOn) executeLight(light, "power");
+            return;
+        }
+        JSONObject dev = deviceByKey(memberKey);
+        if (dev == null)
+            throw new Exception("device was deleted — reconfigure the widget");
+        if ("Smart TV".equals(dev.optString("type"))) {
+            JSONObject smart = dev.optJSONObject("smart");
+            if (smart == null)
+                throw new Exception("TV not linked yet — open the app to link it");
+            smartTvPowerBlocking(smart, !turnOn);
+            try { smart.put("on", turnOn); } catch (Exception ignored) {}
+            List<JSONObject> all = saved();
+            for (int i = 0; i < all.size(); i++)
+                if (dev.optString("ccId").equals(all.get(i).optString("ccId")))
+                    all.set(i, dev);
+            persistList("saved", all);
+            return;
+        }
+        JSONObject nl = dev.optJSONObject("netLink");
+        if (nl != null && "light".equals(nl.optString("kind"))) {
+            for (JSONObject lt : lights())
+                if (nl.optString("ccId").equals(lt.optString("ccId"))) {
+                    if (lt.optBoolean("on") != turnOn)
+                        executeLight(lt, "power");
+                    return;
+                }
+        }
+        JSONObject smart = linkedSmartOf(dev);
+        if (smart != null) {
+            try {
+                smartTvPowerBlocking(smart, !turnOn);
+                try { smart.put("on", turnOn); } catch (Exception ignored) {}
+                return;
+            } catch (Exception e) {
+                // IR only after the network attempts are logged (v7.12).
+                appendPowerLog(smart, "Network power "
+                        + (turnOn ? "ON" : "OFF") + " failed (" + e.getMessage()
+                        + ") -> IR fallback blast");
+            }
+            irBlast(dev, "Power");
+            return;
+        }
+        boolean assumed = prefs.getBoolean("widget_state_" + memberKey, false);
+        if (assumed != turnOn) {
+            irBlast(dev, "Power");
+            prefs.edit().putBoolean("widget_state_" + memberKey, turnOn).apply();
+        }
+    }
+    void irBlast(JSONObject dev, String fn) throws Exception {
+        JSONArray code = findButton(dev, fn);
+        if (code == null) throw new Exception("No " + fn + " code in this remote");
+        IrEncoder.Signal sig;
+        if ("RAW".equals(code.optString(0))) {
+            JSONArray d = code.getJSONArray(2); int[] data = new int[d.length()];
+            for (int i = 0; i < d.length(); i++) data[i] = d.getInt(i);
+            sig = IrEncoder.raw(code.optInt(1, 38000), data);
+        } else {
+            sig = IrEncoder.encode(code.optString(0), code.optLong(1), code.optLong(2));
+        }
+        if (sig == null) throw new Exception("Unsupported code format");
+        transmitAny(sig);
     }
 
     boolean hasIr() { try { return ir != null && ir.hasIrEmitter(); } catch (Exception e) { return false; } }
@@ -821,7 +896,7 @@ final class CcEngine {
                 SmartTvProtocol.parseMac(mac) != null);
         if (plan.equals("off")) {
             switch (platform) {
-                case "roku": smartTvKeyBlocking(smart, "poweroff"); break;
+                case "roku": rokuPowerOffBlocking(smart); break;
                 case "samsung":
                     try { smartTvKeyBlocking(smart, "poweroff"); }
                     catch (Exception e) { smartTvKeyBlocking(smart, "power"); }
@@ -838,6 +913,127 @@ final class CcEngine {
         // only on network confirmation.
         if (!wakeTvAggressive(smart))
             throw new Exception("TV didn't confirm wake in 15s");
+    }
+
+    /** Persisted power (wake/off) diagnostics, same prefs key
+     *  MainActivity's Share power diagnostics reads (v7.12). */
+    void powerLog(JSONObject smart, List<String> log, String stage) {
+        log.add(stage);
+        try {
+            prefs.edit().putString("wake_log_" + smart.optString("id")
+                    + "@" + smart.optString("ip"),
+                    String.join("\n", log)).apply();
+        } catch (Exception ignored) {}
+    }
+    void appendPowerLog(JSONObject smart, String line) {
+        String k = "wake_log_" + smart.optString("id") + "@"
+                + smart.optString("ip");
+        String prev = prefs.getString(k, "");
+        try {
+            prefs.edit().putString(k, prev.isEmpty() ? line
+                    : prev + "\n" + line).apply();
+        } catch (Exception ignored) {}
+    }
+    String rokuActiveParsed(JSONObject smart) {
+        String a = smart.optString("lastActiveApp");
+        return "(query failed)".equals(a) ? null : a;
+    }
+    String rokuStateLine(JSONObject smart, Integer st) {
+        return (st == null ? "no reply"
+                : st == 1 ? "ON (real app)" : "off/standby/screensaver")
+                + " power-mode=" + smart.optString("lastPowerMode")
+                + " active-app=" + (smart.optString("lastActiveApp").isEmpty()
+                        ? "(blank/none)" : smart.optString("lastActiveApp"));
+    }
+    void rokuEcp(JSONObject smart, List<String> log, String what, String key) {
+        try {
+            HttpRes res = httpFast("POST",
+                    StreamingProtocol.rokuKeyUrl(smart.optString("ip"), key));
+            powerLog(smart, log, "ECP " + what + " -> HTTP " + res.code
+                    + (res.code >= 400 ? " (rejected: check Control by "
+                            + "mobile apps = Permissive)" : ""));
+        } catch (Exception e) {
+            powerLog(smart, log, "ECP " + what + " -> no answer (" + e + ")");
+        }
+    }
+    boolean verifyRokuOff(JSONObject smart, List<String> log,
+                          boolean baseReachable, String label) {
+        int noReply = 0, stillOn = 0;
+        for (int i = 0; i < 3; i++) {
+            try { Thread.sleep(900); } catch (Exception ignored) {}
+            Integer st = probeSmartOn(smart);
+            powerLog(smart, log, "Verify " + label + " #" + (i + 1) + ": "
+                    + rokuStateLine(smart, st));
+            if (st == null) {
+                if (baseReachable && ++noReply >= 2) {
+                    powerLog(smart, log, "Off CONFIRMED: TV stopped "
+                            + "answering after a reachable baseline");
+                    return true;
+                }
+                continue;
+            }
+            noReply = 0;
+            int cls = SmartTvProtocol.rokuOffState(
+                    smart.optString("lastPowerMode"), rokuActiveParsed(smart));
+            if (cls == 0) return true;
+            if (cls == 1 && ++stillOn >= 2) return false;
+        }
+        return false;
+    }
+    /** Verified Roku power OFF (v7.12, mirror of MainActivity):
+     *  fresh probe -> keypress/PowerOff -> verify Ready/DisplayOff/
+     *  screensaver -> retry -> Power toggle only if still confirmed
+     *  on -> verify. Throws unconfirmed so IR fallback can run,
+     *  after every network attempt is logged. */
+    void rokuPowerOffBlocking(JSONObject smart) throws Exception {
+        List<String> log = new ArrayList<>();
+        powerLog(smart, log, "Power OFF start: roku ip="
+                + smart.optString("ip"));
+        Integer st = probeSmartOn(smart);
+        boolean baseReachable = st != null;
+        powerLog(smart, log, "Fresh probe: " + rokuStateLine(smart, st));
+        if (st == null) {
+            rediscoverRoku(smart);
+            st = probeSmartOn(smart);
+            baseReachable = st != null;
+            powerLog(smart, log, "Probe after rediscover: "
+                    + rokuStateLine(smart, st));
+        }
+        for (int attempt = 1; attempt <= 2; attempt++) {
+            rokuEcp(smart, log, "keypress/PowerOff (attempt " + attempt + ")",
+                    "PowerOff");
+            if (verifyRokuOff(smart, log, baseReachable,
+                    "after PowerOff #" + attempt)) {
+                powerLog(smart, log, "Power OFF CONFIRMED after PowerOff #"
+                        + attempt + ": " + rokuStateLine(smart,
+                                probeSmartOn(smart)));
+                try { smart.put("on", false); } catch (Exception ignored) {}
+                return;
+            }
+        }
+        st = probeSmartOn(smart);
+        powerLog(smart, log, "Pre-toggle probe: " + rokuStateLine(smart, st));
+        if (st != null && SmartTvProtocol.rokuStillOn(
+                smart.optString("lastPowerMode"), rokuActiveParsed(smart))) {
+            rokuEcp(smart, log, "keypress/Power (toggle fallback, "
+                    + "confirmed still on)", "Power");
+            if (verifyRokuOff(smart, log, true, "after Power toggle")) {
+                powerLog(smart, log, "Power OFF CONFIRMED after Power "
+                        + "toggle: " + rokuStateLine(smart,
+                                probeSmartOn(smart)));
+                try { smart.put("on", false); } catch (Exception ignored) {}
+                return;
+            }
+        } else {
+            powerLog(smart, log, "Power toggle SKIPPED: not confirmed "
+                    + "still on (toggling Ready/unknown could wake it)");
+        }
+        powerLog(smart, log, "Power OFF FAILED: no Ready/DisplayOff/"
+                + "screensaver confirmation. Last: "
+                + rokuStateLine(smart, st)
+                + ". Check Control by mobile apps = Permissive.");
+        throw new Exception("Roku didn't confirm off — see power "
+                + "diagnostics in the app");
     }
 
     void wolBurst(JSONObject smart) {

@@ -42,6 +42,21 @@ public class TestSmartTv {
                 SmartTvProtocol.rokuActiveApp(
                 "<active-app><screensaver>Clock</screensaver></active-app>")));
         check("roku digit", "Lit_5".equals(SmartTvProtocol.rokuKey("digit5")));
+        check("roku poweroff key", "PowerOff".equals(SmartTvProtocol.rokuKey("poweroff")));
+        // v7.12 off verification: parsed active-app (null=query failed)
+        check("off Ready confirmed", SmartTvProtocol.rokuOffState("Ready", "home|Home|0") == 0);
+        check("off DisplayOff confirmed", SmartTvProtocol.rokuOffState("DisplayOff", "") == 0);
+        check("off PowerOn+saver confirmed", SmartTvProtocol.rokuOffState("PowerOn", "|Screensaver|1") == 0);
+        check("off PowerOn+blank confirmed", SmartTvProtocol.rokuOffState("PowerOn", "") == 0);
+        check("off PowerOn+real still on", SmartTvProtocol.rokuOffState("PowerOn", "tvinput.hdmi1|HDMI 1|0") == 1);
+        check("off PowerOn+noquery unknown", SmartTvProtocol.rokuOffState("PowerOn", null) == -1);
+        check("off empty pm unknown", SmartTvProtocol.rokuOffState("", "") == -1);
+        check("off null pm unknown", SmartTvProtocol.rokuOffState(null, null) == -1);
+        check("toggle only still-on", SmartTvProtocol.rokuStillOn("PowerOn", "12|Netflix|0")
+                && !SmartTvProtocol.rokuStillOn("Ready", "12|Netflix|0")
+                && !SmartTvProtocol.rokuStillOn("PowerOn", "|Screensaver|1")
+                && !SmartTvProtocol.rokuStillOn("PowerOn", null)
+                && !SmartTvProtocol.rokuStillOn("", ""));
         check("samsung enter", "KEY_ENTER".equals(SmartTvProtocol.samsungKey("ok")));
         check("samsung return", "KEY_RETURN".equals(SmartTvProtocol.samsungKey("back")));
         check("samsung source", "KEY_SOURCE".equals(SmartTvProtocol.samsungKey("input")));

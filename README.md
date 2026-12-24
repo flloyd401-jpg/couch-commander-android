@@ -447,3 +447,17 @@ Wake-on-LAN + Home + PowerOn + launch HDMI1 and confirms by
 active-app changing to a real app; the Power toggle is only sent
 when confirmed not PowerOn. Diagnostics include active-app, and
 the wake log persists across launches for sharing.
+
+## Roku verified power off (v7.12)
+
+Power off is no longer one unverified `keypress/PowerOff`. The off
+path fresh-probes (`power-mode` + `/query/active-app`, SSDP
+rediscovery on no-reply), sends ECP `keypress/PowerOff`, and polls
+for confirmation: power-mode leaving PowerOn (Ready/DisplayOff) or
+active-app going screensaver/blank. PowerOff retries once; the
+`keypress/Power` toggle fires only if still confirmed on (PowerOn +
+real app), then verifies again. Unconfirmed network off falls back
+to IR (linked TVs) only after every attempt is in the persisted
+power diagnostics log. Same path on home, pad, rooms and widgets
+(CcEngine); room/widget "all off" is an explicit target, never a
+toggle that could wake a screensaver set.
