@@ -36,7 +36,14 @@ public final class GoogleHomeProtocol {
             "_googlecast._tcp.local",
             "_matter._tcp.local",
             "_matterc._udp.local",
+            // v7.31 bulbs, every local way they announce themselves:
+            "_hap._tcp.local",   // HomeKit bulbs/plugs
+            "_hue._tcp.local",   // Philips Hue Bridge
+            "_miio._udp.local",  // Xiaomi / Yeelight (miio)
     };
+    static final String[] MDNS_KNOWN = {"_googlecast._tcp",
+            "_matterc._udp", "_matter._tcp", "_hap._tcp",
+            "_hue._tcp", "_miio._udp"};
     public static final String NS_CONNECTION =
             "urn:x-cast:com.google.cast.tp.connection";
     public static final String NS_RECEIVER =
@@ -95,8 +102,7 @@ public final class GoogleHomeProtocol {
             int rdata = off + 10;
             if (rdata + rdlen > len) break;
             String low = recName.toLowerCase(Locale.US);
-            for (String svc : new String[]{"_googlecast._tcp",
-                    "_matterc._udp", "_matter._tcp"}) {
+            for (String svc : MDNS_KNOWN) {
                 if (low.contains(svc)) {
                     if (service.isEmpty()) service = svc;
                     int idx = low.indexOf("." + svc);
@@ -107,8 +113,7 @@ public final class GoogleHomeProtocol {
             if (type == 12) { // PTR -> instance FQDN
                 String target = (String) dnsName(d, len, rdata)[0];
                 String lt = target.toLowerCase(Locale.US);
-                for (String svc : new String[]{"_googlecast._tcp",
-                        "_matterc._udp", "_matter._tcp"}) {
+                for (String svc : MDNS_KNOWN) {
                     int idx = lt.indexOf("." + svc);
                     if (idx > 0) {
                         if (service.isEmpty()) service = svc;
@@ -144,6 +149,38 @@ public final class GoogleHomeProtocol {
             String detail = castKind(name, model, txt.get("ca"));
             return new String[]{"cast", name, model, detail, fqdn};
         }
+        if (service.contains("_hap")) {
+            // HomeKit accessory. TXT ci = category: 5 = lightbulb,
+            // 7 = outlet, 8 = switch, 9 = thermostat...
+            String name = firstNonEmpty(txt.get("md"),
+                    StreamingProtocol.cleanInstanceName(instance));
+            String ci = txt.get("ci");
+            boolean bulb = "5".equals(ci);
+            String detail = bulb ? "HomeKit light bulb"
+                    : "7".equals(ci) ? "HomeKit outlet"
+                    : "8".equals(ci) ? "HomeKit switch"
+                    : "HomeKit accessory";
+            if (txt.get("id") != null) detail += " • " + txt.get("id");
+            return new String[]{bulb ? "light" : "hap", name,
+                    "HomeKit", detail, fqdn};
+        }
+        if (service.contains("_hue")) {
+            String name = firstNonEmpty(txt.get("md"),
+                    StreamingProtocol.cleanInstanceName(instance));
+            return new String[]{"huebridge",
+                    name.isEmpty() ? "Hue Bridge" : name, "Philips Hue",
+                    "Hue Bridge — pair in Smart lights > Philips Hue",
+                    fqdn};
+        }
+        if (service.contains("_miio")) {
+            String name = StreamingProtocol
+                    .cleanInstanceName(instance);
+            return new String[]{"light",
+                    name.isEmpty() ? "Xiaomi / Yeelight device" : name,
+                    "Yeelight", "Xiaomi miio device — Yeelight bulbs "
+                    + "also answer the Yeelight scan (LAN Control on)",
+                    fqdn};
+        }
         boolean commissionable = service.contains("matterc");
         String name = firstNonEmpty(txt.get("dn"),
                 commissionable ? "Matter device (ready to pair)"
@@ -155,18 +192,67 @@ public final class GoogleHomeProtocol {
         if (vp != null && !vp.isEmpty())
             detail.append(" • vendor+product ").append(vp);
         String dt = txt.get("dt");
-        if (dt != null && !dt.isEmpty())
+        String dtLabel = matterDeviceType(dt);
+        if (!dtLabel.isEmpty()) detail.append(" • ").append(dtLabel);
+        else if (dt != null && !dt.isEmpty())
             detail.append(" • device type ").append(dt);
         if (!commissionable && instance.contains("-"))
             detail.append(" • node ").append(instance.length() > 17
                     ? instance.substring(instance.length() - 8) : instance);
-        return new String[]{commissionable ? "matterc" : "matter",
-                name, "", detail.toString(), fqdn};
+        // A Matter light bulb is a light first (v7.31): it lands in
+        // Lights & bulbs with the other bulbs, honestly labelled
+        // view-only until commissioned into a fabric we own.
+        boolean matterLight = isMatterLight(dt);
+        if (matterLight && (name.startsWith("Matter device")))
+            name = "Matter light bulb";
+        return new String[]{matterLight ? "light"
+                : commissionable ? "matterc" : "matter",
+                name, matterLight ? "Matter" : "",
+                detail.toString(), fqdn};
     }
 
     private static String firstNonEmpty(String a, String b) {
         return a != null && !a.trim().isEmpty() ? a.trim()
                 : (b == null ? "" : b.trim());
+    }
+
+    /** Matter device-type id (TXT dt=, decimal or hex) -> label.
+     *  IDs from the Matter device library: 0x0100 on/off light,
+     *  0x0101 dimmable light, 0x010C colour-temp light, 0x010D
+     *  extended-colour light, 0x010A/0x010B plug/switch units... */
+    public static String matterDeviceType(String dt) {
+        int id = matterTypeId(dt);
+        switch (id) {
+            case 0x0100: return "on/off light";
+            case 0x0101: return "dimmable light";
+            case 0x010C: return "colour-temperature light";
+            case 0x010D: return "colour light";
+            case 0x010A: return "on/off plug-in unit";
+            case 0x010B: return "dimmable plug-in unit";
+            case 0x0103: return "on/off switch";
+            case 0x0104: return "dimmer switch";
+            case 0x0301: return "thermostat";
+            case 0x000A: return "door lock";
+            case 0x0202: return "window covering";
+            case 0x002B: return "fan";
+            default: return "";
+        }
+    }
+    public static boolean isMatterLight(String dt) {
+        int id = matterTypeId(dt);
+        return id == 0x0100 || id == 0x0101
+                || id == 0x010C || id == 0x010D;
+    }
+    static int matterTypeId(String dt) {
+        if (dt == null || dt.trim().isEmpty()) return -1;
+        String t = dt.trim().toLowerCase(Locale.US);
+        try {
+            // dt may list several types: "269,22" -- first wins.
+            t = t.split("[,+]")[0].trim();
+            return t.startsWith("0x")
+                    ? Integer.parseInt(t.substring(2), 16)
+                    : Integer.parseInt(t);
+        } catch (Exception e) { return -1; }
     }
 
     /** Friendly Cast kind from name/model/capabilities. ca bit 0 =
@@ -205,6 +291,7 @@ public final class GoogleHomeProtocol {
      *  named janda) still lay out as TVs, not speakers. */
     public static String castCategory(String kind, String name,
                                       String model, String detail) {
+        if ("light".equals(kind)) return "light";
         if (kind != null && kind.startsWith("matter")) return "matter";
         String d = detail == null ? "" : detail;
         String derived = castKind(name, model, "");

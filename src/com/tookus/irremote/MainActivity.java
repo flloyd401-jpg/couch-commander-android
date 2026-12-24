@@ -2865,12 +2865,14 @@ public class MainActivity extends Activity {
         loadGoogleHomeDevices();
         LinearLayout l = root();
         l.addView(header("Google Home", this::showHome));
-        l.addView(text("Speakers, displays, Cast TVs and Matter devices "
-                + "on this Wi-Fi — found locally, no sign-in. Cast "
-                + "devices can be controlled here (volume, mute, stop "
-                + "casting, play/pause). Matter devices are shown; "
-                + "controlling them needs Google Home or pairing them "
-                + "into Couch Commander (see below).",
+        l.addView(text("Lights, speakers, displays, Cast TVs and "
+                + "Matter devices on this Wi-Fi — found locally, no "
+                + "sign-in. Bulbs are hunted every local way they "
+                + "announce themselves (WiZ, Yeelight, LIFX, Govee, "
+                + "Tuya/Smart Life, Matter, HomeKit, Hue, Xiaomi) "
+                + "and the ones with a local protocol are controlled "
+                + "right here: on/off, brightness, colour. Cast "
+                + "devices too (volume, mute, stop, play/pause).",
                 14, SUB, false), lp(-1, -2, 8));
         LinearLayout actions = row();
         Button scan = btn(googleHomeScanning ? "Scanning…"
@@ -2902,15 +2904,17 @@ public class MainActivity extends Activity {
                     17, INK, true));
             card.addView(text("Tap Scan this Wi-Fi with the phone on the "
                     + "same network as your speakers/TVs (not a guest "
-                    + "network). Nest speakers/displays, Chromecasts, "
-                    + "Google TVs and speaker groups answer as Cast; "
-                    + "Matter lights/plugs/locks answer as Matter.",
+                    + "network). Game-room bulbs answer as WiZ / "
+                    + "Yeelight / LIFX / Govee / Tuya / Matter / "
+                    + "HomeKit lights; Nest speakers/displays, "
+                    + "Chromecasts and Google TVs answer as Cast.",
                     14, SUB, false), lp(-1, -2, 8));
             l.addView(card, lp(-1, -2, 16));
         } else {
             // Grouped by what they are (v7.30): TVs first with TV
             // controls, then speakers/groups/displays, then Matter.
             String[][] sections = {
+                    {"light", "Lights & bulbs"},
                     {"tv", "TVs & streamers"},
                     {"speaker", "Speakers"},
                     {"group", "Speaker groups"},
@@ -2943,11 +2947,16 @@ public class MainActivity extends Activity {
                 + "services, Android 10+ and a supported Nest hub — and "
                 + "they only cover supported Matter/cloud devices, not "
                 + "every device in the Google Home app. So this tab "
-                + "works locally instead: Cast control is real and "
-                + "account-free; Matter devices are visible here and "
-                + "fully controllable in the Google Home app (button "
-                + "above), or here once they're also added as Smart TVs/"
-                + "lights. The Vita edition can't do account sign-in at "
+                + "works locally instead: Cast and bulb control are "
+                + "real and account-free (WiZ/Yeelight/LIFX/Govee "
+                + "need nothing; Tuya/Smart Life bulbs are found "
+                + "locally but need their 16-character local key "
+                + "pasted once — Tuya only shows it in a Tuya IoT "
+                + "cloud project; Matter/HomeKit bulbs are visible "
+                + "here and controllable in Google Home, since "
+                + "local control needs them commissioned into a "
+                + "fabric this app owns). The Vita edition can't do "
+                + "account sign-in at "
                 + "all (no Play services) — local Cast/Matter viewing is "
                 + "the route there too.",
                 14, SUB, false), lp(-1, -2, 8));
@@ -2970,7 +2979,8 @@ public class MainActivity extends Activity {
         LinearLayout head = row();
         head.setGravity(Gravity.CENTER_VERTICAL);
         String iconKind = tv ? "tv" : "display".equals(cat) ? "tv"
-                : "matter".equals(cat) ? "light" : "speaker";
+                : "matter".equals(cat) || "light".equals(cat)
+                ? "light" : "speaker";
         IconView icon = new IconView(this, iconKind, BLUE, TINT, 16,
                 null);
         icon.setLayoutParams(new LinearLayout.LayoutParams(
@@ -2994,13 +3004,17 @@ public class MainActivity extends Activity {
                 0, -2, 1));
         head.addView(headText);
         card.addView(head);
+        boolean light = "light".equals(cat);
         TextView status = text(cast ? (tv
                 ? "Tap What's on to see what the TV is playing"
                 : "Tap Status to ask it what's on")
+                : light ? googleHomeLightHint(d)
                 : "Visible on Wi-Fi — control in Google Home app",
                 13, SUB, false);
         card.addView(status, lp(-1, -2, 10));
-        if (cast && tv) {
+        if (light) {
+            addGoogleHomeLightControls(card, d, status);
+        } else if (cast && tv) {
             // TV layout: Play/Pause is the big control, what's-on
             // and stop beside it, volume underneath, then the full
             // TV remote integration.
@@ -3127,12 +3141,225 @@ public class MainActivity extends Activity {
             r2.addView(stop);
             card.addView(r2, lp(-1, -2, 8));
         } else {
-            Button openApp = btn("Control in Google Home app",
+            boolean hueBridge = "huebridge".equals(kind);
+            Button openApp = btn(hueBridge
+                    ? "Pair Hue bulbs (Smart lights)"
+                    : "Control in Google Home app",
                     CHIP, INK, 99);
-            openApp.setOnClickListener(v -> openGoogleHomeApp());
+            openApp.setOnClickListener(v -> {
+                if (hueBridge) showHueSetup();
+                else openGoogleHomeApp();
+            });
             card.addView(openApp, lp(-1, dp(48), 12));
         }
         return card;
+    }
+    // ---------- Google Home bulbs (v7.31) ----------
+    // Game-room bulbs in Google Home, found + controlled every
+    // local way: WiZ / Yeelight / LIFX / Govee LAN (no account),
+    // Tuya/Smart Life discovery + local control with its local key,
+    // Matter/HomeKit/Hue/Xiaomi shown honestly where local control
+    // needs commissioning/pairing this app can't claim.
+    String googleHomeLightBrand(JSONObject d) {
+        String b = d.optString("brand");
+        if (!b.isEmpty()) return b;
+        return d.optString("model");
+    }
+    boolean googleHomeLightControllable(JSONObject d) {
+        String b = googleHomeLightBrand(d);
+        return b.equals("WiZ") || b.equals("Yeelight")
+                || b.equals("LIFX") || b.equals("Govee")
+                || (b.equals("Tuya") && !loadSecret(
+                        "tuya_key_" + d.optString("deviceId")).isEmpty());
+    }
+    String googleHomeLightHint(JSONObject d) {
+        String b = googleHomeLightBrand(d);
+        if (b.equals("Tuya") && !googleHomeLightControllable(d))
+            return "Found locally — paste its Tuya local key once "
+                    + "to control it here, or use Google Home";
+        if (b.equals("Matter"))
+            return "Matter bulb — visible here; control needs it "
+                    + "commissioned into this app or Google Home";
+        if (b.equals("HomeKit"))
+            return "HomeKit bulb — visible here; control in "
+                    + "Google Home / Apple Home";
+        return "Local bulb — control it right here";
+    }
+    /** Temp saved-light JSON for a Google Home bulb row, so the
+     *  existing smartSend dispatch drives it. */
+    JSONObject googleHomeLightJson(JSONObject d) {
+        JSONObject r = newLight(googleHomeLightBrand(d),
+                d.optString("name", "Light"), d.optString("ip"),
+                d.optString("sku"), d.optString("deviceId"));
+        try {
+            r.put("brightness", Math.max(10,
+                    d.optInt("brightness", 100)));
+            if (googleHomeLightBrand(d).equals("Tuya"))
+                r.put("token", loadSecret(
+                        "tuya_key_" + d.optString("deviceId")));
+        } catch (Exception ignored) {}
+        return r;
+    }
+    void googleHomeLightSend(JSONObject d, String action, int v1,
+                             int v2, int v3, TextView status) {
+        JSONObject r = googleHomeLightJson(d);
+        status.setText("Sending to " + d.optString("name") + "…");
+        smartSend(r, action, v1, v2, v3, err -> {
+            if (err == null) {
+                status.setText(d.optString("name") + " — done");
+                try {
+                    if (action.equals("power"))
+                        d.put("on", v1 == 1);
+                    if (action.equals("brightness"))
+                        d.put("brightness", v1);
+                } catch (Exception ignored) {}
+                saveGoogleHomeDevices();
+            } else status.setText("No reply — same Wi-Fi? "
+                    + (googleHomeLightBrand(d).equals("Yeelight")
+                    ? "Yeelight LAN Control on? " : "") + "(" + err + ")");
+        });
+    }
+    void addGoogleHomeLightControls(LinearLayout card, JSONObject d,
+                                    TextView status) {
+        if (!googleHomeLightControllable(d)) {
+            if (googleHomeLightBrand(d).equals("Tuya")) {
+                Button key = btn("Enter Tuya local key", BLUE,
+                        onAccent(), 99);
+                key.setOnClickListener(v -> showTuyaKeyDialog(d));
+                card.addView(key, lp(-1, dp(52), 12));
+            }
+            Button openApp = btn("Control in Google Home app",
+                    CHIP, INK, 99);
+            openApp.setOnClickListener(v -> openGoogleHomeApp());
+            card.addView(openApp, lp(-1, dp(48), 8));
+            return;
+        }
+        LinearLayout r1 = row();
+        Button on = btn("On", BLUE, onAccent(), 99);
+        on.setTextSize(16);
+        on.setOnClickListener(v -> googleHomeLightSend(
+                d, "power", 1, 0, 0, status));
+        r1.addView(on, new LinearLayout.LayoutParams(0, dp(54), 1));
+        Button off = btn("Off", CHIP, RED, 99);
+        off.setTextSize(16);
+        LinearLayout.LayoutParams offp =
+                new LinearLayout.LayoutParams(0, dp(54), 1);
+        offp.leftMargin = dp(8); off.setLayoutParams(offp);
+        off.setOnClickListener(v -> googleHomeLightSend(
+                d, "power", 0, 0, 0, status));
+        r1.addView(off);
+        Button dim = btn("Dim −", CHIP, INK, 99);
+        LinearLayout.LayoutParams dimp =
+                new LinearLayout.LayoutParams(0, dp(54), 1);
+        dimp.leftMargin = dp(8); dim.setLayoutParams(dimp);
+        dim.setOnClickListener(v -> googleHomeLightSend(d,
+                "brightness",
+                Math.max(10, d.optInt("brightness", 100) - 20),
+                0, 0, status));
+        r1.addView(dim);
+        Button bright = btn("Bright +", CHIP, INK, 99);
+        LinearLayout.LayoutParams brp =
+                new LinearLayout.LayoutParams(0, dp(54), 1);
+        brp.leftMargin = dp(8); bright.setLayoutParams(brp);
+        bright.setOnClickListener(v -> googleHomeLightSend(d,
+                "brightness",
+                Math.min(100, d.optInt("brightness", 100) + 20),
+                0, 0, status));
+        r1.addView(bright);
+        card.addView(r1, lp(-1, -2, 12));
+        // Colour / white presets -- game-room bulbs are colour bulbs.
+        String[][] presets = {{"Warm", "k:2700"}, {"Daylight", "k:5000"},
+                {"Red", "255,40,40"}, {"Green", "40,255,90"},
+                {"Blue", "60,90,255"}, {"Purple", "170,60,255"}};
+        LinearLayout r2 = row();
+        for (String[] preset : presets) {
+            Button b = btn(preset[0], CHIP, INK, 99);
+            b.setTextSize(13);
+            LinearLayout.LayoutParams bp =
+                    new LinearLayout.LayoutParams(0, dp(46), 1);
+            if (r2.getChildCount() > 0) bp.leftMargin = dp(6);
+            b.setLayoutParams(bp);
+            b.setOnClickListener(v -> {
+                if (preset[1].startsWith("k:"))
+                    googleHomeLightSend(d, "kelvin",
+                            Integer.parseInt(preset[1].substring(2)),
+                            0, 0, status);
+                else {
+                    String[] rgb = preset[1].split(",");
+                    googleHomeLightSend(d, "color",
+                            Integer.parseInt(rgb[0]),
+                            Integer.parseInt(rgb[1]),
+                            Integer.parseInt(rgb[2]), status);
+                }
+            });
+            r2.addView(b);
+        }
+        card.addView(r2, lp(-1, -2, 8));
+        // Keep it: save into Smart lights for the full pad/rooms/
+        // widgets, or open the saved one.
+        int match = -1;
+        for (int i = 0; i < lights.size(); i++) {
+            JSONObject e = lights.get(i);
+            if (e.optString("brand").equals(googleHomeLightBrand(d))
+                    && ((!d.optString("deviceId").isEmpty()
+                    && d.optString("deviceId").equals(
+                            e.optString("deviceId")))
+                    || (!d.optString("ip").isEmpty()
+                    && d.optString("ip").equals(e.optString("ip"))))) {
+                match = i; break;
+            }
+        }
+        final int fmatch = match;
+        Button keep = btn(match >= 0 ? "Open in Smart lights"
+                : "Add to Smart lights (full controls)",
+                CHIP, INK, 99);
+        keep.setOnClickListener(v -> {
+            if (fmatch >= 0) showLight(fmatch);
+            else {
+                JSONObject savedLight =
+                        addLight(googleHomeLightJson(d));
+                toast("Added " + savedLight.optString("name"));
+                showLight(lights.indexOf(savedLight));
+            }
+        });
+        card.addView(keep, lp(-1, dp(50), 10));
+    }
+    void showTuyaKeyDialog(JSONObject d) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(22), dp(14), dp(22), dp(4));
+        box.addView(text("Tuya bulbs need their 16-character local "
+                + "key for local control — Tuya only shows it in a "
+                + "free Tuya IoT Platform project (iot.tuya.com: "
+                + "Cloud > your project > Devices, after linking "
+                + "your Smart Life account). Paste it once; it is "
+                + "stored encrypted on this phone only, never "
+                + "exported. No key? Google Home still controls it.",
+                14, SUB, false));
+        EditText et = setupInput("Local key (16 characters)", false);
+        box.addView(et, lp(-1, -2, 12));
+        AlertDialog dialog = themedDialog()
+                .setTitle("Tuya local key — " + d.optString("name"))
+                .setView(box)
+                .setPositiveButton("Save key", null)
+                .setNegativeButton("Cancel", null).create();
+        dialog.setOnShowListener(dlg -> {
+            styleOledDialog(dialog); styleDialogButtons(dialog, false);
+            dialog.getButton(DialogInterface.BUTTON_POSITIVE)
+                    .setOnClickListener(v -> {
+                        String key = et.getText().toString().trim();
+                        if (key.length() < 8) {
+                            toast("That key looks too short");
+                            return;
+                        }
+                        storeSecret("tuya_key_"
+                                + d.optString("deviceId"), key);
+                        dialog.dismiss();
+                        toast("Key saved — try On");
+                        rebuildKeepingScroll(this::showGoogleHome);
+                    });
+        });
+        dialog.show();
     }
     void openGoogleHomeApp() {
         // v7.30: manifest <queries> declares the Google Home
@@ -3251,10 +3478,39 @@ public class MainActivity extends Activity {
                 if (lock != null)
                     try { lock.release(); } catch (Exception ignored) {}
             }
+            // v7.31 bulbs, every local way, in parallel so the
+            // scan stays snappy: WiZ/Yeelight/LIFX broadcast, Govee
+            // LAN, Tuya discovery beacons (6666/6667 listen).
+            // Matter/HomeKit/Hue/Xiaomi bulbs already arrived via
+            // the mDNS pass above.
+            List<Thread> bulbThreads = new ArrayList<>();
+            for (String brand : new String[]{"WiZ", "Yeelight", "LIFX"}) {
+                Thread t = new Thread(() -> {
+                    try {
+                        for (JSONObject o : discoverBroadcast(brand))
+                            mergeGoogleHomeLight(found, o);
+                    } catch (Exception ignored) {}
+                });
+                bulbThreads.add(t); t.start();
+            }
+            Thread goveeT = new Thread(() -> {
+                try {
+                    for (JSONObject o : discoverGovee())
+                        mergeGoogleHomeLight(found, o);
+                } catch (Exception ignored) {}
+            });
+            bulbThreads.add(goveeT); goveeT.start();
+            Thread tuyaT = new Thread(() -> discoverTuya(found));
+            bulbThreads.add(tuyaT); tuyaT.start();
+            for (Thread t : bulbThreads) {
+                try { t.join(6000); } catch (Exception ignored) {}
+            }
             List<JSONObject> out = new ArrayList<>(found.values());
             Collections.sort(out, (a, b) -> {
-                int ka = "cast".equals(a.optString("kind")) ? 0 : 1;
-                int kb = "cast".equals(b.optString("kind")) ? 0 : 1;
+                int ka = "light".equals(a.optString("kind")) ? 0
+                        : "cast".equals(a.optString("kind")) ? 1 : 2;
+                int kb = "light".equals(b.optString("kind")) ? 0
+                        : "cast".equals(b.optString("kind")) ? 1 : 2;
                 if (ka != kb) return ka - kb;
                 return a.optString("name")
                         .compareToIgnoreCase(b.optString("name"));
@@ -3265,7 +3521,7 @@ public class MainActivity extends Activity {
                 googleHomeDevices.addAll(out);
                 saveGoogleHomeDevices();
                 toast(out.isEmpty()
-                        ? "No Cast/Matter devices answered on this Wi-Fi"
+                        ? "Nothing answered on this Wi-Fi"
                         : "Found " + out.size() + " device(s)");
                 rebuildKeepingScroll(this::showGoogleHome);
             });
@@ -3288,6 +3544,94 @@ public class MainActivity extends Activity {
             if (ip != null && !ip.isEmpty()) o.put("ip", ip);
             found.put(key, o);
         } catch (Exception ignored) {}
+    }
+    /** Merge a discovered bulb (saved-light JSON shape) into the
+     *  Google Home results. Same IP + brand collapses; a real
+     *  protocol row (WiZ/Yeelight/...) beats a bare mDNS hint row
+     *  (Xiaomi miio) for the same IP. */
+    void mergeGoogleHomeLight(Map<String, JSONObject> found,
+                              JSONObject light) {
+        try {
+            String brand = light.optString("brand");
+            String ip = light.optString("ip");
+            String key = "light|" + brand + "|" + ip + "|"
+                    + light.optString("deviceId");
+            synchronized (found) {
+                // Drop a miio hint for this IP now the real
+                // Yeelight protocol answered.
+                if (brand.equals("Yeelight")) {
+                    List<String> drop = new ArrayList<>();
+                    for (Map.Entry<String, JSONObject> e
+                            : found.entrySet()) {
+                        JSONObject o = e.getValue();
+                        if ("light".equals(o.optString("kind"))
+                                && ip.equals(o.optString("ip"))
+                                && o.optString("detail")
+                                        .contains("miio"))
+                            drop.add(e.getKey());
+                    }
+                    for (String k : drop) found.remove(k);
+                }
+                JSONObject o = found.get(key);
+                if (o == null) { o = new JSONObject(); found.put(key, o); }
+                o.put("kind", "light");
+                o.put("brand", brand);
+                o.put("name", light.optString("name", brand + " light"));
+                o.put("model", brand);
+                o.put("detail", brand + " bulb"
+                        + (light.optString("sku").isEmpty() ? ""
+                        : " • " + light.optString("sku")));
+                o.put("ip", ip);
+                o.put("sku", light.optString("sku"));
+                o.put("deviceId", light.optString("deviceId"));
+                o.put("brightness", 100);
+            }
+        } catch (Exception ignored) {}
+    }
+    /** Tuya/Smart Life bulbs broadcast discovery beacons every few
+     *  seconds on UDP 6666 (plain) and 6667 (encrypted). Listen on
+     *  both; no account, no key needed just to FIND them. */
+    void discoverTuya(Map<String, JSONObject> found) {
+        WifiManager.MulticastLock lock = multicastLock();
+        long deadline = System.currentTimeMillis() + 4500;
+        List<Thread> listeners = new ArrayList<>();
+        for (int port : new int[]{TuyaProtocol.UDP_PORT_PLAIN,
+                TuyaProtocol.UDP_PORT_ENCRYPTED}) {
+            Thread t = new Thread(() -> {
+                try (DatagramSocket sock = new DatagramSocket(null)) {
+                    sock.setReuseAddress(true);
+                    sock.setBroadcast(true);
+                    sock.bind(new InetSocketAddress(port));
+                    sock.setSoTimeout(600);
+                    byte[] buf = new byte[4096];
+                    while (System.currentTimeMillis() < deadline) {
+                        try {
+                            DatagramPacket pkt = new DatagramPacket(
+                                    buf, buf.length);
+                            sock.receive(pkt);
+                            String[] hit = TuyaProtocol.parseDiscovery(
+                                    pkt.getData(), pkt.getLength());
+                            if (hit == null) continue;
+                            String ip = !hit[1].isEmpty() ? hit[1]
+                                    : pkt.getAddress().getHostAddress();
+                            JSONObject o = newLight("Tuya",
+                                    "Tuya bulb " + hit[0].substring(
+                                            Math.max(0,
+                                                    hit[0].length() - 4)),
+                                    ip, hit[2].isEmpty() ? ""
+                                            : "v" + hit[2], hit[0]);
+                            mergeGoogleHomeLight(found, o);
+                        } catch (Exception timeout) {}
+                    }
+                } catch (Exception ignored) {}
+            });
+            listeners.add(t); t.start();
+        }
+        for (Thread t : listeners) {
+            try { t.join(6000); } catch (Exception ignored) {}
+        }
+        if (lock != null)
+            try { lock.release(); } catch (Exception ignored) {}
     }
     /** One CastV2 session: connect, read receiver status, optionally
      *  act, report the resulting status line. TLS with a permissive
@@ -4146,6 +4490,7 @@ public class MainActivity extends Activity {
         // Updates from GitHub releases (UpdateProtocol.REPO_SLUG).
         LinearLayout updates = settingCard(l, "UPDATES");
         updates.addView(text("Current version: " + currentVersionName(), 17, INK, false));
+        updates.addView(text("What's new in 7.31: Google Home bulbs. The Google Home tab now hunts game-room light bulbs every local way they announce themselves -- WiZ, Yeelight, LIFX and Govee LAN broadcast, Tuya/Smart Life discovery beacons (UDP 6666/6667), plus Matter, HomeKit, Hue Bridge and Xiaomi miio over mDNS -- and groups them under Lights & bulbs with On/Off, Dim/Bright and Warm/Daylight/colour presets right in the tab, plus Add to Smart lights for the full pad/rooms/widgets. WiZ/Yeelight/LIFX/Govee need no account (Yeelight: LAN Control on). Tuya bulbs are found with no sign-in but local control needs their 16-character local key pasted once (Tuya IoT Platform project; stored encrypted on-phone, never exported) -- no key, Google Home still controls them. Matter/HomeKit bulbs are shown honestly as visible-but-commissioning-needed. Tuya is also a Smart lights brand now. Database unchanged: 9,751 remotes / 1,896 brands / 306,591 button codes.", 14, SUB, false), lp(-1, -2, 10));
         updates.addView(text("What's new in 7.30: Google Home polish. The home-screen entry is now its own Google Home icon with the name beside it. Inside, devices are grouped by what they are -- TVs & streamers, Speakers, Speaker groups, Smart displays, Matter -- each with its own icon. TVs (like a 2K TV set) get a TV layout: big Play/Pause, What's on, volume/mute/stop, and Open TV remote (or Add as Smart TV for the full D-pad/inputs/apps remote); speakers get volume first and big. Fixed Open Google Home app falsely saying it isn't installed: Android 11+ package visibility hid the installed app, now declared in the manifest with launch fallbacks. Database unchanged: 9,751 remotes / 1,896 brands / 306,591 button codes.", 14, SUB, false), lp(-1, -2, 10));
         updates.addView(text("What's new in 7.28: diagnostics-first Hauser/Smart Tech round. The test wizard now always shows the effective IR output (Sending via: Built-in IR blaster / USB dongle / none, setting + carrier ranges) and the last send (protocol, address/command, carrier actually transmitted, pattern length, OK/failed) so 'sent but ignored' splits from 'never transmitted'. New Blaster self-test button (wizard, wizard end, Settings > IR output) sends a known-good Samsung TV Power code -- if a Samsung toggles or another phone's camera sees the LED flash, the blaster works and the code set is wrong. Smart Tech/Hauser tries reordered: CX-616 Kogan-type first, then Nevir, Vestel RC5, OK RC5, Schneider, Manta, Hyundai, then carrier variants of the top sets (NEC tries at 36/40kHz, RC5 tries at 38kHz -- full button sets, carrier honored everywhere incl. widgets). Smart Tech 18 sets, Hauser 98. Database: 9,751 remotes / 1,896 brands / 306,591 button codes. Share diagnostics now includes the effective-output line and last send.", 14, SUB, false), lp(-1, -2, 10));
         updates.addView(text("What's new in 7.27: CRITICAL IR output fix. A tester on an Honor 400 Pro (built-in blaster) got 'No supported USB IR dongle plugged in' -- a stale USB output setting was overriding the phone's own emitter. Auto now always prefers the built-in blaster and never uses USB while one is present, a stored USB setting with no dongle plugged in migrates back to Auto on launch, invalid output values reset to Auto, and Settings shows whether the built-in blaster is detected. Explicit USB still works when a dongle is actually plugged in. Includes 7.26 Hauser = Smart Tech sets. Database unchanged: 9,739 remotes / 1,896 brands / 306,073 button codes.", 14, SUB, false), lp(-1, -2, 10));
@@ -4274,7 +4619,7 @@ public class MainActivity extends Activity {
                     .getPackageInfo(getPackageName(), 0).versionName;
             if (v != null && !v.isEmpty()) return v;
         } catch (Exception ignored) {}
-        return "7.30";
+        return "7.31";
     }
     String lastCheckedText() {
         long at = prefs.getLong("update_last_checked", 0);
@@ -5918,7 +6263,7 @@ public class MainActivity extends Activity {
     // Providers dispatch in smartSend()/smartFetchState(); protocol payloads
     // live in GoveeProtocol / SmartLightProtocol (unit-tested).
     static final String[] LIGHT_BRANDS = {"Govee", "Philips Hue", "WiZ", "LIFX",
-            "Yeelight", "Nanoleaf", "Razer Chroma"};
+            "Yeelight", "Nanoleaf", "Razer Chroma", "Tuya"};
 
     void loadLights() {
         lights.clear();
@@ -6296,7 +6641,46 @@ public class MainActivity extends Activity {
                 udpSend(ip, SmartLightProtocol.LIFX_PORT, pkt);
                 break; }
             case "Razer Chroma": razerSend(r, action, v1, v2, v3, bri); break;
+            case "Tuya": tuyaSend(r, action, v1, v2, v3, bri); break;
             default: throw new Exception("unknown brand");
+        }
+    }
+    /** Tuya local control (TCP 6668, protocol 3.3). Needs the
+     *  device local key in token (secret store via Google Home tab,
+     *  or saved with the light). */
+    void tuyaSend(JSONObject r, String action, int v1, int v2,
+                  int v3, int bri) throws Exception {
+        String key = r.optString("token");
+        if (key.isEmpty()) key = loadSecret(
+                "tuya_key_" + r.optString("deviceId"));
+        if (key.isEmpty())
+            throw new Exception("Tuya local key needed");
+        byte[] pkt = TuyaProtocol.controlPacket(
+                r.optString("deviceId"), key,
+                TuyaProtocol.dpsJson(action, v1, v2, v3, bri),
+                (int) (System.currentTimeMillis() / 1000));
+        tuyaExchange(r.optString("ip"), pkt, key);
+    }
+    String tuyaExchange(String ip, byte[] pkt, String key)
+            throws Exception {
+        try (java.net.Socket sock = new java.net.Socket()) {
+            sock.connect(new InetSocketAddress(ip,
+                    TuyaProtocol.TCP_PORT), 4000);
+            sock.setSoTimeout(3000);
+            OutputStream os = sock.getOutputStream();
+            os.write(pkt); os.flush();
+            // Best-effort reply read: some bulbs ack, some just act.
+            try {
+                byte[] buf = new byte[4096];
+                int n = sock.getInputStream().read(buf);
+                if (n > 0) {
+                    byte[] payload = TuyaProtocol.framePayload(
+                            buf, n, null);
+                    String json = TuyaProtocol.decodeReply(payload, key);
+                    if (json != null) return json;
+                }
+            } catch (Exception ignored) {}
+            return "";
         }
     }
     String yeelightTcp(String ip, String msg, boolean readReply) throws Exception {
@@ -6422,6 +6806,22 @@ public class MainActivity extends Activity {
                 s.known = gs.known; s.on = gs.on; s.brightness = gs.brightness;
                 s.r = gs.r; s.g = gs.g; s.b = gs.b; s.kelvin = gs.kelvin;
                 return s; }
+            case "Tuya": {
+                String key = r.optString("token");
+                if (key.isEmpty()) key = loadSecret(
+                        "tuya_key_" + r.optString("deviceId"));
+                if (key.isEmpty())
+                    return new SmartLightProtocol.State();
+                String json = tuyaExchange(ip, TuyaProtocol
+                        .queryPacket(r.optString("deviceId"), key, 1),
+                        key);
+                int[] dps = TuyaProtocol.parseDpsState(json);
+                SmartLightProtocol.State st =
+                        new SmartLightProtocol.State();
+                st.known = dps[0] >= 0;
+                st.on = dps[0] == 1;
+                if (dps[1] >= 0) st.brightness = dps[1];
+                return st; }
             default: return new SmartLightProtocol.State(); // Razer has no state readback
         }
     }
@@ -6594,6 +6994,7 @@ public class MainActivity extends Activity {
             {"Yeelight", "Local Wi-Fi (enable LAN Control)"},
             {"Nanoleaf", "Panels/shapes, hold-power pairing"},
             {"Razer Chroma", "Via your PC running Razer Synapse"},
+            {"Tuya", "Smart Life bulbs — found in Google Home tab, local key once"},
         };
         for (String[] row : rows) {
             LinearLayout card = row(); card.setGravity(Gravity.CENTER_VERTICAL);
@@ -6613,6 +7014,7 @@ public class MainActivity extends Activity {
                 else if (brand.equals("Philips Hue")) showHueSetup();
                 else if (brand.equals("Nanoleaf")) showNanoleafSetup();
                 else if (brand.equals("Razer Chroma")) showRazerSetup();
+                else if (brand.equals("Tuya")) showGoogleHome();
                 else showGenericLanSetup(brand);
             });
             l.addView(card, lp(-1, -2, 12));

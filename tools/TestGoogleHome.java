@@ -1,4 +1,5 @@
 import com.tookus.irremote.GoogleHomeProtocol;
+import com.tookus.irremote.TuyaProtocol;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 
@@ -39,7 +40,7 @@ public class TestGoogleHome {
         u16(o, td.size()); o.write(td.toByteArray(), 0, td.size());
         return o.toByteArray();
     }
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
         // CastV2 frame round-trip
         byte[] frame = GoogleHomeProtocol.castFrame("sender-0",
                 "receiver-0", GoogleHomeProtocol.NS_RECEIVER,
@@ -151,6 +152,83 @@ public class TestGoogleHome {
 
         check("mdns garbage null",
                 GoogleHomeProtocol.parseMdns(new byte[4], 4) == null);
+
+        // v7.31 bulbs: Matter light type -> light row
+        check("matter dt colour light", GoogleHomeProtocol
+                .isMatterLight("269")
+                && "colour light".equals(
+                        GoogleHomeProtocol.matterDeviceType("0x010D")));
+        check("matter dt plug not light", !GoogleHomeProtocol
+                .isMatterLight("266"));
+        byte[] mlight = mdns("_matter._tcp.local",
+                "2906C908D115D362-8FC7772401CD0696",
+                "DT=269", "DN=Game room bulb");
+        // TXT keys are lowercased by the parser; dt= must arrive --
+        // rebuild with lowercase key as real devices send dt=
+        mlight = mdns("_matter._tcp.local",
+                "2906C908D115D362-8FC7772401CD0696",
+                "dt=269", "dn=Game room bulb");
+        String[] lh = GoogleHomeProtocol.parseMdns(mlight, mlight.length);
+        check("mdns matter bulb is light", lh != null
+                && "light".equals(lh[0])
+                && "Game room bulb".equals(lh[1])
+                && lh[3].contains("colour light"));
+        check("category light", "light".equals(
+                GoogleHomeProtocol.castCategory("light", "Bulb",
+                        "WiZ", "WiZ bulb")));
+
+        // HomeKit bulb (ci=5), Hue bridge, Xiaomi miio
+        byte[] hap = mdns("_hap._tcp.local", "Bulb-1A2B",
+                "md=Game Bulb", "ci=5", "id=AA:BB:CC:DD:EE:FF");
+        String[] hh = GoogleHomeProtocol.parseMdns(hap, hap.length);
+        check("mdns homekit bulb", hh != null
+                && "light".equals(hh[0])
+                && hh[3].contains("HomeKit light bulb"));
+        byte[] hue = mdns("_hue._tcp.local", "HueBridge-001788",
+                "md=BSB002");
+        String[] ub = GoogleHomeProtocol.parseMdns(hue, hue.length);
+        check("mdns hue bridge", ub != null
+                && "huebridge".equals(ub[0]));
+        byte[] miio = mdns("_miio._udp.local", "yeelink-light-1234");
+        String[] xh = GoogleHomeProtocol.parseMdns(miio, miio.length);
+        check("mdns miio light hint", xh != null
+                && "light".equals(xh[0])
+                && "Yeelight".equals(xh[2]));
+
+        // Tuya discovery beacon round-trip (encrypted 6667 form)
+        byte[] beacon = TuyaProtocol.discoveryBeacon(
+                "bf1234567890abcdef", "192.168.1.77", "3.3");
+        String[] td = TuyaProtocol.parseDiscovery(beacon, beacon.length);
+        check("tuya discovery gwId/ip/version", td != null
+                && "bf1234567890abcdef".equals(td[0])
+                && "192.168.1.77".equals(td[1])
+                && "3.3".equals(td[2]));
+        check("tuya discovery garbage null",
+                TuyaProtocol.parseDiscovery(new byte[32], 32) == null);
+
+        // Tuya dps + control packet decrypts back to the command
+        check("tuya dps power", "{\"1\":true}".equals(
+                TuyaProtocol.dpsJson("power", 1, 0, 0, 100)));
+        check("tuya dps brightness range",
+                TuyaProtocol.dpsJson("brightness", 100, 0, 0, 100)
+                        .contains("\"3\":1000"));
+        check("tuya dps colour", TuyaProtocol
+                .dpsJson("color", 255, 0, 0, 100)
+                .contains("\"2\":\"colour\""));
+        String key = "0123456789abcdef";
+        byte[] pkt = TuyaProtocol.controlPacket(
+                "bf1234567890abcdef", key,
+                TuyaProtocol.dpsJson("power", 1, 0, 0, 100), 7);
+        int[] cmd = new int[1];
+        byte[] payload = TuyaProtocol.framePayload(pkt, pkt.length, cmd);
+        check("tuya control cmd", cmd[0] == TuyaProtocol.CMD_CONTROL);
+        String decoded = TuyaProtocol.decodeReply(payload, key);
+        check("tuya control payload", decoded != null
+                && decoded.contains("\"1\":true")
+                && decoded.contains("bf1234567890abcdef"));
+        int[] dps = TuyaProtocol.parseDpsState(
+                "{\"dps\":{\"1\":true,\"3\":505}}");
+        check("tuya dps state", dps[0] == 1 && dps[1] == 50);
 
         System.out.println(fails == 0 ? "ALL PASS" : fails + " FAILURES");
         if (fails > 0) System.exit(1);
