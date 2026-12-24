@@ -1763,6 +1763,13 @@ final class CcEngine {
     OutputStream adbOut;
     String adbSockIp;
     int adbLocalId = 1;
+    boolean lastAdbPublicKeySent;
+    /** Signature sent but TV never re-challenged / closed before the
+     *  public key went out (Google TV adbd): reconnect pubkey-first,
+     *  which is what actually triggers the Allow prompt. */
+    static class AdbAuthRetry extends Exception {
+        AdbAuthRetry(String m) { super(m); }
+    }
     synchronized void adbCloseCached() {
         try { if (adbSock != null) adbSock.close(); } catch (Exception ignored) {}
         adbSock = null; adbIn = null; adbOut = null; adbSockIp = null;
@@ -1772,6 +1779,12 @@ final class CcEngine {
                 && adbSock.isConnected() && !adbSock.isClosed();
         try {
             return adbShellOnce(ip, command, reused);
+        } catch (AdbAuthRetry e) {
+            adbCloseCached();
+            adbAuthStep("TV didn't re-challenge after signature ("
+                    + e.getMessage() + ") — reconnecting and sending "
+                    + "public key first to trigger the Allow prompt");
+            return adbShellOnceMode(ip, command, false, true);
         } catch (Exception e) {
             adbCloseCached();
             if (reused) {
@@ -1783,6 +1796,10 @@ final class CcEngine {
         }
     }
     String adbShellOnce(String ip, String command, boolean reused) throws Exception {
+        return adbShellOnceMode(ip, command, reused, false);
+    }
+    String adbShellOnceMode(String ip, String command, boolean reused,
+                            boolean pubkeyFirst) throws Exception {
         if (!reused) {
             adbAuthStepsClear(ip);
             java.security.KeyPair kp = adbKeyPair();
@@ -1797,7 +1814,9 @@ final class CcEngine {
             adbAuthStep("CNXN sent (version 0x01000000, maxdata 256K)");
             boolean sentSignature = false;
             boolean sentPublicKey = false;
+            lastAdbPublicKeySent = false;
             int authRounds = 0;
+            try {
             while (true) {
                 Object[] msg = adbRead(adbIn);
                 int cmd = (Integer) msg[0], arg0 = (Integer) msg[1];
@@ -1820,7 +1839,27 @@ final class CcEngine {
                                 + "authorizations on the TV and try again");
                     }
                     adbAuthStep("AUTH token received (" + payload.length + " bytes)");
-                    if (!sentSignature) {
+                    if (StreamingProtocol.adbAuthAction(sentSignature,
+                            sentPublicKey, pubkeyFirst) == 3) {
+                        java.security.interfaces.RSAPublicKey rsa =
+                                (java.security.interfaces.RSAPublicKey) kp.getPublic();
+                        adbOut.write(StreamingProtocol.adbPacket(StreamingProtocol.ADB_AUTH, 3, 0,
+                                StreamingProtocol.adbPublicKeyPayload(
+                                        rsa.getModulus(), rsa.getPublicExponent(),
+                                        "couchcommander@phone")));
+                        sentPublicKey = true;
+                        lastAdbPublicKeySent = true;
+                        sentSignature = false; // sign again if adbd re-challenges
+                        sock.setSoTimeout(60000); // human taps Allow
+                        adbAuthStep((pubkeyFirst
+                                ? "public key sent first (AUTH type 3) to trigger Allow prompt"
+                                : "signature not recognized — public key sent (AUTH type 3)")
+                                + ", MD5 " + StreamingProtocol.adbMd5Fingerprint(
+                                        rsa.getModulus(), rsa.getPublicExponent())
+                                + ", Allow prompt expected on the TV");
+                        adbAuthLog("public key sent \u2014 Allow prompt "
+                                + "expected on the TV");
+                    } else if (!sentSignature) {
                         // adbd treats the 20-byte token as the SHA-1 digest
                         // itself (RSA_verify NID_sha1, DigestInfo prefix
                         // ending 04 14). Only sign here; the public key is
@@ -1834,22 +1873,12 @@ final class CcEngine {
                         adbOut.write(StreamingProtocol.adbPacket(StreamingProtocol.ADB_AUTH,
                                 2, 0, signature));
                         sentSignature = true;
+                        // Trusted: CNXN is instant. Untrusted: second
+                        // AUTH is instant -- or Google TV stalls/closes
+                        // and we retry pubkey-first. No human needed
+                        // yet, so don't sit 60s with no prompt showing.
+                        sock.setSoTimeout(12000);
                         adbAuthStep("signature sent (AUTH type 2)");
-                    } else if (!sentPublicKey) {
-                        java.security.interfaces.RSAPublicKey rsa =
-                                (java.security.interfaces.RSAPublicKey) kp.getPublic();
-                        adbOut.write(StreamingProtocol.adbPacket(StreamingProtocol.ADB_AUTH, 3, 0,
-                                StreamingProtocol.adbPublicKeyPayload(
-                                        rsa.getModulus(), rsa.getPublicExponent(),
-                                        "couchcommander@phone")));
-                        sentPublicKey = true;
-                        sentSignature = false; // sign again if adbd re-challenges
-                        adbAuthStep("signature not recognized — public key sent (AUTH type 3), "
-                                + "MD5 " + StreamingProtocol.adbMd5Fingerprint(
-                                        rsa.getModulus(), rsa.getPublicExponent())
-                                + ", Allow prompt expected");
-                        adbAuthLog("signature not recognized \u2014 public key sent, "
-                                + "Allow prompt expected on the TV");
                     } else {
                         adbAuthStep("AUTH token after public key — signing fresh token");
                         java.security.interfaces.RSAPrivateKey privKey =
@@ -1866,6 +1895,16 @@ final class CcEngine {
                         + Integer.toHexString(cmd) + " arg0=" + arg0 + ")");
                 adbAuthLog("handshake failed (unexpected ADB message)");
                 throw new Exception("ADB handshake failed — is ADB debugging on?");
+            }
+            } catch (Exception e) {
+                // Google TV adbd can stall/close after an untrusted
+                // signature instead of sending the second AUTH token
+                // that normally prompts us for the public key -- so
+                // the Allow prompt never appears. Signal a reconnect
+                // that sends the public key first.
+                if (sentSignature && !sentPublicKey && !pubkeyFirst)
+                    throw new AdbAuthRetry(String.valueOf(e.getMessage()));
+                throw e;
             }
             adbSock.setSoTimeout(20000);
         } else {

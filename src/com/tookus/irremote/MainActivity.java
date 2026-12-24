@@ -3238,7 +3238,8 @@ public class MainActivity extends Activity {
                     CHIP, INK, 99);
             tvRemote.setOnClickListener(v -> {
                 if (fmatch >= 0) showPad(fmatch);
-                else showSmartTvSetup();
+                else showSmartTvSetup("androidtv", d.optString("ip"),
+                        d.optString("name"));
             });
             card.addView(tvRemote, lp(-1, dp(50), 10));
         } else if (cast) {
@@ -5474,6 +5475,7 @@ public class MainActivity extends Activity {
         // Updates from GitHub releases (UpdateProtocol.REPO_SLUG).
         LinearLayout updates = settingCard(l, "UPDATES");
         updates.addView(text("Current version: " + currentVersionName(), 17, INK, false));
+        updates.addView(text("What's new in 7.35: Google TV ADB Allow prompt trigger. The handshake signed first and only sent the public key -- what makes the TV show Allow -- if the TV re-challenged; some Google TV sets stall/close instead, so no prompt ever appeared. Now a stalled signature reconnects and sends the public key first to trigger Allow (trusted TVs still connect prompt-free), with explicit Trigger ADB Allow prompt buttons in Smart TV setup, Link TV and the TV pad Connection card. Google Home Add as Smart TV opens prefilled with that TV. Database unchanged: 9,751 remotes / 1,896 brands / 306,591 button codes.", 14, SUB, false), lp(-1, -2, 10));
         updates.addView(text("What's new in 7.34: universal bulb sign-in + Google Home style mix. Justin: 'make a universal sign in for all of them and I'll try it out with HubSpace' -- so Bulb accounts (Google Home tab, and Add device > Smart light) is now the one sign-in place for every bulb app: Hubspace sign-in with Test & refresh (EcoSmart/Hampton Bay/Commercial Electric/Defiant), Govee paste-key with a real key test, Philips Hue Bridge pairing (covers Zigbee bulbs paired to it), Nanoleaf/Razer pairing, Tuya/Smart Life local keys, no-account local brands, and cloud-only apps labelled honestly as Google-Home-route. Status pills show what's actually connected (x of 6). The Google Home section also mixes Google Home's look into Couch Commander's: four-colour house mark and accent bar, soft rounded tiles, tinted circular device icons, status pills, section count pills and Google-blue primary buttons -- only in that section, themes/OLED/outlines unchanged. Database unchanged: 9,751 remotes / 1,896 brands / 306,591 button codes.", 14, SUB, false), lp(-1, -2, 10));
         updates.addView(text("What's new in 7.33: every smart bulb app. Not just EcoSmart -- the Smart light picker now lists every bulb brand/app there is and routes each the honest way: direct local control for Govee, Philips Hue, WiZ, LIFX, Yeelight, Nanoleaf, Razer, plus NEW TP-Link Kasa, Shelly, WLED, MagicHome/MagicLight, Elgato and Tasmota (scan in the Google Home tab finds Kasa/MagicHome/WLED/Shelly/Elgato too, control right in the tab); every Tuya/Smart Life white-label app (Merkury, Geeni, Feit, Globe Suite, Treatlife, Gosund, Teckin, Jinvoo, AvatarControls, Nexxt, Brilliant, Atomi, Lumary, Moes, Energizer, Tzumi, Sylvania WiFi, Cree) via Tuya discovery + local key; every Hubspace app (EcoSmart, Hampton Bay, Commercial Electric, Defiant) via Hubspace sign-in; Zigbee bulbs (IKEA Tradfri, Innr, Sengled Zigbee, Osram/Sylvania Smart+, Ledvance, Gledopto, tint, Paulmann) through a Hue Bridge; and cloud-only apps (Sengled WiFi, Wyze, Cync, Tapo, SwitchBot, Meross, Sonoff stock, Dirigera, Aqara, Lutron, Hive, SmartThings, Thread bulbs) shown in the Google Home tab where they announce, controlled in Google Home -- no fake local control. Database unchanged: 9,751 remotes / 1,896 brands / 306,591 button codes.", 14, SUB, false), lp(-1, -2, 10));
         updates.addView(text("What's new in 7.32: EcoSmart / Hubspace bulbs. GameRoom-style EcoSmart bulbs connected through Hubspace (Home Depot / Afero) have no local protocol at all -- Afero is device -> hub -> cloud by design, so no Wi-Fi scan can ever find or control them locally. The Google Home tab now has an EcoSmart / Hubspace sign-in: use your Hubspace email + password once (never stored; only an encrypted refresh token stays on the phone) and your bulbs appear under Lights & bulbs by their real names with On/Off, Dim/Bright and Warm/Daylight/colour presets, plus Add to Smart lights for the full pad/rooms/widgets and real On/Off state from Hubspace. A Wi-Fi scan also refreshes them. Database unchanged: 9,751 remotes / 1,896 brands / 306,591 button codes.", 14, SUB, false), lp(-1, -2, 10));
@@ -10401,7 +10403,9 @@ tintSeek(temp, BLUE, BLUE);
     // Samsung controlled over Wi-Fi. Saved in `saved` as type "Smart TV"
     // with a "smart" {id, platform, ip, mac, on} object; rename/reorder/
     // delete/backup ride the existing device machinery. IR path unchanged.
-    void showSmartTvSetup() {
+    void showSmartTvSetup() { showSmartTvSetup(null, null, null); }
+    void showSmartTvSetup(String prePlatform, String preIp,
+                          String preName) {
         backAction = this::showTypes;
         LinearLayout l = root();
         l.addView(header("Smart TVs", this::showTypes));
@@ -10410,7 +10414,8 @@ tintSeek(temp, BLUE, BLUE);
                 + "streaming launch and title search.", 14, SUB, false), lp(-1, -2, 6));
         // Most popular first: Roku, LG, Fire, Android, Samsung.
         final int[] order = {0, 4, 2, 1, 3};
-        final String[] chosen = {"roku"};
+        final String[] chosen = {prePlatform != null
+                && !prePlatform.isEmpty() ? prePlatform : "roku"};
         LinearLayout platCard = new LinearLayout(this); platCard.setOrientation(LinearLayout.VERTICAL);
         platCard.setBackground(round(CARD, 24)); platCard.setPadding(dp(10), dp(10), dp(10), dp(10));
         final List<Button> platBtns = new ArrayList<>();
@@ -10433,6 +10438,7 @@ tintSeek(temp, BLUE, BLUE);
         l.addView(platCard, lp(-1, -2, 16));
         final EditText nameField = new EditText(this); styleInput(nameField);
         nameField.setHint("Name, e.g. Living room TV");
+        if (preName != null && !preName.isEmpty()) nameField.setText(preName);
         nameField.setSingleLine(true); nameField.setTextSize(17);
         nameField.setBackground(round(CARD, 18));
         nameField.setPadding(dp(18), dp(16), dp(18), dp(16));
@@ -10444,8 +10450,12 @@ tintSeek(temp, BLUE, BLUE);
         ipField.setTextSize(17);
         ipField.setBackground(round(CARD, 18));
         ipField.setPadding(dp(18), dp(16), dp(18), dp(16));
+        if (preIp != null && !preIp.isEmpty()) ipField.setText(preIp);
         l.addView(ipField, lp(-1, -2, 12));
-        final TextView status = text("", 14, SUB, false);
+        final TextView status = text(preIp != null && !preIp.isEmpty()
+                ? "Picked from Google Home — tap Pair & save, or Trigger "
+                  + "ADB Allow prompt below and tap Allow on the TV."
+                : "", 14, SUB, false);
         Button discover = btn("Find TVs on my Wi-Fi", CHIP, INK, 99);
         discover.setOnClickListener(v -> {
             discover.setEnabled(false);
@@ -10555,6 +10565,34 @@ tintSeek(temp, BLUE, BLUE);
             });
         });
         l.addView(codePair, lp(-1, dp(56), 12));
+        Button adbPrompt = btn("Trigger ADB Allow prompt (Google TV)",
+                CHIP, INK, 99);
+        adbPrompt.setTextSize(15);
+        adbPrompt.setOnClickListener(v -> {
+            String ip = ipField.getText().toString().trim();
+            if (!ip.matches("\\d+\\.\\d+\\.\\d+\\.\\d+")) {
+                toast("Find your TV above or enter its IP address"); return;
+            }
+            if (!"firetv".equals(chosen[0])) {
+                chosen[0] = "androidtv"; paintPlat.run();
+            }
+            status.setText("Sending ADB public key to " + ip
+                    + " — watch the TV and tap Allow / Always allow…");
+            bg(() -> {
+                String msg;
+                try { msg = adbTriggerAllowPrompt(ip); }
+                catch (Exception e) {
+                    msg = "ADB prompt didn't trigger: " + e.getMessage()
+                        + " — on the TV turn ON USB/Network debugging "
+                        + "(Settings \u2192 System \u2192 About \u2192 tap Build "
+                        + "7 times \u2192 Developer options), TV on + same "
+                        + "Wi-Fi, then tap Trigger again.";
+                }
+                final String fm = msg;
+                onUi(() -> status.setText(fm));
+            });
+        });
+        l.addView(adbPrompt, lp(-1, dp(56), 12));
         Button shareSetup = btn("Share diagnostics", Color.TRANSPARENT, accentInk(), 99);
         shareSetup.setTextSize(14);
         shareSetup.setOnClickListener(v -> shareDiagnostics("Smart TV setup screen"));
@@ -10917,6 +10955,24 @@ tintSeek(temp, BLUE, BLUE);
         Button rediscover = btn("Find TV again (IP changed)", CHIP, INK, 99);
         rediscover.setOnClickListener(v -> rediscoverSmartTv(idx, connStatus));
         conn.addView(rediscover, lp(-1, dp(50), 14));
+        if ("androidtv".equals(platform) || "firetv".equals(platform)) {
+            Button adbPrompt = btn("Trigger ADB Allow prompt", CHIP, INK, 99);
+            adbPrompt.setOnClickListener(v -> {
+                toast("Watch the TV — tap Allow / Always allow");
+                bg(() -> {
+                    String msg;
+                    try { msg = adbTriggerAllowPrompt(smart.optString("ip")); }
+                    catch (Exception e) {
+                        msg = "ADB prompt didn't trigger: " + e.getMessage()
+                            + " — turn ON USB/Network debugging on the TV, "
+                            + "then try again.";
+                    }
+                    final String fm = msg;
+                    onUi(() -> { toast(fm); connStatus.setText(fm); });
+                });
+            });
+            conn.addView(adbPrompt, lp(-1, dp(50), 10));
+        }
         Button repair = btn("Re-pair / change TV", Color.TRANSPARENT, accentInk(), 99);
         repair.setTextSize(14);
         repair.setOnClickListener(v -> showLinkTv(idx));
@@ -10969,7 +11025,26 @@ tintSeek(temp, BLUE, BLUE);
                                         + (vol.isEmpty() ? "" : "  •  " + vol)
                                 : "○ standby (power button wakes it)";
                     }
-                    String out = adbShell(ip, "echo couchcommander");
+                    String out;
+                try { out = adbShell(ip, "echo couchcommander"); }
+                catch (Exception adbErr) {
+                    boolean remoteSvc2 = portOpen(ip, 6466, 400)
+                            || portOpen(ip, 6467, 400);
+                    boolean cast2 = portOpen(ip, 8008, 400)
+                            || portOpen(ip, 8009, 400);
+                    throw new Exception("ADB Allow prompt didn't complete ("
+                        + adbErr.getMessage() + "). "
+                        + (remoteSvc2 || cast2
+                            ? "TV is on this Wi-Fi, so ADB debugging is "
+                              + "probably off or the prompt was missed. "
+                            : "")
+                        + "On the TV: Settings \u2192 System \u2192 About "
+                        + "\u2192 tap Build 7 times \u2192 Developer options "
+                        + "\u2192 USB/Network debugging ON, keep the TV on "
+                        + "this screen, then tap Trigger ADB Allow prompt "
+                        + "and tap Allow / Always allow on the TV. Or use "
+                        + "Pair with TV code (no debugging).");
+                }
                     return out.contains("couchcommander") ? "● connected"
                             : "○ ADB not answering — check ADB debugging";
                 }
@@ -12199,6 +12274,34 @@ tintSeek(temp, BLUE, BLUE);
             });
         });
         l.addView(codePair, lp(-1, dp(56), 12));
+        Button adbPrompt = btn("Trigger ADB Allow prompt (Google TV)",
+                CHIP, INK, 99);
+        adbPrompt.setTextSize(15);
+        adbPrompt.setOnClickListener(v -> {
+            String ip = ipField.getText().toString().trim();
+            if (!ip.matches("\\d+\\.\\d+\\.\\d+\\.\\d+")) {
+                toast("Enter the TV's IP address"); return;
+            }
+            if (!"firetv".equals(chosen[0])) {
+                chosen[0] = "androidtv"; paintPlat.run();
+            }
+            status.setText("Sending ADB public key to " + ip
+                    + " — watch the TV and tap Allow / Always allow…");
+            bg(() -> {
+                String msg;
+                try { msg = adbTriggerAllowPrompt(ip); }
+                catch (Exception e) {
+                    msg = "ADB prompt didn't trigger: " + e.getMessage()
+                        + " — on the TV turn ON USB/Network debugging "
+                        + "(Settings \u2192 System \u2192 About \u2192 tap Build "
+                        + "7 times \u2192 Developer options), TV on + same "
+                        + "Wi-Fi, then tap Trigger again.";
+                }
+                final String fm = msg;
+                onUi(() -> status.setText(fm));
+            });
+        });
+        l.addView(adbPrompt, lp(-1, dp(56), 12));
         l.addView(status, lp(-1, -2, 12));
         setContentView(scroll(l));
     }
@@ -13119,6 +13222,29 @@ tintSeek(temp, BLUE, BLUE);
     OutputStream adbOut;
     String adbSockIp;
     int adbLocalId = 1;
+    boolean lastAdbPublicKeySent;
+    /** Signature sent but TV never re-challenged / closed before the
+     *  public key went out (Google TV adbd): reconnect pubkey-first,
+     *  which is what actually triggers the Allow prompt. */
+    static class AdbAuthRetry extends Exception {
+        AdbAuthRetry(String m) { super(m); }
+    }
+    /** Explicit pairing trigger: fresh handshake (a cached session
+     *  can never prompt), public key goes to the TV, Allow prompt
+     *  shows there. Already-trusted TVs connect by signature with
+     *  no prompt and say so. */
+    synchronized String adbTriggerAllowPrompt(String ip) throws Exception {
+        adbCloseCached();
+        lastAdbPublicKeySent = false;
+        adbAuthStep("ADB Allow prompt trigger requested for " + ip);
+        String out = adbShell(ip, "echo couchcommander");
+        if (!out.contains("couchcommander"))
+            throw new Exception("TV didn't answer ADB at " + ip);
+        return lastAdbPublicKeySent
+                ? "ADB allowed on the TV — paired. Tap Pair & save to finish."
+                : "ADB already trusted by this TV — no Allow prompt "
+                  + "needed. Tap Pair & save to finish.";
+    }
     synchronized void adbCloseCached() {
         try { if (adbSock != null) adbSock.close(); } catch (Exception ignored) {}
         adbSock = null; adbIn = null; adbOut = null; adbSockIp = null;
@@ -13128,6 +13254,12 @@ tintSeek(temp, BLUE, BLUE);
                 && adbSock.isConnected() && !adbSock.isClosed();
         try {
             return adbShellOnce(ip, command, reused);
+        } catch (AdbAuthRetry e) {
+            adbCloseCached();
+            adbAuthStep("TV didn't re-challenge after signature ("
+                    + e.getMessage() + ") — reconnecting and sending "
+                    + "public key first to trigger the Allow prompt");
+            return adbShellOnceMode(ip, command, false, true);
         } catch (Exception e) {
             adbCloseCached();
             if (reused) {
@@ -13156,6 +13288,12 @@ tintSeek(temp, BLUE, BLUE);
                 && adbSock.isConnected() && !adbSock.isClosed();
         try {
             return adbExecOnce(ip, openTarget, reused);
+        } catch (AdbAuthRetry e) {
+            adbCloseCached();
+            adbAuthStep("TV didn't re-challenge after signature ("
+                    + e.getMessage() + ") — reconnecting and sending "
+                    + "public key first to trigger the Allow prompt");
+            return adbExecOnceMode(ip, openTarget, false, true);
         } catch (Exception e) {
             adbCloseCached();
             if (reused) return adbExecOnce(ip, openTarget, false);
@@ -13164,11 +13302,19 @@ tintSeek(temp, BLUE, BLUE);
     }
     String adbShellOnce(String ip, String command, boolean reused)
             throws Exception {
-        return new String(adbExecOnce(ip, "shell:" + command, reused),
-                StandardCharsets.UTF_8);
+        return adbShellOnceMode(ip, command, reused, false);
+    }
+    String adbShellOnceMode(String ip, String command, boolean reused,
+                            boolean pubkeyFirst) throws Exception {
+        return new String(adbExecOnceMode(ip, "shell:" + command,
+                reused, pubkeyFirst), StandardCharsets.UTF_8);
     }
     byte[] adbExecOnce(String ip, String openTarget, boolean reused)
             throws Exception {
+        return adbExecOnceMode(ip, openTarget, reused, false);
+    }
+    byte[] adbExecOnceMode(String ip, String openTarget, boolean reused,
+                           boolean pubkeyFirst) throws Exception {
         if (!reused) {
             adbAuthStepsClear(ip);
             java.security.KeyPair kp = adbKeyPair();
@@ -13183,7 +13329,9 @@ tintSeek(temp, BLUE, BLUE);
             adbAuthStep("CNXN sent (version 0x01000000, maxdata 256K)");
             boolean sentSignature = false;
             boolean sentPublicKey = false;
+            lastAdbPublicKeySent = false;
             int authRounds = 0;
+            try {
             while (true) {
                 Object[] msg = adbRead(adbIn);
                 int cmd = (Integer) msg[0], arg0 = (Integer) msg[1];
@@ -13206,7 +13354,27 @@ tintSeek(temp, BLUE, BLUE);
                                 + "authorizations on the TV and try again");
                     }
                     adbAuthStep("AUTH token received (" + payload.length + " bytes)");
-                    if (!sentSignature) {
+                    if (StreamingProtocol.adbAuthAction(sentSignature,
+                            sentPublicKey, pubkeyFirst) == 3) {
+                        java.security.interfaces.RSAPublicKey rsa =
+                                (java.security.interfaces.RSAPublicKey) kp.getPublic();
+                        adbOut.write(StreamingProtocol.adbPacket(StreamingProtocol.ADB_AUTH, 3, 0,
+                                StreamingProtocol.adbPublicKeyPayload(
+                                        rsa.getModulus(), rsa.getPublicExponent(),
+                                        "couchcommander@phone")));
+                        sentPublicKey = true;
+                        lastAdbPublicKeySent = true;
+                        sentSignature = false; // sign again if adbd re-challenges
+                        sock.setSoTimeout(60000); // human taps Allow
+                        adbAuthStep((pubkeyFirst
+                                ? "public key sent first (AUTH type 3) to trigger Allow prompt"
+                                : "signature not recognized — public key sent (AUTH type 3)")
+                                + ", MD5 " + StreamingProtocol.adbMd5Fingerprint(
+                                        rsa.getModulus(), rsa.getPublicExponent())
+                                + ", Allow prompt expected on the TV");
+                        adbAuthLog("public key sent \u2014 Allow prompt "
+                                + "expected on the TV");
+                    } else if (!sentSignature) {
                         // adbd treats the 20-byte token as the SHA-1 digest
                         // itself (RSA_verify NID_sha1, DigestInfo prefix
                         // ending 04 14). Only sign here; the public key is
@@ -13220,22 +13388,12 @@ tintSeek(temp, BLUE, BLUE);
                         adbOut.write(StreamingProtocol.adbPacket(StreamingProtocol.ADB_AUTH,
                                 2, 0, signature));
                         sentSignature = true;
+                        // Trusted: CNXN is instant. Untrusted: second
+                        // AUTH is instant -- or Google TV stalls/closes
+                        // and we retry pubkey-first. No human needed
+                        // yet, so don't sit 60s with no prompt showing.
+                        sock.setSoTimeout(12000);
                         adbAuthStep("signature sent (AUTH type 2)");
-                    } else if (!sentPublicKey) {
-                        java.security.interfaces.RSAPublicKey rsa =
-                                (java.security.interfaces.RSAPublicKey) kp.getPublic();
-                        adbOut.write(StreamingProtocol.adbPacket(StreamingProtocol.ADB_AUTH, 3, 0,
-                                StreamingProtocol.adbPublicKeyPayload(
-                                        rsa.getModulus(), rsa.getPublicExponent(),
-                                        "couchcommander@phone")));
-                        sentPublicKey = true;
-                        sentSignature = false; // sign again if adbd re-challenges
-                        adbAuthStep("signature not recognized — public key sent (AUTH type 3), "
-                                + "MD5 " + StreamingProtocol.adbMd5Fingerprint(
-                                        rsa.getModulus(), rsa.getPublicExponent())
-                                + ", Allow prompt expected");
-                        adbAuthLog("signature not recognized \u2014 public key sent, "
-                                + "Allow prompt expected on the TV");
                     } else {
                         adbAuthStep("AUTH token after public key — signing fresh token");
                         java.security.interfaces.RSAPrivateKey privKey =
@@ -13252,6 +13410,16 @@ tintSeek(temp, BLUE, BLUE);
                         + Integer.toHexString(cmd) + " arg0=" + arg0 + ")");
                 adbAuthLog("handshake failed (unexpected ADB message)");
                 throw new Exception("ADB handshake failed — is ADB debugging on?");
+            }
+            } catch (Exception e) {
+                // Google TV adbd can stall/close after an untrusted
+                // signature instead of sending the second AUTH token
+                // that normally prompts us for the public key -- so
+                // the Allow prompt never appears. Signal a reconnect
+                // that sends the public key first.
+                if (sentSignature && !sentPublicKey && !pubkeyFirst)
+                    throw new AdbAuthRetry(String.valueOf(e.getMessage()));
+                throw e;
             }
             adbSock.setSoTimeout(20000);
         } else {

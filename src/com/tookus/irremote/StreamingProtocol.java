@@ -213,6 +213,19 @@ public final class StreamingProtocol {
     }
 
     // ADB wire protocol (AOSP protocol.txt): 24-byte LE header + payload.
+    /** Next AUTH response: 3 = send public key (triggers the TV's
+     *  Allow prompt), 2 = sign the token. Normal flow signs first
+     *  (trusted TVs connect prompt-free) and sends the key only on
+     *  the second AUTH token. Pubkey-first is the Google TV retry:
+     *  some adbd builds stall/close after an untrusted signature
+     *  instead of re-challenging, so the key -- and the prompt --
+     *  never went out. After the key, sign any fresh token. */
+    public static int adbAuthAction(boolean sentSignature,
+                                    boolean sentPublicKey,
+                                    boolean pubkeyFirst) {
+        if (!sentPublicKey && (pubkeyFirst || sentSignature)) return 3;
+        return 2;
+    }
     public static final int ADB_CNXN = 0x4E584E43, ADB_AUTH = 0x48545541,
             ADB_OPEN = 0x4E45504F, ADB_OKAY = 0x59414B4F,
             ADB_WRTE = 0x45545257, ADB_CLSE = 0x45534C43;

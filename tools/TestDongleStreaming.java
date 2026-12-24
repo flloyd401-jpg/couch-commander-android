@@ -140,6 +140,11 @@ public class TestDongleStreaming {
                 .contains("ssap://system.launcher/launch"));
         check("lg client key", "xyz".equals(StreamingProtocol.parseLgClientKey(
                 "{\"type\":\"registered\",\"payload\":{\"client-key\":\"xyz\"}}")));
+        check("adb auth sign first", StreamingProtocol.adbAuthAction(false,false,false)==2);
+        check("adb auth pubkey on 2nd token", StreamingProtocol.adbAuthAction(true,false,false)==3);
+        check("adb auth pubkey first retry", StreamingProtocol.adbAuthAction(false,false,true)==3);
+        check("adb auth sign after pubkey", StreamingProtocol.adbAuthAction(false,true,true)==2);
+        check("adb auth sign after pubkey normal", StreamingProtocol.adbAuthAction(false,true,false)==2);
         check("adb launch", StreamingProtocol.adbLaunchCommand(StreamingProtocol.service("netflix"))
                 .contains("com.netflix.ninja"));
         check("adb search", StreamingProtocol.adbSearchCommand(
