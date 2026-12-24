@@ -471,3 +471,13 @@ or a widget. Wake is now Wake-on-LAN + `keypress/Home` +
 `keypress/PowerOn` only -- no launch, no input switch -- confirmed
 by `power-mode=PowerOn` plus `/query/active-app` reporting a real
 non-screensaver app (no active-app change required).
+
+## IR <-> network fallback (v7.14)
+
+Commands fall back across transports both ways on linked TVs:
+IR pad send fails (missing code, no blaster/dongle, transmit
+error) -> sent over the network to the linked Smart TV; Smart TV
+pad/room network key or power fails -> IR equivalent blasted via
+the IR remote linked to that TV. Widgets (CcEngine) mirror this.
+IR has no readback, so only detectable send failures fall back --
+a blast that fired into a cushion still counts as sent.

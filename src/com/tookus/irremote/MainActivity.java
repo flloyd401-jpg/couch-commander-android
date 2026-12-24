@@ -572,8 +572,36 @@ public class MainActivity extends Activity {
             return true;
         }
         JSONArray code = findButton(remote, function);
+        // v7.14 vice-versa fallback: IR first on the IR pad, but if
+        // there's no code / no blaster / the transmit throws and this
+        // device is linked to a Smart TV, send it over the network
+        // instead. (IR has no readback, so a blast that "succeeded"
+        // into a cushion can't be detected -- only real send
+        // failures fall back.)
+        JSONObject smart = hasNetLink(remote) ? linkedSmart(remote) : null;
+        String netAction = smart == null ? null
+                : SmartTvProtocol.irFunctionToNetworkAction(function);
+        boolean canFallback = netAction != null
+                && !smart.optString("ip").isEmpty();
+        boolean ok = code != null && sendCode(code, canFallback);
+        if (!ok && canFallback) {
+            bg(() -> {
+                String err = null;
+                try {
+                    if ("power".equals(netAction)) {
+                        Integer st = probeSmartOn(smart);
+                        smartTvPowerBlocking(smart, st != null && st == 1);
+                    } else smartTvKeyBlocking(smart, netAction);
+                } catch (Exception e) { err = e.getMessage(); }
+                final String fe = err;
+                onUi(() -> toast(fe == null
+                        ? "IR didn't go — sent " + function + " over network to "
+                                + remote.optString("name")
+                        : function + " failed over IR and network: " + fe));
+            });
+            return true;
+        }
         if (code == null) { toast("No " + function + " code in this remote"); return false; }
-        boolean ok = sendCode(code);
         // IR has no readback: a successful Power blast flips the
         // persisted assumed state (shared with widgets via the same
         // widget_state_ pref), so home/pad/room/widget stay in sync.
@@ -667,7 +695,9 @@ public class MainActivity extends Activity {
             });
         });
     }
-    boolean sendCode(JSONArray code) {
+    boolean sendCode(JSONArray code) { return sendCode(code, false); }
+    /** quiet: suppress failure toasts when a fallback will report. */
+    boolean sendCode(JSONArray code, boolean quiet) {
         try {
             IrEncoder.Signal sig;
             if ("RAW".equals(code.optString(0))) {
@@ -677,7 +707,10 @@ public class MainActivity extends Activity {
             } else {
                 sig = IrEncoder.encode(code.optString(0), code.optLong(1), code.optLong(2));
             }
-            if (sig == null) { toast("Unsupported code format"); return false; }
+            if (sig == null) {
+                if (!quiet) toast("Unsupported code format");
+                return false;
+            }
             transmitAny(sig);
             if (haptics) {
                 try {
@@ -694,7 +727,10 @@ public class MainActivity extends Activity {
                 if (am != null) am.playSoundEffect(AudioManager.FX_KEY_CLICK, 0.6f);
             }
             return true;
-        } catch (Exception e) { toast("IR send failed: " + e.getMessage()); return false; }
+        } catch (Exception e) {
+            if (!quiet) toast("IR send failed: " + e.getMessage());
+            return false;
+        }
     }
 
     static String norm(String s) { return s.toLowerCase(Locale.US).replaceAll("[^a-z0-9]", ""); }
@@ -3402,7 +3438,7 @@ public class MainActivity extends Activity {
                     .getPackageInfo(getPackageName(), 0).versionName;
             if (v != null && !v.isEmpty()) return v;
         } catch (Exception ignored) {}
-        return "7.13";
+        return "7.14";
     }
     String lastCheckedText() {
         long at = prefs.getLong("update_last_checked", 0);
@@ -8092,6 +8128,37 @@ tintSeek(temp, BLUE, BLUE);
         });
     }
 
+    /** IR remote linked TO this Smart TV device (reverse link), for
+     *  network->IR fallback (v7.14). Matches by link target, then by
+     *  embedded smart id/IP+platform. */
+    JSONObject irRemoteForSmartTv(JSONObject smartDev) {
+        if (smartDev == null) return null;
+        JSONObject smart = smartDev.optJSONObject("smart");
+        for (JSONObject d : saved) {
+            if ("Smart TV".equals(d.optString("type"))) continue;
+            if (linkTargetDev(d) == smartDev) return d;
+            JSONObject ls = linkedSmart(d);
+            if (ls != null && smart != null
+                    && !ls.optString("ip").isEmpty()
+                    && ls.optString("ip").equals(smart.optString("ip"))
+                    && ls.optString("platform")
+                            .equals(smart.optString("platform")))
+                return d;
+        }
+        return null;
+    }
+    /** Network command failed: blast the IR equivalent if a linked
+     *  IR remote has the code. Returns true if IR went out. */
+    boolean irFallbackForNetwork(JSONObject smartDev, String action) {
+        String fn = SmartTvProtocol.networkActionToIrFunction(action);
+        JSONObject ir = fn == null ? null : irRemoteForSmartTv(smartDev);
+        if (ir == null) return false;
+        JSONArray code = findButton(ir, fn);
+        if (code == null && "Play".equals(fn))
+            code = findButton(ir, "Pause");
+        return code != null && sendCode(code, true);
+    }
+
     void sendTvKey(int idx, String action) {
         JSONObject r = saved.get(idx);
         JSONObject smart = r.optJSONObject("smart");
@@ -8102,7 +8169,12 @@ tintSeek(temp, BLUE, BLUE);
             catch (Exception e) { err = e.getMessage(); }
             if (err != null) {
                 final String fe = err;
-                onUi(() -> toast("TV said no: " + fe));
+                // v7.14: network failed -> IR fallback via reverse link.
+                onUi(() -> toast(irFallbackForNetwork(r, action)
+                        ? "Network didn't answer — sent IR "
+                                + SmartTvProtocol.networkActionToIrFunction(action)
+                                + " to " + r.optString("name")
+                        : "TV said no: " + fe));
             }
         });
     }
@@ -8228,7 +8300,18 @@ tintSeek(temp, BLUE, BLUE);
             } catch (Exception e) { err = e.getMessage(); }
             final String fe = err;
             onUi(() -> {
-                if (fe != null) { setPowerState(devKey(r), -2); toast("Power: " + fe); }
+                if (fe != null) {
+                    // v7.14: network power failed -> IR Power blast
+                    // via the reverse-linked IR remote, if any.
+                    if (irFallbackForNetwork(r, "power")) {
+                        toast("Network didn't answer — sent IR power to "
+                                + r.optString("name"));
+                        ui.postDelayed(() -> refreshPowerStates(false), 2500);
+                    } else {
+                        setPowerState(devKey(r), -2);
+                        toast("Power: " + fe);
+                    }
+                }
                 else if (status != null)
                     status.setText("Smart TV  •  "
                             + SmartTvProtocol.platformLabel(smart.optString("platform"))

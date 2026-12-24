@@ -163,7 +163,18 @@ final class CcEngine {
         if (action.equals("power")) {
             Integer fst = probeSmartOn(smart);
             boolean assumedOn = fst != null && fst == 1;
-            smartTvPowerBlocking(smart, assumedOn);
+            try {
+                smartTvPowerBlocking(smart, assumedOn);
+            } catch (Exception e) {
+                // v7.14: network power failed -> IR Power blast.
+                JSONObject ir = irRemoteForSmartTv(dev);
+                if (ir == null) throw e;
+                appendPowerLog(smart, "Network power "
+                        + (assumedOn ? "OFF" : "ON") + " failed ("
+                        + e.getMessage() + ") -> IR fallback blast");
+                irBlast(ir, "Power");
+                return;
+            }
             smart.put("on", !assumedOn);
             List<JSONObject> all = saved();
             for (int i = 0; i < all.size(); i++)
@@ -179,7 +190,39 @@ final class CcEngine {
             throw new Exception("unknown streaming service");
         }
         String key = action.equals("playpause") ? "play" : action;
-        smartTvKeyBlocking(smart, key);
+        try {
+            smartTvKeyBlocking(smart, key);
+        } catch (Exception e) {
+            // v7.14: network failed -> IR fallback via reverse link.
+            JSONObject ir = irRemoteForSmartTv(dev);
+            String fn = SmartTvProtocol.networkActionToIrFunction(key);
+            if (ir == null || fn == null) throw e;
+            try { irBlast(ir, fn); }
+            catch (Exception irErr) {
+                if ("Play".equals(fn)) irBlast(ir, "Pause");
+                else throw e;
+            }
+        }
+    }
+    /** IR remote linked TO this Smart TV (reverse link), or null. */
+    JSONObject irRemoteForSmartTv(JSONObject smartDev) {
+        JSONObject smart = smartDev.optJSONObject("smart");
+        for (JSONObject d : saved()) {
+            if ("Smart TV".equals(d.optString("type"))) continue;
+            JSONObject nl = d.optJSONObject("netLink");
+            if (nl != null && "dev".equals(nl.optString("kind"))
+                    && nl.optString("ccId")
+                            .equals(smartDev.optString("ccId")))
+                return d;
+            JSONObject ls = linkedSmartOf(d);
+            if (ls != null && smart != null
+                    && !ls.optString("ip").isEmpty()
+                    && ls.optString("ip").equals(smart.optString("ip"))
+                    && ls.optString("platform")
+                            .equals(smart.optString("platform")))
+                return d;
+        }
+        return null;
     }
 
     /** Smart object for an IR device's network link, or null. */
@@ -247,18 +290,18 @@ final class CcEngine {
                 fn = hasFunction(dev, "Play") ? "Play" : "Pause"; break;
             default: throw new Exception("no widget action " + action);
         }
-        JSONArray code = findButton(dev, fn);
-        if (code == null) throw new Exception("No " + fn + " code in this remote");
-        IrEncoder.Signal sig;
-        if ("RAW".equals(code.optString(0))) {
-            JSONArray d = code.getJSONArray(2); int[] data = new int[d.length()];
-            for (int i = 0; i < d.length(); i++) data[i] = d.getInt(i);
-            sig = IrEncoder.raw(code.optInt(1, 38000), data);
-        } else {
-            sig = IrEncoder.encode(code.optString(0), code.optLong(1), code.optLong(2));
+        try {
+            irBlast(dev, fn);
+        } catch (Exception e) {
+            // v7.14 vice versa: IR couldn't go out (no code/blaster/
+            // transmit error) -> network key on the linked Smart TV.
+            JSONObject smart = linkedSmartOf(dev);
+            String netAction = SmartTvProtocol
+                    .irFunctionToNetworkAction(fn);
+            if (smart == null || netAction == null
+                    || "power".equals(netAction)) throw e;
+            smartTvKeyBlocking(smart, netAction);
         }
-        if (sig == null) throw new Exception("Unsupported code format");
-        transmitAny(sig);
     }
 
     /** Room power: explicit target state (v7.12). Room OFF always
@@ -293,7 +336,18 @@ final class CcEngine {
             JSONObject smart = dev.optJSONObject("smart");
             if (smart == null)
                 throw new Exception("TV not linked yet — open the app to link it");
-            smartTvPowerBlocking(smart, !turnOn);
+            try {
+                smartTvPowerBlocking(smart, !turnOn);
+            } catch (Exception e) {
+                // v7.14: network power failed -> IR Power blast.
+                JSONObject ir = irRemoteForSmartTv(dev);
+                if (ir == null) throw e;
+                appendPowerLog(smart, "Network power "
+                        + (turnOn ? "ON" : "OFF") + " failed ("
+                        + e.getMessage() + ") -> IR fallback blast");
+                irBlast(ir, "Power");
+                return;
+            }
             try { smart.put("on", turnOn); } catch (Exception ignored) {}
             List<JSONObject> all = saved();
             for (int i = 0; i < all.size(); i++)

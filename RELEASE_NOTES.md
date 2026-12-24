@@ -1,6 +1,8 @@
-# Couch Commander Android v7.13
+# Couch Commander Android v7.14
 
 Universal remote for Android: 8,230 built-in IR remotes (1,669 brands) plus online Harmony archive search, Smart TVs over Wi-Fi (Roku, LG webOS, Samsung, Fire TV, Android/Google TV - no IR blaster needed), 7 smart-light brands with segment painting and 14 animated themes, streaming launch/search, rooms with inline controls, home-screen widgets (zero polling), OLED/light/dark themes with RGB accent wheel, USB-C/audio IR dongles. Runs on Android 4.4+.
+
+New in 7.14: IR <-> network command fallback, both ways. On a linked IR remote, if an IR send can't go out (no code in the remote, no blaster/dongle on the phone, transmit error), the command is sent over the network to the linked Smart TV instead (volume, mute, channel, D-pad, OK, back, home, menu, input, play/pause, digits, power). On the Smart TV pad / room panels, if a network key or network power fails, the IR equivalent is blasted via the IR remote linked to that TV. Widgets do the same both ways (CcEngine). Honest limit: IR has no readback, so a blast that fired but missed the TV (cushion, wrong room) can't be detected -- only real send failures fall back; power already preferred network with IR fallback since 7.7. Streaming launch has no IR equivalent and stays network-only.
 
 New in 7.13: Roku wake no longer switches the TV to HDMI 1. The wake sequence used to end with ECP launch/tvinput.hdmi1 (added in 7.11 to force an active-app change as wake confirmation), which changed the input on every network power-on. Wake is now Wake-on-LAN + keypress/Home + keypress/PowerOn only, in the app and in widgets (CcEngine), and confirmation is power-mode=PowerOn plus /query/active-app reporting a real non-screensaver app -- no app change required. The TV wakes on its home screen / last input instead of jumping to HDMI 1.
 

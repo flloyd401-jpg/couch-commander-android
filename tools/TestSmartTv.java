@@ -109,6 +109,20 @@ public class TestSmartTv {
                 "2: wlan0: <BROADCAST> link/ether aa:bb:cc:dd:ee:ff brd ff:ff:ff:ff:ff:ff")));
         check("mac none", "".equals(SmartTvProtocol.findMac("no mac here")));
 
+        // IR <-> network fallback mapping (v7.14)
+        check("ir->net vol", "volup".equals(
+                SmartTvProtocol.irFunctionToNetworkAction("Vol+")));
+        check("ir->net ok", "ok".equals(
+                SmartTvProtocol.irFunctionToNetworkAction("OK")));
+        check("ir->net none", SmartTvProtocol
+                .irFunctionToNetworkAction("Bass+") == null);
+        check("net->ir vol", "Vol-".equals(
+                SmartTvProtocol.networkActionToIrFunction("voldown")));
+        check("net->ir poweroff", "Power".equals(
+                SmartTvProtocol.networkActionToIrFunction("poweroff")));
+        check("net->ir none", SmartTvProtocol
+                .networkActionToIrFunction("bright50") == null);
+
         System.out.println("TestSmartTv: " + pass + " pass, " + fail + " fail");
         if (fail > 0) System.exit(1);
     }

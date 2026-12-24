@@ -155,6 +155,75 @@ public final class SmartTvProtocol {
         return -1;
     }
 
+    // ---------- IR <-> network fallback mapping (v7.14) ----------
+    /** IR remote function name -> network action, or null when the
+     *  network pad has no equivalent (Bass/Treble/fan functions...).
+     *  Used when an IR send fails (no blaster/dongle, missing code,
+     *  transmit error) on a device linked to a Smart TV. */
+    public static String irFunctionToNetworkAction(String fn) {
+        if (fn == null) return null;
+        switch (fn) {
+            case "Power": return "power";
+            case "Vol+": return "volup";
+            case "Vol-": return "voldown";
+            case "Mute": return "mute";
+            case "Input": return "input";
+            case "Ch+": return "chup";
+            case "Ch-": return "chdown";
+            case "Up": return "up";
+            case "Down": return "down";
+            case "Left": return "left";
+            case "Right": return "right";
+            case "OK": return "ok";
+            case "Back": return "back";
+            case "Menu": return "menu";
+            case "Home": return "home";
+            case "Info": return "info";
+            case "Guide": return "guide";
+            case "Play": return "play";
+            case "Pause": return "pause";
+            case "Stop": return "stop";
+            case "Next": return "next";
+            case "Prev": return "prev";
+            default:
+                if (fn.startsWith("digit")) return fn;
+                return null;
+        }
+    }
+    /** Network action -> IR remote function name, or null. Used when
+     *  a network key fails on a Smart TV that an IR remote is linked
+     *  to (reverse link), so the command still goes out over IR. */
+    public static String networkActionToIrFunction(String action) {
+        if (action == null) return null;
+        switch (action) {
+            case "power": case "poweron": case "poweroff": return "Power";
+            case "volup": return "Vol+";
+            case "voldown": return "Vol-";
+            case "mute": return "Mute";
+            case "input": return "Input";
+            case "chup": return "Ch+";
+            case "chdown": return "Ch-";
+            case "up": return "Up";
+            case "down": return "Down";
+            case "left": return "Left";
+            case "right": return "Right";
+            case "ok": case "enter": return "OK";
+            case "back": return "Back";
+            case "menu": return "Menu";
+            case "home": return "Home";
+            case "info": return "Info";
+            case "guide": return "Guide";
+            case "play": case "playpause": return "Play";
+            case "pause": return "Pause";
+            case "stop": return "Stop";
+            case "next": return "Next";
+            case "prev": return "Prev";
+            default:
+                if (action.startsWith("digit")) return action;
+                return null;
+        }
+    }
+
     // ---------- Samsung Tizen KEY_ names ----------
     public static String samsungKey(String action) {
         switch (action) {
