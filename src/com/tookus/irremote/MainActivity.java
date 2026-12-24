@@ -56,6 +56,7 @@ import android.text.InputType;
 import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
+import android.view.KeyEvent;
 import android.provider.Settings;
 import android.view.MotionEvent;
 import android.view.animation.DecelerateInterpolator;
@@ -3375,8 +3376,8 @@ public class MainActivity extends Activity {
         // Updates from GitHub releases (UpdateProtocol.REPO_SLUG).
         LinearLayout updates = settingCard(l, "UPDATES");
         updates.addView(text("Current version: " + currentVersionName(), 17, INK, false));
-        updates.addView(text("What's new in 7.20: Hauser TVs added. Search Hauser when adding a TV -- 11 candidate code sets (Android TV / Haier / Hisense / DYON / Strong / TCL / Orion / OK / Vestel / SEG type) for the test wizard to walk through, since Hauser is a white-label brand with no published codes. "
-                + "282 more TV brands added the same way (Skyworth, Alba, ChiQ, Kivi, Walker, Polaroid...). Tell us which try number worked for yours.",
+        updates.addView(text("What's new in 7.21: circular Roku-style D-pad on every pad (IR and Smart TV). One disc with quadrant directions around an accent OK center -- compact height, big thumb targets, no more tall stacked arrows. VOL/CH rockers are wider and shorter to match. "
+                + "Hauser TVs from 7.20 still here: search Hauser when adding a TV and walk the 11 candidate code sets.",
                 13, SUB, false), lp(-1, -2, 4));
         updates.addView(text("New versions are published as GitHub releases ("
                 + UpdateProtocol.REPO_SLUG + "). Downloading an update "
@@ -3498,7 +3499,7 @@ public class MainActivity extends Activity {
                     .getPackageInfo(getPackageName(), 0).versionName;
             if (v != null && !v.isEmpty()) return v;
         } catch (Exception ignored) {}
-        return "7.20";
+        return "7.21";
     }
     String lastCheckedText() {
         long at = prefs.getLong("update_last_checked", 0);
@@ -4871,9 +4872,9 @@ public class MainActivity extends Activity {
         IconView down = new IconView(this, "down", INK, Color.TRANSPARENT, 99, null);
         down.iconScale = 0.20f;
         down.setOnClickListener(v -> send(r, downFn));
-        col.addView(up, new LinearLayout.LayoutParams(dp(76), dp(50)));
+        col.addView(up, new LinearLayout.LayoutParams(dp(104), dp(42)));
         col.addView(lab);
-        col.addView(down, new LinearLayout.LayoutParams(dp(76), dp(50)));
+        col.addView(down, new LinearLayout.LayoutParams(dp(104), dp(42)));
         return col;
     }
     void showPad(int idx) {
@@ -4963,35 +4964,13 @@ public class MainActivity extends Activity {
                 ch.setLayoutParams(p); rocks.addView(ch);
             }
             l.addView(rocks, lp(-1, -2, 20));
-            // D-pad — all four directions + OK exactly the same size.
-            // NOTE: pass the fixed-size params to addView; adding with wrap-content
-            // params afterwards overwrites them and the custom View collapses.
-            LinearLayout dpad = new LinearLayout(this); dpad.setOrientation(LinearLayout.VERTICAL);
-            dpad.setGravity(Gravity.CENTER_HORIZONTAL);
-            IconView up = iconPadBtn(r, "Up", "up", null, CARD, INK);
-            up.iconScale = 0.21f;
-            LinearLayout.LayoutParams upp = new LinearLayout.LayoutParams(dp(84), dp(56));
-            upp.gravity = Gravity.CENTER_HORIZONTAL;
-            dpad.addView(up, upp);
-            LinearLayout mid = row(); mid.setGravity(Gravity.CENTER);
-            IconView left = iconPadBtn(r, "Left", "left", null, CARD, INK);
-            left.iconScale = 0.21f;
-            mid.addView(left, new LinearLayout.LayoutParams(dp(84), dp(56)));
-            Button ok = padBtn(r, "OK", "OK", BLUE, onAccent());
-            LinearLayout.LayoutParams okp = new LinearLayout.LayoutParams(dp(84), dp(56));
-            okp.leftMargin = dp(10); okp.rightMargin = dp(10); mid.addView(ok, okp);
-            IconView right = iconPadBtn(r, "Right", "right", null, CARD, INK);
-            right.iconScale = 0.21f;
-            mid.addView(right, new LinearLayout.LayoutParams(dp(84), dp(56)));
-            LinearLayout.LayoutParams midp = new LinearLayout.LayoutParams(-2, -2);
-            midp.topMargin = dp(10); midp.gravity = Gravity.CENTER_HORIZONTAL;
-            dpad.addView(mid, midp);
-            IconView down = iconPadBtn(r, "Down", "down", null, CARD, INK);
-            down.iconScale = 0.21f;
-            LinearLayout.LayoutParams downp = new LinearLayout.LayoutParams(dp(84), dp(56));
-            downp.topMargin = dp(10); downp.gravity = Gravity.CENTER_HORIZONTAL;
-            dpad.addView(down, downp);
-            l.addView(dpad, lp(-1, -2, 22));
+            // D-pad: circular Roku-style disc (v7.21, mockup option A) --
+            // quadrant directions around an accent OK center, compact
+            // height with big thumb targets instead of tall stacked arrows.
+            l.addView(circularDpad(
+                    () -> send(r, "Up"), () -> send(r, "Left"),
+                    () -> send(r, "OK"), () -> send(r, "Right"),
+                    () -> send(r, "Down")), dpadParams());
             addChipRow(l, r, new String[]{"Back", "Home", "Menu", "Info", "Guide"});
             addChipRow(l, r, new String[]{"Prev", "Play", "Pause", "Next", "Stop"});
             if (type.equals("Soundbar") || type.equals("Receiver") || type.equals("Speaker")) {
@@ -7346,6 +7325,173 @@ tintSeek(temp, BLUE, BLUE);
         return b;
     }
 
+    /** Layout params for the circular D-pad disc: fixed square, centered. */
+    LinearLayout.LayoutParams dpadParams() {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(224), dp(224));
+        p.topMargin = dp(22); p.gravity = Gravity.CENTER_HORIZONTAL;
+        return p;
+    }
+    CircularDpadView circularDpad(Runnable up, Runnable left, Runnable ok,
+                                  Runnable right, Runnable down) {
+        return new CircularDpadView(this, up, left, ok, right, down);
+    }
+
+    /** Circular Roku-style D-pad (v7.21, mockup option A): one disc with
+     *  four quadrant direction zones (diagonal separators, drawn triangles
+     *  -- never font glyphs) around an accent OK center. Touch is zoned by
+     *  angle/distance from center; the pressed quadrant/center highlights.
+     *  Used on both the IR pad and the Smart TV pad so every pad matches. */
+    class CircularDpadView extends View {
+        // zone ids: 0 up, 1 right, 2 down, 3 left, 4 OK, -1 none
+        final Runnable[] actions; // indexed by zone id
+        int pressedZone = -1;
+        final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        final Paint tp = new Paint(Paint.ANTI_ALIAS_FLAG);
+        CircularDpadView(Context c, Runnable up, Runnable left, Runnable ok,
+                         Runnable right, Runnable down) {
+            super(c);
+            actions = new Runnable[]{up, right, down, left, ok};
+            setClickable(true); setFocusable(true);
+            setContentDescription("D-pad: up, down, left, right, OK in the center");
+            tp.setTypeface(Typeface.DEFAULT_BOLD);
+            tp.setTextAlign(Paint.Align.CENTER);
+        }
+        int zoneAt(float x, float y) {
+            float cx = getWidth() / 2f, cy = getHeight() / 2f;
+            float dx = x - cx, dy = y - cy;
+            float r = Math.min(getWidth(), getHeight()) / 2f;
+            double dist = Math.hypot(dx, dy);
+            if (dist > r) return -1;
+            if (dist <= r * 0.43f) return 4; // OK center
+            if (Math.abs(dx) > Math.abs(dy)) return dx > 0 ? 1 : 3;
+            return dy > 0 ? 2 : 0;
+        }
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    pressedZone = zoneAt(e.getX(), e.getY());
+                    if (pressedZone < 0) return false;
+                    if (animEnabled())
+                        animate().scaleX(0.97f).scaleY(0.97f)
+                                .setDuration(AnimProtocol.PRESS_MS)
+                                .setInterpolator(DECEL).start();
+                    invalidate();
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    if (pressedZone >= 0 && zoneAt(e.getX(), e.getY()) != pressedZone) {
+                        pressedZone = -1; releaseScale(); invalidate();
+                    }
+                    return true;
+                case MotionEvent.ACTION_UP: {
+                    int z = pressedZone;
+                    pressedZone = -1; releaseScale(); invalidate();
+                    if (z >= 0 && zoneAt(e.getX(), e.getY()) == z) {
+                        performClick();
+                        actions[z].run();
+                    }
+                    return true;
+                }
+                case MotionEvent.ACTION_CANCEL:
+                    pressedZone = -1; releaseScale(); invalidate();
+                    return true;
+                default:
+                    return super.onTouchEvent(e);
+            }
+        }
+        void releaseScale() {
+            if (animEnabled())
+                animate().scaleX(1f).scaleY(1f)
+                        .setDuration(AnimProtocol.PRESS_MS)
+                        .setInterpolator(DECEL).start();
+        }
+        @Override public boolean performClick() { return super.performClick(); }
+        @Override public boolean onKeyDown(int keyCode, KeyEvent e) {
+            int z;
+            switch (keyCode) {
+                case KeyEvent.KEYCODE_DPAD_UP: z = 0; break;
+                case KeyEvent.KEYCODE_DPAD_RIGHT: z = 1; break;
+                case KeyEvent.KEYCODE_DPAD_DOWN: z = 2; break;
+                case KeyEvent.KEYCODE_DPAD_LEFT: z = 3; break;
+                case KeyEvent.KEYCODE_DPAD_CENTER:
+                case KeyEvent.KEYCODE_ENTER: z = 4; break;
+                default: return super.onKeyDown(keyCode, e);
+            }
+            pressedZone = z; invalidate();
+            actions[z].run();
+            postDelayed(() -> { pressedZone = -1; invalidate(); }, 160);
+            return true;
+        }
+        void tri(Canvas cv, float cx, float cy, float s, int dir) {
+            Path path = new Path(); float a = s * 0.95f, b = s * 0.72f;
+            if (dir == 0) { path.moveTo(cx, cy - a); path.lineTo(cx + b, cy + b * 0.8f); path.lineTo(cx - b, cy + b * 0.8f); }
+            else if (dir == 1) { path.moveTo(cx + a, cy); path.lineTo(cx - b * 0.8f, cy - b); path.lineTo(cx - b * 0.8f, cy + b); }
+            else if (dir == 2) { path.moveTo(cx, cy + a); path.lineTo(cx - b, cy - b * 0.8f); path.lineTo(cx + b, cy - b * 0.8f); }
+            else { path.moveTo(cx - a, cy); path.lineTo(cx + b * 0.8f, cy - b); path.lineTo(cx + b * 0.8f, cy + b); }
+            path.close();
+            p.setStyle(Paint.Style.FILL); p.setColor(INK);
+            cv.drawPath(path, p);
+        }
+        @Override protected void onDraw(Canvas cv) {
+            float w = getWidth(), h = getHeight();
+            float cx = w / 2f, cy = h / 2f;
+            float r = Math.min(w, h) / 2f - Math.max(1, dpRaw(1));
+            RectF disc = new RectF(cx - r, cy - r, cx + r, cy + r);
+            // disc body
+            p.setStyle(Paint.Style.FILL); p.setColor(CARD);
+            cv.drawCircle(cx, cy, r, p);
+            // pressed quadrant wedge (under the OK center)
+            if (pressedZone >= 0 && pressedZone < 4) {
+                p.setStyle(Paint.Style.FILL);
+                p.setColor(oledMode ? 0xFF232323
+                        : blend(CARD, BLUE, darkMode ? 0.72f : 0.82f));
+                float start = -135f + pressedZone * 90f; // up/right/down/left
+                cv.drawArc(disc, start, 90f, true, p);
+            }
+            // diagonal quadrant separators, OK edge to disc edge
+            float okR = r * 0.415f;
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(Math.max(1, dpRaw(1)));
+            p.setColor(oledMode ? 0xFF2E2E2E
+                    : (SUB & 0x00FFFFFF) | 0x66000000);
+            for (int i = 0; i < 4; i++) {
+                double a = Math.PI / 4 + i * Math.PI / 2;
+                cv.drawLine(cx + (float) Math.cos(a) * okR,
+                        cy + (float) Math.sin(a) * okR,
+                        cx + (float) Math.cos(a) * r,
+                        cy + (float) Math.sin(a) * r, p);
+            }
+            // whole outer outline, always visible
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(Math.max(1, dpRaw(1)));
+            p.setColor(oledMode ? 0xFF3A3A3A
+                    : (SUB & 0x00FFFFFF) | 0x80000000);
+            float inset = p.getStrokeWidth() / 2f;
+            cv.drawCircle(cx, cy, r - inset, p);
+            // direction triangles at quadrant centers
+            float triR = r * 0.70f, triS = r * 0.145f;
+            tri(cv, cx, cy - triR, triS, 0);
+            tri(cv, cx + triR, cy, triS, 1);
+            tri(cv, cx, cy + triR, triS, 2);
+            tri(cv, cx - triR, cy, triS, 3);
+            // OK center (accent), pressed = slightly darkened/brightened
+            int okColor = BLUE;
+            if (pressedZone == 4)
+                okColor = Color.rgb((int) (Color.red(okColor) * 0.82f),
+                        (int) (Color.green(okColor) * 0.82f),
+                        (int) (Color.blue(okColor) * 0.82f));
+            p.setStyle(Paint.Style.FILL); p.setColor(okColor);
+            cv.drawCircle(cx, cy, okR, p);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(Math.max(1, dpRaw(1)));
+            p.setColor(oledMode ? 0xFF000000 : (SUB & 0x00FFFFFF) | 0x55000000);
+            cv.drawCircle(cx, cy, okR - inset, p);
+            tp.setColor(onAccent());
+            tp.setTextSize(dp(20));
+            Paint.FontMetrics fm = tp.getFontMetrics();
+            cv.drawText("OK", cx, cy - (fm.ascent + fm.descent) / 2f, tp);
+        }
+    }
+
     /** Drawn vector-style icon (no emoji/font glyphs — consistent on every phone). */
     class IconView extends View {
         final String kind; int fg; final int bg, radius; final String label;
@@ -8006,9 +8152,9 @@ tintSeek(temp, BLUE, BLUE);
         IconView downV = new IconView(this, "down", INK, Color.TRANSPARENT, 99, null);
         downV.iconScale = 0.20f;
         downV.setOnClickListener(v -> sendTvKey(idx, down));
-        col.addView(upV, new LinearLayout.LayoutParams(dp(76), dp(50)));
+        col.addView(upV, new LinearLayout.LayoutParams(dp(104), dp(42)));
         col.addView(lab);
-        col.addView(downV, new LinearLayout.LayoutParams(dp(76), dp(50)));
+        col.addView(downV, new LinearLayout.LayoutParams(dp(104), dp(42)));
         return col;
     }
     void netChipRow(LinearLayout l, int idx, String[][] actions) {
@@ -8272,28 +8418,11 @@ tintSeek(temp, BLUE, BLUE);
         LinearLayout.LayoutParams chp = new LinearLayout.LayoutParams(-2, -2);
         chp.leftMargin = dp(36); ch.setLayoutParams(chp); rocks.addView(ch);
         l.addView(rocks, lp(-1, -2, 20));
-        // D-pad (same geometry as IR pad)
-        LinearLayout dpad = new LinearLayout(this); dpad.setOrientation(LinearLayout.VERTICAL);
-        dpad.setGravity(Gravity.CENTER_HORIZONTAL);
-        IconView up = netIconBtn(idx, "up", "up", null, CARD, INK); up.iconScale = 0.21f;
-        LinearLayout.LayoutParams upp = new LinearLayout.LayoutParams(dp(84), dp(56));
-        upp.gravity = Gravity.CENTER_HORIZONTAL; dpad.addView(up, upp);
-        LinearLayout mid = row(); mid.setGravity(Gravity.CENTER);
-        IconView left = netIconBtn(idx, "left", "left", null, CARD, INK); left.iconScale = 0.21f;
-        mid.addView(left, new LinearLayout.LayoutParams(dp(84), dp(56)));
-        Button ok = netBtn(idx, "ok", "OK", BLUE, onAccent());
-        LinearLayout.LayoutParams okp = new LinearLayout.LayoutParams(dp(84), dp(56));
-        okp.leftMargin = dp(10); okp.rightMargin = dp(10); mid.addView(ok, okp);
-        IconView right = netIconBtn(idx, "right", "right", null, CARD, INK); right.iconScale = 0.21f;
-        mid.addView(right, new LinearLayout.LayoutParams(dp(84), dp(56)));
-        LinearLayout.LayoutParams midp = new LinearLayout.LayoutParams(-2, -2);
-        midp.topMargin = dp(10); midp.gravity = Gravity.CENTER_HORIZONTAL;
-        dpad.addView(mid, midp);
-        IconView down = netIconBtn(idx, "down", "down", null, CARD, INK); down.iconScale = 0.21f;
-        LinearLayout.LayoutParams downp = new LinearLayout.LayoutParams(dp(84), dp(56));
-        downp.topMargin = dp(10); downp.gravity = Gravity.CENTER_HORIZONTAL;
-        dpad.addView(down, downp);
-        l.addView(dpad, lp(-1, -2, 22));
+        // D-pad: circular Roku-style disc (same as IR pad, v7.21)
+        l.addView(circularDpad(
+                () -> sendTvKey(idx, "up"), () -> sendTvKey(idx, "left"),
+                () -> sendTvKey(idx, "ok"), () -> sendTvKey(idx, "right"),
+                () -> sendTvKey(idx, "down")), dpadParams());
         netChipRow(l, idx, new String[][]{{"back", "Back"}, {"home", "Home"},
                 {"menu", "Menu"}, {"info", "Info"}, {"guide", "Guide"}});
         netChipRow(l, idx, new String[][]{{"rew", "Rew"}, {"play", "Play"},

@@ -28,6 +28,13 @@ grid, brand search, test-key wizard) with original code and artwork.
 - **All buttons** shows every button in the code set. Long-press a device on
   the home screen to rename/delete. Red power button on each home card blasts Power without opening the remote. Gear (top right) opens Settings: Light/Dark/OLED (true black, battery-saving on OLED screens)/System theme, full RGB accent color wheel (drag anywhere with live preview + clear selection marker; color commits app-wide when you lift your finger, brightness slider likewise, hex/RGB readout, preset quick picks, reset to default blue; auto contrast text), button size (Compact/Comfortable/Large), haptic feedback and button sound toggles — all saved and applied instantly.
 
+## Circular D-pad (v7.21)
+Every pad (IR and Smart TV) uses a circular Roku-style D-pad: one disc
+with four quadrant direction zones around an accent OK center, replacing
+the tall stacked arrows. Compact height, big thumb targets, pressed-zone
+highlight, drawn triangles (no font glyphs). VOL/CH rockers are wider and
+shorter to match.
+
 ## Roku power state (v7.19)
 Roku power is read from device-info power-mode plus active-app,
 matching the Vita edition: PowerOn with a real app/Home/input or a
@@ -38,7 +45,7 @@ PowerOn with a blank/power-saver active-app = Off/wakeable.
 Power-off verification treats a visible screensaver as still on;
 wake confirmation still requires a real app/Home after Home +
 PowerOn. Settings > Updates shows the current version and a
-What's new in 7.19 line.
+What's new in 7.21 line.
 
 ## LAN first for known Smart TVs (v7.16)
 Linked IR remotes (and embedded smart links) send every command
