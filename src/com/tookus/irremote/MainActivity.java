@@ -355,6 +355,10 @@ public class MainActivity extends Activity {
     // so the tab still shows the house when opened offline.
     final List<JSONObject> googleHomeDevices = new ArrayList<>();
     volatile boolean googleHomeScanning = false;
+    // v7.32 Hubspace (EcoSmart) cloud session: bearer cached in
+    // memory only; refresh token encrypted in the secret store.
+    volatile String hubspaceBearer = "";
+    volatile long hubspaceBearerAt = 0;
     String lastRouteKey = "";
     long lastRouteToastAt = 0;
     final Runnable powerPeriodic = new Runnable() {
@@ -2867,7 +2871,10 @@ public class MainActivity extends Activity {
         l.addView(header("Google Home", this::showHome));
         l.addView(text("Lights, speakers, displays, Cast TVs and "
                 + "Matter devices on this Wi-Fi — found locally, no "
-                + "sign-in. Bulbs are hunted every local way they "
+                + "sign-in. EcoSmart/Hubspace bulbs (GameRoom) "
+                + "have no local protocol at all, so those sign "
+                + "in to Hubspace below and control through its "
+                + "cloud. Other bulbs are hunted every local way they "
                 + "announce themselves (WiZ, Yeelight, LIFX, Govee, "
                 + "Tuya/Smart Life, Matter, HomeKit, Hue, Xiaomi) "
                 + "and the ones with a local protocol are controlled "
@@ -2887,6 +2894,7 @@ public class MainActivity extends Activity {
         openApp.setOnClickListener(v -> openGoogleHomeApp());
         actions.addView(openApp);
         l.addView(actions, lp(-1, -2, 16));
+        l.addView(hubspaceCard(), lp(-1, -2, 16));
         long scanAt = prefs.getLong("google_home_scan_at", 0);
         if (scanAt > 0 && !googleHomeDevices.isEmpty())
             l.addView(text("Last scan: "
@@ -2955,7 +2963,13 @@ public class MainActivity extends Activity {
                 + "cloud project; Matter/HomeKit bulbs are visible "
                 + "here and controllable in Google Home, since "
                 + "local control needs them commissioned into a "
-                + "fabric this app owns). The Vita edition can't do "
+                + "fabric this app owns). EcoSmart/Hubspace is "
+                + "the exception that proves it: Afero bulbs have "
+                + "no local protocol whatsoever (device -> hub -> "
+                + "cloud by design), so GameRoom-style bulbs sign "
+                + "in to Hubspace above -- your password is never "
+                + "stored, only an encrypted refresh token. The "
+                + "Vita edition can't do "
                 + "account sign-in at "
                 + "all (no Play services) — local Cast/Matter viewing is "
                 + "the route there too.",
@@ -3167,6 +3181,7 @@ public class MainActivity extends Activity {
     }
     boolean googleHomeLightControllable(JSONObject d) {
         String b = googleHomeLightBrand(d);
+        if (b.equals("Hubspace")) return hubspaceSignedIn();
         return b.equals("WiZ") || b.equals("Yeelight")
                 || b.equals("LIFX") || b.equals("Govee")
                 || (b.equals("Tuya") && !loadSecret(
@@ -3174,6 +3189,12 @@ public class MainActivity extends Activity {
     }
     String googleHomeLightHint(JSONObject d) {
         String b = googleHomeLightBrand(d);
+        if (b.equals("Hubspace"))
+            return hubspaceSignedIn()
+                    ? "EcoSmart via Hubspace cloud — control it "
+                            + "right here"
+                    : "EcoSmart via Hubspace — sign in above to "
+                            + "control it here";
         if (b.equals("Tuya") && !googleHomeLightControllable(d))
             return "Found locally — paste its Tuya local key once "
                     + "to control it here, or use Google Home";
@@ -3197,6 +3218,8 @@ public class MainActivity extends Activity {
             if (googleHomeLightBrand(d).equals("Tuya"))
                 r.put("token", loadSecret(
                         "tuya_key_" + d.optString("deviceId")));
+            if (googleHomeLightBrand(d).equals("Hubspace"))
+                r.put("hubspace", d.optJSONObject("hubspace"));
         } catch (Exception ignored) {}
         return r;
     }
@@ -3214,7 +3237,10 @@ public class MainActivity extends Activity {
                         d.put("brightness", v1);
                 } catch (Exception ignored) {}
                 saveGoogleHomeDevices();
-            } else status.setText("No reply — same Wi-Fi? "
+            } else status.setText(googleHomeLightBrand(d)
+                    .equals("Hubspace")
+                    ? "Hubspace didn't answer (" + err + ")"
+                    : "No reply — same Wi-Fi? "
                     + (googleHomeLightBrand(d).equals("Yeelight")
                     ? "Yeelight LAN Control on? " : "") + "(" + err + ")");
         });
@@ -3222,6 +3248,13 @@ public class MainActivity extends Activity {
     void addGoogleHomeLightControls(LinearLayout card, JSONObject d,
                                     TextView status) {
         if (!googleHomeLightControllable(d)) {
+            if (googleHomeLightBrand(d).equals("Hubspace")) {
+                Button signIn = btn("Sign in to Hubspace", BLUE,
+                        onAccent(), 99);
+                signIn.setOnClickListener(
+                        v -> showHubspaceSignIn());
+                card.addView(signIn, lp(-1, dp(52), 12));
+            }
             if (googleHomeLightBrand(d).equals("Tuya")) {
                 Button key = btn("Enter Tuya local key", BLUE,
                         onAccent(), 99);
@@ -3360,6 +3393,459 @@ public class MainActivity extends Activity {
                     });
         });
         dialog.show();
+    }
+    // ---------- EcoSmart / Hubspace (v7.32) ----------
+    // Justin's GameRoom bulbs are EcoSmart, connected through
+    // Hubspace (Home Depot / Afero). Research: Afero has NO local
+    // protocol -- device -> hub -> cloud by design, every public
+    // integration is cloud_polling. So this signs in to Hubspace
+    // itself (same Keycloak + semantics API the Hubspace app
+    // uses). Password is used once and never stored; only the
+    // OAuth refresh token is kept, encrypted in the secret store.
+    boolean hubspaceSignedIn() {
+        return !loadSecret("hubspace_refresh").isEmpty();
+    }
+    View hubspaceCard() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(round(CARD, 24));
+        card.setPadding(dp(22), dp(20), dp(22), dp(20));
+        card.addView(text("EcoSmart / Hubspace bulbs", 17, INK, true));
+        boolean in = hubspaceSignedIn();
+        card.addView(text(in
+                ? "Signed in to Hubspace"
+                        + (prefs.getString("hubspace_email", "")
+                                .isEmpty() ? ""
+                                : " as " + prefs.getString(
+                                        "hubspace_email", ""))
+                        + ". Your EcoSmart bulbs (GameRoom) show "
+                        + "under Lights & bulbs and control right "
+                        + "here through the Hubspace cloud — "
+                        + "Afero bulbs have no local protocol, "
+                        + "cloud is the only way they answer."
+                : "GameRoom-style EcoSmart bulbs live in Hubspace "
+                        + "(Home Depot / Afero) and have no local "
+                        + "protocol at all — they only answer "
+                        + "through the Hubspace cloud. Sign in "
+                        + "once here and they appear under Lights "
+                        + "& bulbs with On/Off, Dim/Bright and "
+                        + "colour presets. Your password is never "
+                        + "stored; only an encrypted sign-in token "
+                        + "stays on this phone.",
+                14, SUB, false), lp(-1, -2, 8));
+        LinearLayout r = row();
+        if (!in) {
+            Button signIn = btn("Sign in to Hubspace", BLUE,
+                    onAccent(), 99);
+            signIn.setOnClickListener(v -> showHubspaceSignIn());
+            r.addView(signIn,
+                    new LinearLayout.LayoutParams(0, dp(52), 1));
+        } else {
+            Button refresh = btn("Refresh Hubspace bulbs", BLUE,
+                    onAccent(), 99);
+            refresh.setOnClickListener(v -> refreshHubspace());
+            r.addView(refresh,
+                    new LinearLayout.LayoutParams(0, dp(52), 1));
+            Button out = btn("Sign out", CHIP, RED, 99);
+            LinearLayout.LayoutParams op =
+                    new LinearLayout.LayoutParams(0, dp(52), 1);
+            op.leftMargin = dp(8); out.setLayoutParams(op);
+            out.setOnClickListener(v -> {
+                storeSecret("hubspace_refresh", "");
+                storeSecret("hubspace_account", "");
+                prefs.edit().remove("hubspace_email").apply();
+                hubspaceBearer = ""; hubspaceBearerAt = 0;
+                toast("Signed out of Hubspace");
+                rebuildKeepingScroll(this::showGoogleHome);
+            });
+            r.addView(out);
+        }
+        card.addView(r, lp(-1, -2, 12));
+        return card;
+    }
+    void showHubspaceSignIn() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(22), dp(14), dp(22), dp(4));
+        box.addView(text("Use the same email + password as the "
+                + "Hubspace app. It goes straight to Hubspace's "
+                + "sign-in (accounts.hubspaceconnect.com) and is "
+                + "never stored — only an encrypted refresh token "
+                + "stays on this phone so you sign in once.",
+                14, SUB, false));
+        EditText email = setupInput("Hubspace email", false);
+        email.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
+        String savedEmail = prefs.getString("hubspace_email", "");
+        if (!savedEmail.isEmpty()) email.setText(savedEmail);
+        box.addView(email, lp(-1, -2, 12));
+        EditText pass = setupInput("Hubspace password", true);
+        box.addView(pass, lp(-1, -2, 8));
+        AlertDialog dialog = themedDialog()
+                .setTitle("Sign in to Hubspace")
+                .setView(box)
+                .setPositiveButton("Sign in", null)
+                .setNegativeButton("Cancel", null).create();
+        dialog.setOnShowListener(dlg -> {
+            styleOledDialog(dialog); styleDialogButtons(dialog, false);
+            dialog.getButton(DialogInterface.BUTTON_POSITIVE)
+                    .setOnClickListener(v -> {
+                        String user = email.getText().toString()
+                                .trim();
+                        String pw = pass.getText().toString();
+                        if (user.isEmpty() || pw.isEmpty()) {
+                            toast("Email + password first");
+                            return;
+                        }
+                        dialog.dismiss();
+                        toast("Signing in to Hubspace…");
+                        bg(() -> {
+                            try {
+                                hubspaceLogin(user, pw);
+                                List<JSONObject> found =
+                                        hubspaceFetchLights();
+                                onUi(() -> {
+                                    mergeHubspaceIntoTab(found);
+                                    toast(found.isEmpty()
+                                            ? "Signed in — no "
+                                                    + "Hubspace "
+                                                    + "lights on "
+                                                    + "the account"
+                                            : "Hubspace: " + found
+                                                    .size()
+                                                    + " bulb(s) "
+                                                    + "added");
+                                    rebuildKeepingScroll(
+                                            this::showGoogleHome);
+                                });
+                            } catch (Exception e) {
+                                onUi(() -> toast(e.getMessage()
+                                        == null ? "Hubspace sign-in "
+                                                + "failed"
+                                        : e.getMessage()));
+                            }
+                        });
+                    });
+        });
+        dialog.show();
+    }
+    void refreshHubspace() {
+        toast("Asking Hubspace…");
+        bg(() -> {
+            try {
+                List<JSONObject> found = hubspaceFetchLights();
+                onUi(() -> {
+                    mergeHubspaceIntoTab(found);
+                    toast(found.isEmpty()
+                            ? "No Hubspace lights on the account"
+                            : "Hubspace: " + found.size()
+                                    + " bulb(s)");
+                    rebuildKeepingScroll(this::showGoogleHome);
+                });
+            } catch (Exception e) {
+                onUi(() -> toast(e.getMessage() == null
+                        ? "Hubspace didn't answer" : e.getMessage()));
+            }
+        });
+    }
+    /** Replace the tab's Hubspace rows with a fresh fetch. */
+    void mergeHubspaceIntoTab(List<JSONObject> found) {
+        loadGoogleHomeDevices();
+        List<JSONObject> keep = new ArrayList<>();
+        for (JSONObject d : googleHomeDevices)
+            if (!"Hubspace".equals(d.optString("brand")))
+                keep.add(d);
+        keep.addAll(found);
+        googleHomeDevices.clear();
+        googleHomeDevices.addAll(keep);
+        saveGoogleHomeDevices();
+    }
+    void mergeHubspaceLight(Map<String, JSONObject> found,
+                            JSONObject o) {
+        synchronized (found) {
+            found.put("light|Hubspace||" + o.optString("deviceId"),
+                    o);
+        }
+    }
+    /** Form POST that does not follow redirects (Keycloak login
+     *  answers 302 to hubspace-app:// with the code). Returns
+     *  {code, body, location, cookies}. */
+    String[] hubspaceForm(String url, String body,
+                          String cookie) throws Exception {
+        HttpURLConnection c = (HttpURLConnection)
+                new URL(url).openConnection();
+        Compat.enableTls12(c);
+        c.setInstanceFollowRedirects(false);
+        c.setConnectTimeout(10000); c.setReadTimeout(15000);
+        c.setRequestProperty("User-Agent", "Dart/3.0 (dart:io)");
+        if (cookie != null && !cookie.isEmpty())
+            c.setRequestProperty("Cookie", cookie);
+        if (body != null) {
+            c.setRequestMethod("POST");
+            c.setDoOutput(true);
+            c.setRequestProperty("Content-Type",
+                    "application/x-www-form-urlencoded");
+            try (OutputStream os = c.getOutputStream()) {
+                os.write(body.getBytes(StandardCharsets.UTF_8));
+            }
+        }
+        int code = c.getResponseCode();
+        StringBuilder cookies = new StringBuilder();
+        for (Map.Entry<String, List<String>> e
+                : c.getHeaderFields().entrySet()) {
+            if (e.getKey() == null
+                    || !e.getKey().equalsIgnoreCase("Set-Cookie"))
+                continue;
+            for (String v : e.getValue()) {
+                String pair = v.split(";", 2)[0];
+                if (cookies.length() > 0) cookies.append("; ");
+                cookies.append(pair);
+            }
+        }
+        String location = c.getHeaderField("Location");
+        InputStream in = code >= 400 ? c.getErrorStream()
+                : c.getInputStream();
+        String respBody = "";
+        if (in != null) {
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192]; int n;
+            while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+            in.close();
+            respBody = new String(bos.toByteArray(),
+                    StandardCharsets.UTF_8);
+        }
+        c.disconnect();
+        return new String[]{Integer.toString(code), respBody,
+                location == null ? "" : location,
+                cookies.toString()};
+    }
+    void hubspaceStoreTokens(String tokenJson, String email)
+            throws Exception {
+        String refresh = HubspaceProtocol.jsonString(tokenJson,
+                "refresh_token");
+        String bearer = HubspaceProtocol.bearerToken(tokenJson);
+        if (refresh.isEmpty() || bearer.isEmpty())
+            throw new Exception("Hubspace sign-in failed — "
+                    + "check email/password");
+        storeSecret("hubspace_refresh", refresh);
+        hubspaceBearer = bearer;
+        hubspaceBearerAt = System.currentTimeMillis();
+        if (email != null && !email.isEmpty())
+            prefs.edit().putString("hubspace_email", email).apply();
+        // Resolve + stash the account id.
+        Map<String, String> h = new HashMap<>();
+        h.put("Authorization", "Bearer " + bearer);
+        HttpRes me = http("GET", HubspaceProtocol.meUrl(), null, h);
+        String account = HubspaceProtocol.accountId(me.body);
+        if (!account.isEmpty())
+            storeSecret("hubspace_account", account);
+    }
+    /** Sign in: password grant first (works for many accounts),
+     *  then the app's own authorization-code + PKCE login form. */
+    void hubspaceLogin(String user, String pass) throws Exception {
+        String[] direct = hubspaceForm(HubspaceProtocol.TOKEN_URL,
+                HubspaceProtocol.passwordGrantBody(user, pass), "");
+        if ("200".equals(direct[0])) {
+            hubspaceStoreTokens(direct[1], user);
+            return;
+        }
+        String verifier = HubspaceProtocol.codeVerifier();
+        String challenge = HubspaceProtocol.codeChallenge(verifier);
+        String[] page = hubspaceForm(
+                HubspaceProtocol.authPageUrl(challenge), null, "");
+        String action = HubspaceProtocol.loginActionUrl(page[1]);
+        if (action.isEmpty())
+            throw new Exception(HubspaceProtocol.authError(
+                    direct[1], Integer.parseInt(direct[0])));
+        String[] login = hubspaceForm(action,
+                HubspaceProtocol.loginFormBody(user, pass), page[3]);
+        String code = HubspaceProtocol.codeFromLocation(login[2]);
+        if (code.isEmpty()) {
+            if (HubspaceProtocol.looksLikeOtpPage(login[1]))
+                throw new Exception("Hubspace wants a one-time "
+                        + "code for this account — turn off "
+                        + "two-factor in the Hubspace app, or "
+                        + "control these bulbs in Google Home");
+            throw new Exception("Hubspace sign-in failed — "
+                    + "check email/password");
+        }
+        String[] tokens = hubspaceForm(HubspaceProtocol.TOKEN_URL,
+                HubspaceProtocol.codeGrantBody(code, verifier), "");
+        if (!"200".equals(tokens[0]))
+            throw new Exception(HubspaceProtocol.authError(
+                    tokens[1], Integer.parseInt(tokens[0])));
+        hubspaceStoreTokens(tokens[1], user);
+    }
+    /** Fresh bearer from the stored refresh token (cached ~50m). */
+    synchronized String hubspaceBearer() throws Exception {
+        if (!hubspaceBearer.isEmpty()
+                && System.currentTimeMillis() - hubspaceBearerAt
+                        < 50 * 60 * 1000L)
+            return hubspaceBearer;
+        String refresh = loadSecret("hubspace_refresh");
+        if (refresh.isEmpty())
+            throw new Exception("Sign in to Hubspace first "
+                    + "(Google Home tab)");
+        String[] tokens = hubspaceForm(HubspaceProtocol.TOKEN_URL,
+                HubspaceProtocol.refreshGrantBody(refresh), "");
+        if (!"200".equals(tokens[0]))
+            throw new Exception("Hubspace sign-in expired — "
+                    + "sign in again (Google Home tab)");
+        String newRefresh = HubspaceProtocol.jsonString(tokens[1],
+                "refresh_token");
+        if (!newRefresh.isEmpty())
+            storeSecret("hubspace_refresh", newRefresh);
+        hubspaceBearer = HubspaceProtocol.bearerToken(tokens[1]);
+        hubspaceBearerAt = System.currentTimeMillis();
+        if (hubspaceBearer.isEmpty())
+            throw new Exception("Hubspace sign-in expired — "
+                    + "sign in again (Google Home tab)");
+        return hubspaceBearer;
+    }
+    String hubspaceAccount() throws Exception {
+        String account = loadSecret("hubspace_account");
+        if (!account.isEmpty()) return account;
+        Map<String, String> h = new HashMap<>();
+        h.put("Authorization", "Bearer " + hubspaceBearer());
+        HttpRes me = http("GET", HubspaceProtocol.meUrl(), null, h);
+        account = HubspaceProtocol.accountId(me.body);
+        if (account.isEmpty())
+            throw new Exception("Hubspace account not found");
+        storeSecret("hubspace_account", account);
+        return account;
+    }
+    /** All light metadevices on the account, as Google Home tab
+     *  rows (kind=light, brand=Hubspace) with per-device function
+     *  instances + current state where the API reports it. */
+    List<JSONObject> hubspaceFetchLights() throws Exception {
+        Map<String, String> h = new HashMap<>();
+        h.put("Authorization", "Bearer " + hubspaceBearer());
+        HttpRes res = http("GET", HubspaceProtocol
+                .metadevicesUrl(hubspaceAccount()), null, h);
+        if (res.code >= 400)
+            throw new Exception("Hubspace didn't answer (HTTP "
+                    + res.code + ")");
+        List<JSONObject> out = new ArrayList<>();
+        JSONArray all = new JSONArray(res.body);
+        for (int i = 0; i < all.length(); i++) {
+            JSONObject m = all.optJSONObject(i);
+            if (m == null) continue;
+            if (!"metadevice.device".equals(m.optString("typeId")))
+                continue;
+            JSONObject desc = m.optJSONObject("description");
+            JSONObject dev = desc == null ? null
+                    : desc.optJSONObject("device");
+            String deviceClass = dev == null ? ""
+                    : dev.optString("deviceClass");
+            if (!"light".equals(deviceClass)) continue;
+            String child = m.optString("id");
+            if (child.isEmpty()) continue;
+            JSONObject o = new JSONObject();
+            o.put("kind", "light");
+            o.put("brand", "Hubspace");
+            String name = m.optString("friendlyName");
+            o.put("name", name.isEmpty()
+                    ? "EcoSmart bulb" : name);
+            String maker = dev.optString("manufacturerName");
+            String model = dev.optString("model");
+            o.put("model", model.isEmpty() ? "EcoSmart" : model);
+            o.put("detail", (maker.isEmpty() ? "EcoSmart" : maker)
+                    + " • Hubspace cloud");
+            o.put("ip", "");
+            o.put("sku", model);
+            o.put("deviceId", child);
+            o.put("brightness", 100);
+            // Per-device function instances (never hard-coded:
+            // power may be instance "light-power", etc.).
+            JSONObject inst = new JSONObject();
+            JSONArray fns = desc.optJSONArray("functions");
+            if (fns != null)
+                for (int j = 0; j < fns.length(); j++) {
+                    JSONObject fn = fns.optJSONObject(j);
+                    if (fn == null) continue;
+                    String fc = fn.optString("functionClass");
+                    if (fc.equals("power")
+                            || fc.equals("brightness")
+                            || fc.equals("color-rgb")
+                            || fc.equals("color-temperature")
+                            || fc.equals("color-mode"))
+                        inst.put(fc, fn.optString(
+                                "functionInstance"));
+                }
+            o.put("hubspace", inst);
+            // Current state when expansions=state carried it.
+            JSONObject state = m.optJSONObject("state");
+            JSONArray values = state == null ? null
+                    : state.optJSONArray("values");
+            if (values != null)
+                for (int j = 0; j < values.length(); j++) {
+                    JSONObject v = values.optJSONObject(j);
+                    if (v == null) continue;
+                    if ("power".equals(v.optString("functionClass")))
+                        o.put("on", "on".equals(
+                                v.optString("value")));
+                    if ("brightness".equals(
+                            v.optString("functionClass")))
+                        o.put("brightness", Math.max(1,
+                                v.optInt("value", 100)));
+                }
+            out.add(o);
+        }
+        Collections.sort(out, (a, b) -> a.optString("name")
+                .compareToIgnoreCase(b.optString("name")));
+        return out;
+    }
+    void hubspaceSend(JSONObject r, String action, int v1, int v2,
+                      int v3) throws Exception {
+        JSONObject inst = r.optJSONObject("hubspace");
+        String modeInst = inst != null && inst.has("color-mode")
+                ? inst.optString("color-mode") : null;
+        String payload = HubspaceProtocol.actionPayload(
+                r.optString("deviceId"), action, v1, v2, v3,
+                System.currentTimeMillis(),
+                inst == null ? "" : inst.optString("power"),
+                inst == null ? "" : inst.optString("brightness"),
+                inst == null ? "" : inst.optString("color-rgb"),
+                inst == null ? ""
+                        : inst.optString("color-temperature"),
+                modeInst);
+        Map<String, String> h = new HashMap<>();
+        h.put("Authorization", "Bearer " + hubspaceBearer());
+        HttpRes res = http("PUT", HubspaceProtocol.stateUrl(
+                hubspaceAccount(), r.optString("deviceId")),
+                payload, h);
+        if (res.code >= 400)
+            throw new Exception("Hubspace rejected it (HTTP "
+                    + res.code + ")");
+    }
+    SmartLightProtocol.State hubspaceFetchState(JSONObject r)
+            throws Exception {
+        SmartLightProtocol.State st = new SmartLightProtocol.State();
+        if (!hubspaceSignedIn()) return st;
+        Map<String, String> h = new HashMap<>();
+        h.put("Authorization", "Bearer " + hubspaceBearer());
+        HttpRes res = http("GET", HubspaceProtocol.stateUrl(
+                hubspaceAccount(), r.optString("deviceId")),
+                null, h);
+        if (res.code >= 400) return st;
+        JSONArray values = new JSONObject(res.body)
+                .optJSONArray("values");
+        if (values == null) return st;
+        for (int i = 0; i < values.length(); i++) {
+            JSONObject v = values.optJSONObject(i);
+            if (v == null) continue;
+            String fc = v.optString("functionClass");
+            if (fc.equals("power")) {
+                st.known = true;
+                st.on = "on".equals(v.optString("value"));
+            } else if (fc.equals("brightness")) {
+                st.brightness = Math.max(1,
+                        v.optInt("value", 100));
+            } else if (fc.equals("color-temperature")) {
+                st.kelvin = v.optInt("value", 0);
+            }
+        }
+        return st;
     }
     void openGoogleHomeApp() {
         // v7.30: manifest <queries> declares the Google Home
@@ -3502,6 +3988,18 @@ public class MainActivity extends Activity {
             bulbThreads.add(goveeT); goveeT.start();
             Thread tuyaT = new Thread(() -> discoverTuya(found));
             bulbThreads.add(tuyaT); tuyaT.start();
+            // v7.32: EcoSmart/Hubspace bulbs never answer locally
+            // (Afero is cloud-only), so a scan also refreshes the
+            // signed-in Hubspace account's bulbs into the list.
+            if (hubspaceSignedIn()) {
+                Thread hubT = new Thread(() -> {
+                    try {
+                        for (JSONObject o : hubspaceFetchLights())
+                            mergeHubspaceLight(found, o);
+                    } catch (Exception ignored) {}
+                });
+                bulbThreads.add(hubT); hubT.start();
+            }
             for (Thread t : bulbThreads) {
                 try { t.join(6000); } catch (Exception ignored) {}
             }
@@ -4490,6 +4988,7 @@ public class MainActivity extends Activity {
         // Updates from GitHub releases (UpdateProtocol.REPO_SLUG).
         LinearLayout updates = settingCard(l, "UPDATES");
         updates.addView(text("Current version: " + currentVersionName(), 17, INK, false));
+        updates.addView(text("What's new in 7.32: EcoSmart / Hubspace bulbs. GameRoom-style EcoSmart bulbs connected through Hubspace (Home Depot / Afero) have no local protocol at all -- Afero is device -> hub -> cloud by design, so no Wi-Fi scan can ever find or control them locally. The Google Home tab now has an EcoSmart / Hubspace sign-in: use your Hubspace email + password once (never stored; only an encrypted refresh token stays on the phone) and your bulbs appear under Lights & bulbs by their real names with On/Off, Dim/Bright and Warm/Daylight/colour presets, plus Add to Smart lights for the full pad/rooms/widgets and real On/Off state from Hubspace. A Wi-Fi scan also refreshes them. Database unchanged: 9,751 remotes / 1,896 brands / 306,591 button codes.", 14, SUB, false), lp(-1, -2, 10));
         updates.addView(text("What's new in 7.31: Google Home bulbs. The Google Home tab now hunts game-room light bulbs every local way they announce themselves -- WiZ, Yeelight, LIFX and Govee LAN broadcast, Tuya/Smart Life discovery beacons (UDP 6666/6667), plus Matter, HomeKit, Hue Bridge and Xiaomi miio over mDNS -- and groups them under Lights & bulbs with On/Off, Dim/Bright and Warm/Daylight/colour presets right in the tab, plus Add to Smart lights for the full pad/rooms/widgets. WiZ/Yeelight/LIFX/Govee need no account (Yeelight: LAN Control on). Tuya bulbs are found with no sign-in but local control needs their 16-character local key pasted once (Tuya IoT Platform project; stored encrypted on-phone, never exported) -- no key, Google Home still controls them. Matter/HomeKit bulbs are shown honestly as visible-but-commissioning-needed. Tuya is also a Smart lights brand now. Database unchanged: 9,751 remotes / 1,896 brands / 306,591 button codes.", 14, SUB, false), lp(-1, -2, 10));
         updates.addView(text("What's new in 7.30: Google Home polish. The home-screen entry is now its own Google Home icon with the name beside it. Inside, devices are grouped by what they are -- TVs & streamers, Speakers, Speaker groups, Smart displays, Matter -- each with its own icon. TVs (like a 2K TV set) get a TV layout: big Play/Pause, What's on, volume/mute/stop, and Open TV remote (or Add as Smart TV for the full D-pad/inputs/apps remote); speakers get volume first and big. Fixed Open Google Home app falsely saying it isn't installed: Android 11+ package visibility hid the installed app, now declared in the manifest with launch fallbacks. Database unchanged: 9,751 remotes / 1,896 brands / 306,591 button codes.", 14, SUB, false), lp(-1, -2, 10));
         updates.addView(text("What's new in 7.28: diagnostics-first Hauser/Smart Tech round. The test wizard now always shows the effective IR output (Sending via: Built-in IR blaster / USB dongle / none, setting + carrier ranges) and the last send (protocol, address/command, carrier actually transmitted, pattern length, OK/failed) so 'sent but ignored' splits from 'never transmitted'. New Blaster self-test button (wizard, wizard end, Settings > IR output) sends a known-good Samsung TV Power code -- if a Samsung toggles or another phone's camera sees the LED flash, the blaster works and the code set is wrong. Smart Tech/Hauser tries reordered: CX-616 Kogan-type first, then Nevir, Vestel RC5, OK RC5, Schneider, Manta, Hyundai, then carrier variants of the top sets (NEC tries at 36/40kHz, RC5 tries at 38kHz -- full button sets, carrier honored everywhere incl. widgets). Smart Tech 18 sets, Hauser 98. Database: 9,751 remotes / 1,896 brands / 306,591 button codes. Share diagnostics now includes the effective-output line and last send.", 14, SUB, false), lp(-1, -2, 10));
@@ -6642,6 +7141,7 @@ public class MainActivity extends Activity {
                 break; }
             case "Razer Chroma": razerSend(r, action, v1, v2, v3, bri); break;
             case "Tuya": tuyaSend(r, action, v1, v2, v3, bri); break;
+            case "Hubspace": hubspaceSend(r, action, v1, v2, v3); break;
             default: throw new Exception("unknown brand");
         }
     }
@@ -6822,6 +7322,7 @@ public class MainActivity extends Activity {
                 st.on = dps[0] == 1;
                 if (dps[1] >= 0) st.brightness = dps[1];
                 return st; }
+            case "Hubspace": return hubspaceFetchState(r);
             default: return new SmartLightProtocol.State(); // Razer has no state readback
         }
     }

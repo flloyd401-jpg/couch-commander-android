@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.tookus.irremote" android:versionCode="74" android:versionName="7.31">
+    package="com.tookus.irremote" android:versionCode="75" android:versionName="7.32">
     <uses-sdk android:minSdkVersion="19" android:targetSdkVersion="34"/>
     <uses-permission android:name="android.permission.TRANSMIT_IR"/>
     <uses-permission android:name="android.permission.INTERNET"/>
@@ -17,6 +17,7 @@
          looks uninstalled even when it is on the phone. -->
     <queries>
         <package android:name="com.google.android.apps.chromecast.app"/>
+        <package android:name="io.afero.partner.hubspace"/>
         <intent>
             <action android:name="android.intent.action.MAIN"/>
             <category android:name="android.intent.category.LAUNCHER"/>
