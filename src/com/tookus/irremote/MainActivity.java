@@ -2721,7 +2721,7 @@ public class MainActivity extends Activity {
                     .getPackageInfo(getPackageName(), 0).versionName;
             if (v != null && !v.isEmpty()) return v;
         } catch (Exception ignored) {}
-        return "7.1";
+        return "7.2";
     }
     String lastCheckedText() {
         long at = prefs.getLong("update_last_checked", 0);
@@ -2755,7 +2755,7 @@ public class MainActivity extends Activity {
         final AlertDialog[] progress = new AlertDialog[1];
         if (manual && !activityGone()) {
             progress[0] = themedDialog().setTitle("Check for updates")
-                    .setMessage("Asking GitHub for the latest release\u2026")
+                    .setMessage("Asking GitHub for the latest releases\u2026")
                     .setNegativeButton("Cancel", null).create();
             progress[0].setOnShowListener(d -> {
                 styleOledDialog(progress[0]);
@@ -2764,12 +2764,12 @@ public class MainActivity extends Activity {
             progress[0].show();
         }
         bg(() -> {
-            JSONObject release = null;
+            JSONArray releases = null;
             String error = null;
             HttpURLConnection conn = null;
             try {
                 conn = (HttpURLConnection) new URL(
-                        UpdateProtocol.LATEST_RELEASE_URL).openConnection();
+                        UpdateProtocol.RELEASES_URL).openConnection();
                 Compat.enableTls12(conn); // TLS 1.2 on API 19
                 conn.setConnectTimeout(10000);
                 conn.setReadTimeout(15000);
@@ -2798,7 +2798,7 @@ public class MainActivity extends Activity {
                         if (bos.size() > 1024 * 1024) break; // sanity cap
                     }
                     in.close();
-                    release = new JSONObject(
+                    releases = new JSONArray(
                             new String(bos.toByteArray(), StandardCharsets.UTF_8));
                 }
             } catch (Exception e) {
@@ -2807,7 +2807,7 @@ public class MainActivity extends Activity {
             } finally {
                 if (conn != null) conn.disconnect();
             }
-            final JSONObject rel = release;
+            final JSONArray rels = releases;
             final String err = error;
             onUi(() -> {
                 updateCheckRunning = false;
@@ -2823,16 +2823,38 @@ public class MainActivity extends Activity {
                             Toast.LENGTH_LONG).show();
                     return; // auto-check failures are silent
                 }
+                // Latest + previous stable release (drafts and
+                // prereleases skipped, like the old /latest call).
+                int count = rels == null ? 0 : rels.length();
+                boolean[] draft = new boolean[count];
+                boolean[] prerelease = new boolean[count];
+                for (int i = 0; i < count; i++) {
+                    JSONObject r = rels.optJSONObject(i);
+                    draft[i] = r == null || r.optBoolean("draft", false);
+                    prerelease[i] = r != null
+                            && r.optBoolean("prerelease", false);
+                }
+                int[] picked = UpdateProtocol
+                        .selectReleaseIndexes(draft, prerelease);
+                if (picked[0] < 0) {
+                    if (manual) Toast.makeText(this,
+                            "No update release found on GitHub yet \u2014 "
+                            + "nothing to install.",
+                            Toast.LENGTH_LONG).show();
+                    return; // auto stays quiet
+                }
+                JSONObject rel = rels.optJSONObject(picked[0]);
+                JSONObject prev = picked[1] >= 0
+                        ? rels.optJSONObject(picked[1]) : null;
                 String tag = rel.optString("tag_name", "");
                 String latest = UpdateProtocol.normalizeVersion(tag);
                 if (!UpdateProtocol.isNewer(tag, currentVersionName())) {
-                    if (manual) Toast.makeText(this,
-                            "You're up to date \u2014 Couch Commander "
-                            + currentVersionName() + " is the latest version.",
-                            Toast.LENGTH_LONG).show();
-                    return; // auto: quiet when up to date
+                    // Manual check: show what's in the current/latest
+                    // release and the one before it. Auto: quiet.
+                    if (manual) showUpToDate(rel, prev, latest);
+                    return;
                 }
-                showUpdateAvailable(rel, latest);
+                showUpdateAvailable(rel, prev, latest);
             });
         });
     }
@@ -2845,7 +2867,8 @@ public class MainActivity extends Activity {
                     ? "Checking\u2026" : "Check for updates");
         }
     }
-    void showUpdateAvailable(final JSONObject rel, final String latest) {
+    void showUpdateAvailable(final JSONObject rel, final JSONObject prev,
+            final String latest) {
         if (activityGone()) return;
         final String htmlUrl = safeGithubUrl(rel.optString("html_url", ""));
         JSONArray assets = rel.optJSONArray("assets");
@@ -2860,14 +2883,13 @@ public class MainActivity extends Activity {
                 : apkAsset.optString("browser_download_url", "");
         final long apkSize = apkAsset == null ? 0
                 : apkAsset.optLong("size", 0);
-        String notes = UpdateProtocol.truncateNotes(
-                rel.optString("body", ""), 700);
-        String msg = "You're on " + currentVersionName()
-                + ". Version " + latest + " is available."
-                + (notes.isEmpty() ? "" : "\n\n" + notes);
+        String intro = "You're on " + currentVersionName()
+                + ". Version " + latest + " is available \u2014 "
+                + "update now?";
         AlertDialog.Builder b = themedDialog()
                 .setTitle("Update available \u2014 v" + latest)
-                .setMessage(msg)
+                .setView(releaseNotesView(intro, rel, prev,
+                        "What's new in v" + latest))
                 .setNegativeButton("Later", null);
         if (apkAsset != null && apkUrl.startsWith("https://")) {
             b.setPositiveButton("Download & install",
@@ -2887,6 +2909,96 @@ public class MainActivity extends Activity {
             if (neutral != null) neutral.setTextColor(SUB);
         });
         dialog.show();
+    }
+    /** Manual check with nothing newer: current/latest release notes
+     *  on top, previous release underneath, same scrollable layout. */
+    void showUpToDate(final JSONObject rel, final JSONObject prev,
+            final String latest) {
+        if (activityGone()) return;
+        final String htmlUrl = safeGithubUrl(rel.optString("html_url", ""));
+        String intro = UpdateProtocol.compareVersions(
+                        currentVersionName(), latest) > 0
+                ? "You're on " + currentVersionName()
+                        + ", newer than the latest published release (v"
+                        + latest + ")."
+                : "You're up to date \u2014 Couch Commander "
+                        + currentVersionName() + " is the latest version.";
+        AlertDialog dialog = themedDialog()
+                .setTitle("Up to date \u2014 v" + latest)
+                .setView(releaseNotesView(intro, rel, prev,
+                        "What's in v" + latest))
+                .setPositiveButton("OK", null)
+                .setNeutralButton("View release",
+                        (d, w) -> openBrowser(htmlUrl))
+                .create();
+        dialog.setOnShowListener(d -> {
+            styleOledDialog(dialog);
+            styleDialogButtons(dialog, false);
+            Button neutral = dialog.getButton(DialogInterface.BUTTON_NEUTRAL);
+            if (neutral != null) neutral.setTextColor(SUB);
+        });
+        dialog.show();
+    }
+    /** Scrollable dialog body: intro, latest release heading + its
+     *  formatted notes, then the previous release's heading + notes
+     *  underneath (when GitHub returned one). */
+    View releaseNotesView(String intro, JSONObject rel, JSONObject prev,
+            String latestHeading) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(22), dp(8), dp(22), dp(4));
+        box.addView(text(intro, 15, INK, false));
+        addReleaseSection(box, latestHeading, rel, 16);
+        if (prev != null) {
+            String prevVersion = UpdateProtocol.normalizeVersion(
+                    prev.optString("tag_name", ""));
+            addReleaseSection(box,
+                    "Previous release \u2014 v" + prevVersion, prev, 22);
+        }
+        ScrollView sv = new ScrollView(this);
+        sv.setFillViewport(false);
+        int maxH = (int) (getResources().getDisplayMetrics().heightPixels
+                * 0.58f);
+        sv.setLayoutParams(new LinearLayout.LayoutParams(-1,
+                Math.min(dp(460), maxH)));
+        sv.addView(box);
+        return sv;
+    }
+    void addReleaseSection(LinearLayout box, String heading,
+            JSONObject rel, int topMargin) {
+        box.addView(text(heading, 16, accentInk(), true),
+                lp(-1, -2, topMargin));
+        String name = rel.optString("name", "").trim();
+        String version = UpdateProtocol.normalizeVersion(
+                rel.optString("tag_name", ""));
+        String date = releaseDateText(rel.optString("published_at", ""));
+        String sub = "";
+        if (!name.isEmpty() && !name.contains(version)) sub = name;
+        if (!date.isEmpty())
+            sub = sub.isEmpty() ? date : sub + " \u2022 " + date;
+        if (!sub.isEmpty())
+            box.addView(text(sub, 13, SUB, false), lp(-1, -2, 2));
+        String notes = UpdateProtocol.formatReleaseNotes(
+                rel.optString("body", ""), 6000);
+        if (notes.isEmpty()) notes = "No release notes were published "
+                + "for this version.";
+        TextView body = text(notes, 14, INK, false);
+        body.setLineSpacing(0, 1.15f);
+        body.setTextIsSelectable(true);
+        box.addView(body, lp(-1, -2, 6));
+    }
+    /** "2026-12-23T..." -> locale date, "" when unparseable. */
+    String releaseDateText(String publishedAt) {
+        if (publishedAt == null || publishedAt.length() < 10) return "";
+        try {
+            java.text.SimpleDateFormat in =
+                    new java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US);
+            Date d = in.parse(publishedAt.substring(0, 10));
+            return d == null ? "" : android.text.format.DateFormat
+                    .getDateFormat(this).format(d);
+        } catch (Exception e) {
+            return "";
+        }
     }
     String safeGithubUrl(String url) {
         return url != null && url.startsWith("https://github.com/")

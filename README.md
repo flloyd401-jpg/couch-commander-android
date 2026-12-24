@@ -4,16 +4,6 @@ Universal IR remote for HONOR Magic8 Pro (any Android phone with an IR blaster).
 UI modeled on HONOR Smart Remote / MagicOS (light theme, #256FFF accent, device
 grid, brand search, test-key wizard) with original code and artwork.
 
-## Screenshots
-
-| Home (OLED) | Rooms | Room controls | Roku pad |
-|---|---|---|---|
-| ![Home](screenshots/01-home-oled.png) | ![Rooms](screenshots/02-home-rooms.png) | ![Room controls](screenshots/03-room-expanded-controls.png) | ![Roku pad](screenshots/04-roku-pad.png) |
-| **Streaming** | **Light control** | **Light segments** | **Themes & scenes** |
-| ![Streaming](screenshots/05-streaming.png) | ![Light control](screenshots/06-light-control.png) | ![Segments](screenshots/07-light-segments.png) | ![Themes](screenshots/08-themes-scenes.png) |
-| **Add Smart TV** | **Settings** | **Widget 4x2** | **Widget config** |
-| ![Add Smart TV](screenshots/09-add-smart-tv-discovery.png) | ![Settings](screenshots/10-settings.png) | ![Widget](screenshots/11-widget-4x2.png) | ![Widget config](screenshots/12-widget-config.png) |
-
 ## Install
 1. Copy `tookus-ir-remote.apk` to the phone and tap it.
 2. Allow "install unknown apps" for your file manager/browser when prompted.
@@ -357,3 +347,20 @@ Tablet: content width capped at 680dp and centered (home + widget
 config), so Galaxy Tab-class screens don't stretch cards edge to edge.
 Verified: lint NewApi clean at minSdk 19, dex contains no
 java.util.function/invokedynamic, all 14 unit suites pass.
+
+## Update prompt shows two releases (v7.2)
+The update check now fetches the latest **two** GitHub releases in one
+call (`GET /repos/flloyd401-jpg/couch-commander-android/releases?per_page=2`;
+drafts/prereleases are skipped, as the old `/releases/latest` call did).
+When an update is available the prompt is scrollable and shows
+**What's new in vX** (the newest release's notes, Markdown formatted to
+readable plain text — headings/bold/links stripped to text, list items
+as bullets) with the **Previous release — vY** and its notes underneath,
+then asks: **Download & install / Later / View release**. A manual
+**Check for updates** when already up to date shows the same scrollable
+dialog with the current/latest release's notes on top and the previous
+release underneath (**OK / View release**). The automatic ~40s-after-
+launch check still stays quiet when up to date or offline. Formatting +
+latest/previous selection live in UpdateProtocol.java
+(`formatReleaseNotes`, `selectReleaseIndexes`), tests
+tools/TestUpdate.java.

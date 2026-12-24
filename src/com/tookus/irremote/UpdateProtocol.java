@@ -12,6 +12,14 @@ public final class UpdateProtocol {
     public static final String REPO_SLUG = "flloyd401-jpg/couch-commander-android";
     public static final String LATEST_RELEASE_URL =
             "https://api.github.com/repos/" + REPO_SLUG + "/releases/latest";
+    /** Latest two releases in one call, so the update prompt can show
+     *  what's new in the newest release and, underneath it, the
+     *  previous release's notes too. Drafts/prereleases in the list
+     *  are filtered out by selectReleaseIndexes (the /latest endpoint
+     *  skipped those, and the prompt keeps that behavior). */
+    public static final String RELEASES_URL =
+            "https://api.github.com/repos/" + REPO_SLUG
+                    + "/releases?per_page=2";
     public static final String RELEASES_PAGE_URL =
             "https://github.com/" + REPO_SLUG + "/releases";
     /** Auto-check delay after launch: late enough to never fight the
@@ -115,6 +123,50 @@ public final class UpdateProtocol {
         int cut = s.lastIndexOf(' ', maxChars);
         if (cut < maxChars / 2) cut = maxChars;
         return s.substring(0, cut).trim() + "\u2026";
+    }
+
+    /** Indexes {latest, previous} of the first two stable (non-draft,
+     *  non-prerelease) releases in API order (newest first), or -1
+     *  where there is none. Null-safe. */
+    public static int[] selectReleaseIndexes(boolean[] draft,
+            boolean[] prerelease) {
+        int[] picked = {-1, -1};
+        if (draft == null || prerelease == null) return picked;
+        int n = Math.min(draft.length, prerelease.length);
+        for (int i = 0; i < n; i++) {
+            if (draft[i] || prerelease[i]) continue;
+            if (picked[0] < 0) picked[0] = i;
+            else { picked[1] = i; break; }
+        }
+        return picked;
+    }
+
+    /** GitHub release body (Markdown) -> plain readable text for the
+     *  scrollable update dialog: heading markers, bold/italic/code
+     *  ticks, links and images stripped to their text, list markers
+     *  become bullets, rules/blockquotes dropped, blank-line runs
+     *  collapsed. Long bodies are cut at a word boundary (the dialog
+     *  scrolls, so the cap is generous). */
+    public static String formatReleaseNotes(String body, int maxChars) {
+        if (body == null) return "";
+        String[] lines = body.replace("\r\n", "\n")
+                .replace('\r', '\n').split("\n", -1);
+        StringBuilder out = new StringBuilder();
+        for (String raw : lines) {
+            String line = raw.trim();
+            if (line.matches("([-*_])\\1{2,}")) continue; // --- rule
+            line = line.replaceFirst("^#{1,6}\\s+", "");    // ## Heading
+            line = line.replaceFirst("^>\\s?", "");          // > quote
+            line = line.replaceFirst("^[-*+]\\s+", "\u2022 "); // - item
+            line = line.replaceAll("!\\[([^\\]]*)\\]\\([^)]*\\)", "$1");
+            line = line.replaceAll("\\[([^\\]]+)\\]\\([^)]*\\)", "$1");
+            line = line.replaceAll("\\*\\*([^*]+)\\*\\*", "$1");
+            line = line.replaceAll("__([^_]+)__", "$1");
+            line = line.replaceAll("\\*([^*]+)\\*", "$1");
+            line = line.replace("`", "");
+            out.append(line).append('\n');
+        }
+        return truncateNotes(out.toString(), maxChars);
     }
 
     /** Safe local file name for a downloaded update APK. */

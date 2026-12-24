@@ -47,6 +47,41 @@ public class TestUpdate {
             .equals("couch-commander-7.2.apk"));
         check("apk file name sanitized",
             !UpdateProtocol.apkFileName("../../etc").contains("/"));
+        check("releases url two", UpdateProtocol.RELEASES_URL.equals(
+            "https://api.github.com/repos/flloyd401-jpg/couch-commander-android/releases?per_page=2"));
+        int[] both=UpdateProtocol.selectReleaseIndexes(
+            new boolean[]{false,false}, new boolean[]{false,false});
+        check("select latest+previous", both[0]==0 && both[1]==1);
+        int[] one=UpdateProtocol.selectReleaseIndexes(
+            new boolean[]{false}, new boolean[]{false});
+        check("select single no previous", one[0]==0 && one[1]==-1);
+        int[] skipPre=UpdateProtocol.selectReleaseIndexes(
+            new boolean[]{false,false}, new boolean[]{true,false});
+        check("select skips prerelease", skipPre[0]==1 && skipPre[1]==-1);
+        int[] skipDraft=UpdateProtocol.selectReleaseIndexes(
+            new boolean[]{true,false}, new boolean[]{false,false});
+        check("select skips draft", skipDraft[0]==1 && skipDraft[1]==-1);
+        int[] none=UpdateProtocol.selectReleaseIndexes(
+            new boolean[]{}, new boolean[]{});
+        check("select empty", none[0]==-1 && none[1]==-1);
+        check("select null", UpdateProtocol.selectReleaseIndexes(null,null)[0]==-1);
+        String md="# Couch Commander v7.2\n\n## What's new\n"
+            + "- **Update prompt** shows [notes](https://example.com) now\n"
+            + "* Previous release underneath\n\n---\n"
+            + "> quoted line\nUse `Check for updates`.";
+        String fmt=UpdateProtocol.formatReleaseNotes(md,6000);
+        check("format strips heading markers", fmt.startsWith("Couch Commander v7.2")
+            && fmt.contains("What's new") && !fmt.contains("#"));
+        check("format bullets+bold+link", fmt.contains("\u2022 Update prompt shows notes now")
+            && fmt.contains("\u2022 Previous release underneath")
+            && !fmt.contains("**") && !fmt.contains("example.com"));
+        check("format drops rule, unquotes, unticks",
+            !fmt.contains("---") && fmt.contains("quoted line")
+            && fmt.contains("Use Check for updates.") && !fmt.contains("`"));
+        check("format null/empty", UpdateProtocol.formatReleaseNotes(null,6000).equals("")
+            && UpdateProtocol.formatReleaseNotes("  \n\n ",6000).equals(""));
+        String longFmt=UpdateProtocol.formatReleaseNotes("word ".repeat(300),100);
+        check("format truncates long", longFmt.length()<=101 && longFmt.endsWith("\u2026"));
         System.out.println(fails==0?"ALL PASS":fails+" FAILURES");
         if(fails>0) System.exit(1);
     }
