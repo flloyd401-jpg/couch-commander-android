@@ -3376,8 +3376,7 @@ public class MainActivity extends Activity {
         // Updates from GitHub releases (UpdateProtocol.REPO_SLUG).
         LinearLayout updates = settingCard(l, "UPDATES");
         updates.addView(text("Current version: " + currentVersionName(), 17, INK, false));
-        updates.addView(text("What's new in 7.22: Hauser Android TV round two. The first 11 code sets didn't answer on a tester's Android 13 Hauser, so Hauser now walks 39 candidate IR sets, CVTE/MStar chassis codes first (the boards most white-label Android TVs are built on), then Xiaomi, Grundig/Philips Android, Thomson, Changhong, Konka and more. Many Android 13 TVs use a Bluetooth voice remote and only listen for IR power -- if none answer, use Smart TVs > Android/Google TV: discovery now also checks the Android TV remote service, and the setup screen walks through enabling network debugging. "
-                + "Circular Roku-style D-pad from 7.21 is included.",
+        updates.addView(text("What's new in 7.23: Hauser round three. None of the 39 sets answered, so Hauser now walks 88 candidate sets: byte-swapped and brute-force NEC headers (BF00, F700, F708, Rockchip FF00 and more), power-key variants, and every other plausible OEM platform (Bush 08D7, LG, Samsung, Panasonic, Roku, Fire TV, Akai, Vestel variants, BBK/Supra/Akira). The test wizard now tests Vol- first (visible on screen; a Power toggle on an already-on TV can look like nothing happened), warns if no IR blaster is detected, and no longer advances when a send fails.",
                 13, SUB, false), lp(-1, -2, 4));
         updates.addView(text("New versions are published as GitHub releases ("
                 + UpdateProtocol.REPO_SLUG + "). Downloading an update "
@@ -3499,7 +3498,7 @@ public class MainActivity extends Activity {
                     .getPackageInfo(getPackageName(), 0).versionName;
             if (v != null && !v.isEmpty()) return v;
         } catch (Exception ignored) {}
-        return "7.22";
+        return "7.23";
     }
     String lastCheckedText() {
         long at = prefs.getLong("update_last_checked", 0);
@@ -4713,7 +4712,7 @@ public class MainActivity extends Activity {
         if (type.equals("AC")) return new String[]{"Power", "Temp+", "Temp-", "Mode", "Fan Speed"};
         if (type.equals("Fan")) return new String[]{"Power", "Speed", "Oscillate", "Timer"};
         if (type.equals("Light")) return new String[]{"Power", "Vol+", "Vol-"};
-        return new String[]{"Power", "Vol+", "Vol-", "Mute", "Input"};
+        return new String[]{"Vol-", "Vol+", "Power", "Mute", "Input"}; // v7.23: Vol first -- visible OSD, Power toggle on an already-on Android TV can look like no response
     }
     void startWizard(String type, List<JSONObject> candidates, int index) {
         List<JSONObject> testable = new ArrayList<>();
@@ -4746,6 +4745,8 @@ public class MainActivity extends Activity {
         l.addView(header("Test remote", () -> showBrandSearch(type)));
         l.addView(text(remote.optString("brand") + "  •  " + remote.optString("model"), 15, SUB, false), lp(-1, -2, 6));
         l.addView(text("Code set " + (st.candidate + 1) + " of " + cands.size(), 14, accentInk(), true), lp(-1, -2, 4));
+        if (!hasIr() && findDongle() == null)
+            l.addView(text("No IR blaster detected on this phone -- sends will fail. Plug in a USB-C IR dongle or check Settings > IR output.", 14, RED, true), lp(-1, -2, 8));
         LinearLayout chips = row();
         for (int i = 0; i < steps.length; i++) {
             TextView c = text(steps[i], 13, i == st.step ? onAccent() : (i < st.step ? GREEN : SUB), i == st.step);
@@ -4775,7 +4776,7 @@ public class MainActivity extends Activity {
         l.addView(card, lp(-1, -2, 20));
         if (!st.sent) {
             Button send = btn("Send " + fn, BLUE, onAccent(), 99); send.setTextSize(20);
-            send.setOnClickListener(v -> { send(remote, fn); wizardHistory.push(st); showWizardStep(type, cands, logic, logic.onSend(st)); });
+            send.setOnClickListener(v -> { if (!send(remote, fn)) { toast("IR send failed -- check blaster / Settings > IR output"); return; } wizardHistory.push(st); showWizardStep(type, cands, logic, logic.onSend(st)); });
             l.addView(send, lp(-1, dp(64), 14));
         } else {
             LinearLayout yn = row();
@@ -4789,7 +4790,7 @@ public class MainActivity extends Activity {
             yn.addView(yes); yn.addView(no);
             l.addView(yn, lp(-1, -2, 22));
             Button again = btn("Send again", CHIP, INK, 99);
-            again.setOnClickListener(v -> send(remote, fn));
+            again.setOnClickListener(v -> { if (!send(remote, fn)) toast("IR send failed -- check blaster / Settings > IR output"); });
             l.addView(again, lp(-1, dp(54), 14));
         }
         if (st.candidate + 1 < cands.size()) {

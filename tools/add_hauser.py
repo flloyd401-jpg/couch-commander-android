@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Add Hauser TV candidate code sets to assets/irdb.json.gz (v7.22).
+"""Add Hauser TV candidate code sets to assets/irdb.json.gz (v7.23).
 
 Hauser is a white-label TV brand (sold e.g. in Azerbaijan as 32" Android
 smart TVs, "German brand" marketing). No Hauser entry exists in
@@ -54,6 +54,39 @@ CANDIDATES = [
     ("Telefunken", "Telefunken D40F294R4CW", "Hauser TV - try 32 (Vestel-type)"),
     ("Vestel", "Unknown_TV 0,-1", "Hauser TV - try 33 (Vestel RC5)"),
     ("SEG", "E6900-X020A (2,-1)", "Hauser TV - try 34 (SEG-type)"),
+    # v7.23: none of 39 answered. Every other plausible OEM platform,
+    # incl. Bush NEC 08/D7 (same wire code as Nikai/Akai CZDZ handsets),
+    # LG/Samsung/Panasonic (white-label sets sometimes borrow these),
+    # Roku/Fire TV NECext, Vestel-family RC5 variants, Russian-market
+    # brands (BBK/Supra/Akira -- Hauser sells in Azerbaijan).
+    ("Bush", "BUSH TV VL32HDLED", "Hauser TV - Bush NEC 08D7"),
+    ("LG", "LG 32LF650V", "Hauser TV - LG-type"),
+    ("Samsung", "Samsung BN59-01081A", "Hauser TV - Samsung-type"),
+    ("Panasonic", "Panasonic TX 42AS650E", "Hauser TV - Panasonic-type"),
+    ("Vizio", "Vizio V405-H19", "Hauser TV - Vizio-type"),
+    ("Onn", "Onn Roku TV", "Hauser TV - Roku-type"),
+    ("Amazon", "FireTV Omni Series 4K", "Hauser TV - Fire TV-type"),
+    ("Akai", "SmartTV", "Hauser TV - Akai SmartTV"),
+    ("Akai", "AKAI TV", "Hauser TV - Akai-type"),
+    ("Bush", "BUSH TV DLED32287HDCNTDFVP", "Hauser TV - Bush Vestel"),
+    ("Denver", "Denver LED-3271", "Hauser TV - Denver-type"),
+    ("Manta", "Manta", "Hauser TV - Manta-type"),
+    ("Manta", "Manta TV 2", "Hauser TV - Manta 2"),
+    ("Kogan", "Kogan KALED50XU9210STB", "Hauser TV - Kogan-type"),
+    ("Hitachi", "Hitachi 49141", "Hauser TV - Hitachi Vestel"),
+    ("Hitachi", "Hitachi CLE-1031", "Hauser TV - Hitachi NEC"),
+    ("JVC", "JVC LT-49HW97U", "Hauser TV - JVC Vestel"),
+    ("JVC", "JVC RMT-JR01", "Hauser TV - JVC-type"),
+    ("Philips", "Philips 32PFL4208T", "Hauser TV - Philips RC6 alt"),
+    ("Philips", "Philips TV 14PV172 08", "Hauser TV - Philips RC5"),
+    ("Grundig", "GRUNDIG", "Hauser TV - Grundig RC5"),
+    ("AKIRA", "LCT-TV", "Hauser TV - Akira-type"),
+    ("BBK", "BBK TV LEM-1071", "Hauser TV - BBK-type"),
+    ("Supra", "Supra STV LC32T880WL 1", "Hauser TV - Supra-type"),
+    ("Sencor", "Sencor 25801", "Hauser TV - Sencor-type"),
+    ("TCL", "TCL Roku TV", "Hauser TV - TCL Roku"),
+    ("Hisense", "Hisense 55U6K", "Hauser TV - Hisense NEC4"),
+    ("Thomson", "24FS4246C", "Hauser TV - Thomson alt"),
 ]
 
 
@@ -98,6 +131,32 @@ SYNTH = [
           dict(IR1, Power=0xd7)),
     synth("Hauser TV - CVTE factory 8890", (0x88, 0x90), IRFAC),
     synth("Hauser TV - CVTE IR2 0707", (0x07, 0x07), IR2),
+    # v7.23 brute headers: byte-swapped forms (ini header written the
+    # other way round on some chassis), Rockchip FF00, and the most
+    # common NECext customer codes in the TV database, all carrying
+    # the CVTE IR1 keymap. Plus power-key variants on the top headers
+    # in case the header was right but the keymap was not.
+    synth("Hauser TV - header BF00 swapped", (0xbf, 0x00), IR1),
+    synth("Hauser TV - header F700 swapped", (0xf7, 0x00), dict(IR1, Power=0x0c)),
+    synth("Hauser TV - header F708 swapped", (0xf7, 0x08), dict(IR1, Power=0xd7)),
+    synth("Hauser TV - header 9088 swapped", (0x90, 0x88), IRFAC),
+    synth("Hauser TV - Rockchip FF00", (0xff, 0x00), IR1),
+    synth("Hauser TV - header 00FF", (0x00, 0xff), IR1),
+    synth("Hauser TV - header FE01", (0xfe, 0x01), IR1),
+    synth("Hauser TV - header 01FE", (0x01, 0xfe), IR1),
+    synth("Hauser TV - header FD02", (0xfd, 0x02), IR1),
+    synth("Hauser TV - header 007F", (0x00, 0x7f), IR1),
+    synth("Hauser TV - header 7F80", (0x7f, 0x80), IR1),
+    synth("Hauser TV - header FB04", (0xfb, 0x04), IR1),
+    synth("Hauser TV - header DF20", (0xdf, 0x20), IR1),
+    synth("Hauser TV - header 4040", (0x40, 0x40), IR1),
+    synth("Hauser TV - header 00DF", (0x00, 0xdf), IR1),
+    synth("Hauser TV - header 00FB", (0x00, 0xfb), IR1),
+    synth("Hauser TV - header FB00", (0xfb, 0x00), IR1),
+    synth("Hauser TV - 00BF power 0C", (0x00, 0xbf), dict(IR1, Power=0x0c)),
+    synth("Hauser TV - 00BF power D7", (0x00, 0xbf), dict(IR1, Power=0xd7)),
+    synth("Hauser TV - 00F7 power 00", (0x00, 0xf7), IR1),
+    synth("Hauser TV - 08F7 power 0C", (0x08, 0xf7), dict(IR1, Power=0x0c)),
 ]
 
 with gzip.open(PATH, "rt", encoding="utf-8") as f:
@@ -114,6 +173,12 @@ for brand, model, label in CANDIDATES:
     assert any("power" in b.lower() or b == "OFF" for b in row["buttons"]), label
     added.append(row)
 added = SYNTH + added
+_seen = set(); _dedup = []
+for _r in added:
+    _sig = json.dumps(_r["buttons"], sort_keys=True)
+    if _sig in _seen: continue
+    _seen.add(_sig); _dedup.append(_r)
+added = _dedup
 for i, row in enumerate(added, 1):
     suffix = row["model"].split("(", 1)[-1].rstrip(")") if "(" in row["model"] else row["model"].split("- ", 1)[-1]
     row["model"] = f"Hauser TV - try {i} ({suffix})"
