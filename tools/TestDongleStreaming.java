@@ -292,6 +292,56 @@ public class TestDongleStreaming {
             check("subnet excludes self/network/broadcast",
                     !hosts.contains("192.168.1.50") && !hosts.contains("192.168.1.0")
                     && !hosts.contains("192.168.1.255") && hosts.contains("192.168.1.1"));
+            // mDNS parse: Cast PTR+TXT fn=/md= -> real name + model
+            {
+                java.io.ByteArrayOutputStream mpkt = new java.io.ByteArrayOutputStream();
+                java.util.function.Consumer<String> name = n -> {
+                    for (String lab : n.split("\\.")) {
+                        byte[] b = lab.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                        mpkt.write(b.length); mpkt.write(b, 0, b.length);
+                    }
+                    mpkt.write(0);
+                };
+                java.util.function.IntConsumer u16 = v -> {
+                    mpkt.write((v >>> 8) & 0xFF); mpkt.write(v & 0xFF);
+                };
+                u16.accept(0); u16.accept(0x8400); u16.accept(0);
+                u16.accept(2); u16.accept(0); u16.accept(0);
+                // PTR _googlecast._tcp.local -> Bedroom TV-abc12345._googlecast...
+                name.accept("_googlecast._tcp.local");
+                u16.accept(12); u16.accept(1); u16.accept(0); u16.accept(120);
+                java.io.ByteArrayOutputStream rd = new java.io.ByteArrayOutputStream();
+                for (String lab : "Bedroom TV-abc12345._googlecast._tcp.local".split("\\.")) {
+                    byte[] b = lab.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                    rd.write(b.length); rd.write(b, 0, b.length);
+                }
+                rd.write(0);
+                u16.accept(rd.size()); mpkt.write(rd.toByteArray(), 0, rd.size());
+                // TXT on the instance with fn/md
+                name.accept("Bedroom TV-abc12345._googlecast._tcp.local");
+                u16.accept(16); u16.accept(1); u16.accept(0); u16.accept(120);
+                java.io.ByteArrayOutputStream txt = new java.io.ByteArrayOutputStream();
+                for (String kv : new String[]{"fn=Bedroom TV",
+                        "md=Chromecast with Google TV", "id=abc"}) {
+                    byte[] b = kv.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                    txt.write(b.length); txt.write(b, 0, b.length);
+                }
+                u16.accept(txt.size()); mpkt.write(txt.toByteArray(), 0, txt.size());
+                byte[] data = mpkt.toByteArray();
+                String[] hit = StreamingProtocol.parseMdnsTv(data, data.length);
+                check("mdns cast name+model", hit != null
+                        && hit[0].equals("Bedroom TV (Chromecast with Google TV)")
+                        && hit[1].equals("androidtv") && hit[2].equals("Bedroom TV"));
+                check("mdns label brand fallback",
+                        StreamingProtocol.tvDisplayLabel("", "Sony BRAVIA XR", "Android TV")
+                                .equals("Sony BRAVIA XR"));
+                check("mdns label generic fallback",
+                        StreamingProtocol.tvDisplayLabel("Android TV", "", "Android TV")
+                                .equals("Android TV"));
+                check("mdns clean instance",
+                        StreamingProtocol.cleanInstanceName("Living_Room-0123abcd")
+                                .equals("Living Room"));
+            }
             check("subnet bad ip empty", StreamingProtocol.subnetHosts("nope").isEmpty()
                     && StreamingProtocol.subnetHosts("999.1.1.1").isEmpty());
         }

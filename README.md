@@ -425,3 +425,14 @@ no-reply wakes -- so a stale "On" can never send PowerOff to a TV
 that is already off. WoL goes to both Wi-Fi and ethernet MACs; wake
 adds ECP Power toggle for Hisense sets that ignore PowerOn in Ready.
 Settings > Power state check can share the full diagnostics log.
+
+## Real device names in discovery (v7.10)
+
+"Found on your Wi-Fi" now names devices the way they name themselves:
+Chromecast / Google TV shows its Cast friendly name and model
+("Bedroom TV (Chromecast with Google TV)") from the mDNS TXT record
+(fn=/md=, parsed properly with DNS compression, plus a TXT follow-up
+query and Cast setup info on :8008 as backup). Android TV, Fire TV and
+Roku instance names, SSDP friendlyName + brand/model (LG/Samsung), and
+model-name fallbacks cover the rest -- generic platform labels only
+when a device truly won't identify itself.

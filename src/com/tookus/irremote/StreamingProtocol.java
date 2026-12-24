@@ -420,6 +420,163 @@ public final class StreamingProtocol {
         out.write(0); out.write(1);       // QCLASS IN
         return out.toByteArray();
     }
+    /** mDNS query for a specific record type (PTR=12, SRV=33, TXT=16). */
+    public static byte[] mdnsQuery(String service, int qtype) {
+        byte[] q = mdnsQuery(service);
+        q[q.length - 4] = (byte) (qtype >>> 8);
+        q[q.length - 3] = (byte) qtype;
+        // QU bit: ask for a unicast reply so TXT answers come back to us.
+        q[q.length - 2] = (byte) 0x80;
+        return q;
+    }
+    // Read a (possibly compressed) DNS name; returns {name, nextOffset}.
+    private static Object[] dnsName(byte[] d, int len, int off) {
+        StringBuilder name = new StringBuilder();
+        int next = -1, jumps = 0;
+        while (off >= 0 && off < len && jumps < 20) {
+            int l = d[off] & 0xFF;
+            if (l == 0) { if (next < 0) next = off + 1; break; }
+            if ((l & 0xC0) == 0xC0) {
+                if (off + 1 >= len) break;
+                if (next < 0) next = off + 2;
+                off = ((l & 0x3F) << 8) | (d[off + 1] & 0xFF);
+                jumps++;
+                continue;
+            }
+            if (off + 1 + l > len) break;
+            if (name.length() > 0) name.append('.');
+            name.append(new String(d, off + 1, l, StandardCharsets.UTF_8));
+            off += 1 + l;
+        }
+        return new Object[]{name.toString(), next < 0 ? len : next};
+    }
+    private static int u16(byte[] d, int off) {
+        return off + 1 < d.length ? ((d[off] & 0xFF) << 8) | (d[off + 1] & 0xFF) : 0;
+    }
+    /** Clean an mDNS instance label into a display name: unescape,
+     *  drop a trailing -<hex id> suffix Chromecasts append. */
+    public static String cleanInstanceName(String inst) {
+        if (inst == null) return "";
+        String n = inst.replace("\\032", " ").replace("\\.", ".")
+                .replace('_', ' ').trim();
+        n = n.replaceAll("(?i)-[0-9a-f]{8,}$", "").trim();
+        return n;
+    }
+    private static boolean genericTvName(String n) {
+        String low = n.toLowerCase(java.util.Locale.US);
+        return low.isEmpty() || low.equals("android tv") || low.equals("google tv")
+                || low.equals("chromecast") || low.equals("fire tv")
+                || low.equals("roku tv") || low.equals("tv")
+                || low.startsWith("androidtv") || low.startsWith("googlecast");
+    }
+    /** Display label from name/model/platform, e.g.
+     *  "Bedroom TV (Chromecast with Google TV)", "58\" Hisense Roku TV",
+     *  falling back to brand/model, then the generic platform label. */
+    public static String tvDisplayLabel(String name, String model,
+                                        String generic) {
+        String n = name == null ? "" : name.trim();
+        String m = model == null ? "" : model.trim();
+        if (!genericTvName(n)) {
+            if (!m.isEmpty() && !n.toLowerCase(java.util.Locale.US)
+                    .contains(m.toLowerCase(java.util.Locale.US))
+                    && !m.toLowerCase(java.util.Locale.US)
+                    .contains(n.toLowerCase(java.util.Locale.US)))
+                return n + " (" + m + ")";
+            return n;
+        }
+        if (!m.isEmpty()) return m;
+        if (!n.isEmpty()) return n;
+        return generic;
+    }
+    /**
+     * Parse an mDNS response properly (PTR/SRV/TXT with compression) and
+     * pull the device's real name: Cast TXT fn= (friendly name) + md=
+     * (model), Android TV / Fire TV instance names. Returns
+     * {label, platformKey, name, model, instanceFqdn} or null.
+     */
+    public static String[] parseMdnsTv(byte[] d, int len) {
+        if (d == null || len < 12) return null;
+        int qd = u16(d, 4), total = u16(d, 6) + u16(d, 8) + u16(d, 10);
+        int off = 12;
+        for (int i = 0; i < qd && off < len; i++) {
+            off = (Integer) dnsName(d, len, off)[1] + 4;
+        }
+        String service = "", instance = "", fn = "", md = "";
+        for (int i = 0; i < total && off + 10 <= len; i++) {
+            Object[] nm = dnsName(d, len, off);
+            String recName = (String) nm[0];
+            off = (Integer) nm[1];
+            if (off + 10 > len) break;
+            int type = u16(d, off), rdlen = u16(d, off + 8);
+            int rdata = off + 10;
+            if (rdata + rdlen > len) break;
+            String lowName = recName.toLowerCase(java.util.Locale.US);
+            for (String svc : new String[]{"_googlecast._tcp",
+                    "_androidtvremote2._tcp", "_androidtvremote._tcp",
+                    "_amzn-wplay._tcp", "_roku._tcp"}) {
+                if (lowName.contains(svc)) {
+                    service = svc;
+                    int idx = lowName.indexOf("." + svc);
+                    if (idx > 0 && instance.isEmpty())
+                        instance = recName.substring(0, idx);
+                }
+            }
+            if (type == 12) { // PTR -> instance FQDN
+                String target = (String) dnsName(d, len, rdata)[0];
+                String lt = target.toLowerCase(java.util.Locale.US);
+                for (String svc : new String[]{"_googlecast._tcp",
+                        "_androidtvremote2._tcp", "_androidtvremote._tcp",
+                        "_amzn-wplay._tcp", "_roku._tcp"}) {
+                    int idx = lt.indexOf("." + svc);
+                    if (idx > 0) {
+                        service = svc;
+                        if (instance.isEmpty())
+                            instance = target.substring(0, idx);
+                    }
+                }
+                if (instance.isEmpty() && !target.isEmpty())
+                    instance = target;
+            } else if (type == 16) { // TXT key=value strings
+                int p = rdata, end = rdata + rdlen;
+                while (p < end) {
+                    int l = d[p] & 0xFF;
+                    if (p + 1 + l > end) break;
+                    String kv = new String(d, p + 1, l, StandardCharsets.UTF_8);
+                    int eq = kv.indexOf('=');
+                    if (eq > 0) {
+                        String k = kv.substring(0, eq).toLowerCase(java.util.Locale.US);
+                        String v = kv.substring(eq + 1).trim();
+                        if (k.equals("fn") && fn.isEmpty()) fn = v;
+                        else if ((k.equals("md") || k.equals("model"))
+                                && md.isEmpty()) md = v;
+                        else if (k.equals("n") && fn.isEmpty()
+                                && v.length() > 2) fn = v;
+                    }
+                    p += 1 + l;
+                }
+            }
+            off = rdata + rdlen;
+        }
+        if (service.isEmpty()) return null;
+        String platform, generic;
+        if (service.contains("amzn")) { platform = "firetv"; generic = "Fire TV"; }
+        else if (service.contains("roku")) { platform = "roku"; generic = "Roku TV"; }
+        else if (service.contains("googlecast")) {
+            platform = "androidtv"; generic = "Chromecast / Google TV";
+        } else { platform = "androidtv"; generic = "Android TV"; }
+        String instName = cleanInstanceName(instance);
+        String name = !fn.isEmpty() ? fn : instName;
+        String label = tvDisplayLabel(name, md, generic);
+        // Keep the platform recognisable when only a bare name came back.
+        if (label.equals(name) && genericTvName(md)
+                && !label.toLowerCase(java.util.Locale.US)
+                        .contains(generic.split(" ")[0].toLowerCase(java.util.Locale.US))
+                && service.contains("googlecast"))
+            label = name + " (Chromecast)";
+        String fqdn = instance.isEmpty() ? ""
+                : instance + "." + service + ".local";
+        return new String[]{label, platform, name, md, fqdn};
+    }
     /** Guess platform from an mDNS response's printable content.
      *  Returns {label, platformKey} or null. */
     public static String[] tvPlatformForMdns(String text) {

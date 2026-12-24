@@ -9019,14 +9019,25 @@ tintSeek(temp, BLUE, BLUE);
                     String resp = new String(p.getData(), 0, p.getLength(), StandardCharsets.UTF_8);
                     String ip = p.getAddress().getHostAddress();
                     String low = resp.toLowerCase(Locale.US);
-                    if (low.contains("roku")) mergeTv(found, ip, "Roku TV", "roku");
-                    else if (low.contains("samsung")) mergeTv(found, ip, "Samsung TV", "samsung");
-                    else if (low.contains("webos") || low.contains("lge"))
-                        mergeTv(found, ip, "LG TV", "lg");
-                    else if (low.contains("fire tv") || low.contains("amazon"))
-                        mergeTv(found, ip, "Fire TV", "firetv");
-                    else if (low.contains("android") || low.contains("google"))
-                        mergeTv(found, ip, "Android TV", "androidtv");
+                    String plat = low.contains("roku") ? "roku"
+                            : low.contains("samsung") ? "samsung"
+                            : (low.contains("webos") || low.contains("lge")) ? "lg"
+                            : (low.contains("fire tv") || low.contains("amazon")) ? "firetv"
+                            : (low.contains("android") || low.contains("google")) ? "androidtv"
+                            : null;
+                    if (plat != null) {
+                        String generic = "roku".equals(plat) ? "Roku TV"
+                                : "samsung".equals(plat) ? "Samsung TV"
+                                : "lg".equals(plat) ? "LG TV"
+                                : "firetv".equals(plat) ? "Fire TV" : "Android TV";
+                        mergeTv(found, ip, generic, plat);
+                        // Description XML carries friendlyName + model.
+                        String loc = ssdpLocation(resp);
+                        if (!loc.isEmpty()) {
+                            String label = upnpLabel(loc, generic);
+                            if (!label.isEmpty()) mergeTv(found, ip, label, plat);
+                        }
+                    }
                 } catch (Exception timeout) { }
             }
         } catch (Exception ignored) { }
@@ -9034,12 +9045,13 @@ tintSeek(temp, BLUE, BLUE);
     void discoverMdns(Map<String, String[]> found) {
         String[] services = {"_amzn-wplay._tcp.local", "_androidtvremote2._tcp.local",
                 "_googlecast._tcp.local", "_roku._tcp.local"};
+        java.util.Set<String> txtAsked = new java.util.HashSet<>();
         try (DatagramSocket sock = new DatagramSocket()) {
             sock.setBroadcast(true); sock.setSoTimeout(400);
             InetAddress group = InetAddress.getByName("224.0.0.251");
-            long deadline = System.currentTimeMillis() + 4000;
+            long deadline = System.currentTimeMillis() + 4500;
             int sends = 0;
-            byte[] buf = new byte[4096];
+            byte[] buf = new byte[8192];
             while (System.currentTimeMillis() < deadline) {
                 if (sends < 2) {
                     for (String svc : services) {
@@ -9051,14 +9063,29 @@ tintSeek(temp, BLUE, BLUE);
                 try {
                     DatagramPacket p = new DatagramPacket(buf, buf.length);
                     sock.receive(p);
-                    // Service/instance names ride in the packet (possibly
-                    // compressed); printable scan is enough to classify,
-                    // and the source address is the TV.
-                    String text = new String(p.getData(), 0, p.getLength(),
-                            StandardCharsets.ISO_8859_1);
-                    String[] guess = StreamingProtocol.tvPlatformForMdns(text);
-                    if (guess != null)
-                        mergeTv(found, p.getAddress().getHostAddress(), guess[0], guess[1]);
+                    // Proper DNS parse: Cast TXT fn=/md= gives the real
+                    // device name + model; instance names cover the rest.
+                    String[] hit = StreamingProtocol.parseMdnsTv(
+                            p.getData(), p.getLength());
+                    if (hit == null) {
+                        String text = new String(p.getData(), 0, p.getLength(),
+                                StandardCharsets.ISO_8859_1);
+                        String[] guess = StreamingProtocol.tvPlatformForMdns(text);
+                        if (guess != null)
+                            mergeTv(found, p.getAddress().getHostAddress(),
+                                    guess[0], guess[1]);
+                        continue;
+                    }
+                    mergeTv(found, p.getAddress().getHostAddress(), hit[0], hit[1]);
+                    // PTR-only answer (no friendly name yet): ask for the
+                    // instance's TXT record so fn=/md= can name it.
+                    if (hit[2].isEmpty() && !hit[4].isEmpty()
+                            && txtAsked.add(hit[4])) {
+                        for (int qt : new int[]{16, 33}) {
+                            byte[] q = StreamingProtocol.mdnsQuery(hit[4], qt);
+                            sock.send(new DatagramPacket(q, q.length, group, 5353));
+                        }
+                    }
                 } catch (Exception timeout) { }
             }
         } catch (Exception ignored) { }
@@ -9084,7 +9111,10 @@ tintSeek(temp, BLUE, BLUE);
             if (body.contains("device-info") || body.toLowerCase(Locale.US).contains("roku")) {
                 String name = xmlTag(body, "user-device-name");
                 if (name.isEmpty()) name = xmlTag(body, "friendly-device-name");
-                mergeTv(found, ip, name.isEmpty() ? "Roku TV" : "Roku TV (" + name + ")", "roku");
+                String model = xmlTag(body, "model-name");
+                mergeTv(found, ip, name.isEmpty()
+                        ? StreamingProtocol.tvDisplayLabel("", model, "Roku TV")
+                        : "Roku TV (" + name + ")", "roku");
                 return;
             }
         }
@@ -9094,7 +9124,9 @@ tintSeek(temp, BLUE, BLUE);
             String low = body.toLowerCase(Locale.US);
             if (low.contains("samsung") || low.contains("tizen") || body.contains("\"device\"")) {
                 String name = jsonStringField(body, "name");
-                mergeTv(found, ip, name.isEmpty() ? "Samsung TV"
+                String model = jsonStringField(body, "modelName");
+                mergeTv(found, ip, name.isEmpty()
+                        ? StreamingProtocol.tvDisplayLabel("", model, "Samsung TV")
                         : "Samsung TV (" + name + ")", "samsung");
                 return;
             }
@@ -9107,6 +9139,14 @@ tintSeek(temp, BLUE, BLUE);
                 return;
             }
         }
+        // Chromecast / Google TV Cast info: real name + model.
+        if (portOpen(ip, 8008, 250)) {
+            String label = castLabel(ip);
+            if (!label.isEmpty()) {
+                mergeTv(found, ip, label, "androidtv");
+                // Still note ADB below if open (merge keeps longer label).
+            }
+        }
         // ADB: Fire TV / Android TV with ADB debugging on. Platform is a
         // guess -- prefer what the user already picked for this TV.
         if (portOpen(ip, 5555, 250)) {
@@ -9114,6 +9154,28 @@ tintSeek(temp, BLUE, BLUE);
             mergeTv(found, ip, fire ? "Fire TV (ADB)" : "Android / Fire TV (ADB)",
                     fire ? "firetv" : "androidtv");
         }
+    }
+    /** Chromecast/Google TV name+model via Cast setup info, then the
+     *  UPnP device description. "" if neither answers. */
+    String castLabel(String ip) {
+        String body = httpProbe(ip, 8008,
+                "/setup/eureka_info?options=detail", 800);
+        if (!body.isEmpty()) {
+            String name = jsonStringField(body, "name");
+            String model = jsonStringField(body, "model_name");
+            if (model.isEmpty()) model = jsonStringField(body, "modelName");
+            String maker = jsonStringField(body, "manufacturer");
+            if (!model.isEmpty() && !maker.isEmpty()
+                    && !model.toLowerCase(Locale.US)
+                            .contains(maker.toLowerCase(Locale.US)))
+                model = maker + " " + model;
+            if (!name.isEmpty() || !model.isEmpty())
+                return StreamingProtocol.tvDisplayLabel(name, model,
+                        "Chromecast / Google TV");
+        }
+        String label = upnpLabel("http://" + ip + ":8008/ssdp/device-desc.xml",
+                "Chromecast / Google TV");
+        return label.equals("Chromecast / Google TV") ? "" : label;
     }
     String xmlTag(String body, String tag) {
         java.util.regex.Matcher m = java.util.regex.Pattern
@@ -9124,6 +9186,29 @@ tintSeek(temp, BLUE, BLUE);
         java.util.regex.Matcher m = java.util.regex.Pattern
                 .compile("\"" + field + "\"\\s*:\\s*\"([^\"]+)\"").matcher(body);
         return m.find() ? m.group(1).trim() : "";
+    }
+    String ssdpLocation(String resp) {
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("(?im)^LOCATION:\\s*(\\S+)").matcher(resp);
+        return m.find() ? m.group(1).trim() : "";
+    }
+    /** Friendly name / brand+model from a UPnP description URL. */
+    String upnpLabel(String url, String generic) {
+        try {
+            java.net.URL u = new java.net.URL(url);
+            int port = u.getPort() > 0 ? u.getPort() : 80;
+            String path = u.getPath().isEmpty() ? "/" : u.getPath();
+            String body = httpProbe(u.getHost(), port, path, 900);
+            if (body.isEmpty()) return "";
+            String name = xmlTag(body, "friendlyName");
+            String model = xmlTag(body, "modelName");
+            String maker = xmlTag(body, "manufacturer");
+            if (!model.isEmpty() && !maker.isEmpty()
+                    && !model.toLowerCase(Locale.US)
+                            .contains(maker.toLowerCase(Locale.US)))
+                model = maker + " " + model;
+            return StreamingProtocol.tvDisplayLabel(name, model, generic);
+        } catch (Exception e) { return ""; }
     }
     /** Short-timeout HTTP GET returning a body snippet ("" on failure). */
     String httpProbe(String ip, int port, String path, int timeoutMs) {
