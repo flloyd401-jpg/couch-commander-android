@@ -3038,6 +3038,8 @@ public class MainActivity extends Activity {
         t.setBackground(round(bg, 99));
         t.setPadding(dp(10), dp(4), dp(10), dp(4));
         t.setSingleLine(true);
+        t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        t.setMaxWidth(dp(132));
         return t;
     }
     /** Four-colour Google accent bar (blue/red/yellow/green). */
@@ -3061,6 +3063,7 @@ public class MainActivity extends Activity {
         if (cat.equals("speaker") || cat.equals("group"))
             return GH_GREEN;
         if (cat.equals("display")) return 0xFF9334E6; // purple
+        if (cat.equals("humidifier")) return 0xFF039BE5; // water blue
         return SUB;
     }
     void showGoogleHome() {
@@ -3292,7 +3295,7 @@ public class MainActivity extends Activity {
         // v7.34 Google Home mix: tinted circular icon + status pill.
         LinearLayout head = row();
         head.setGravity(Gravity.CENTER_VERTICAL);
-        String iconKind = "humidifier".equals(cat) ? "fan" : tv ? "tv" : "display".equals(cat) ? "tv"
+        String iconKind = "humidifier".equals(cat) ? "drop" : tv ? "tv" : "display".equals(cat) ? "tv"
                 : "matter".equals(cat) || "light".equals(cat)
                 ? "light" : "speaker";
         int catColor = ghCategoryColor(cat);
@@ -3307,15 +3310,21 @@ public class MainActivity extends Activity {
         LinearLayout headText = new LinearLayout(this);
         headText.setOrientation(LinearLayout.VERTICAL);
         headText.setPadding(dp(14), 0, 0, 0);
-        headText.addView(fitTitle(d.optString("name", "Device"),
-                17, INK));
+        String ghName = d.optString("name").trim();
+        if (ghName.isEmpty()) ghName = "humidifier".equals(cat)
+                ? "Midea Humidifier" : "Device";
+        headText.addView(fitTitle(ghName, 17, INK));
         StringBuilder meta = new StringBuilder(tv
                 ? "TV" : d.optString("detail"));
         if (!d.optString("model").isEmpty())
             meta.append(" • ").append(d.optString("model"));
         if (!d.optString("ip").isEmpty())
             meta.append(" • ").append(d.optString("ip"));
-        headText.addView(text(meta.toString(), 13, SUB, false));
+        TextView metaView = text(meta.toString(), 13, SUB, false);
+        metaView.setSingleLine(true);
+        metaView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        headText.addView(metaView);
+        headText.setMinimumWidth(dp(120));
         headText.setLayoutParams(new LinearLayout.LayoutParams(
                 0, -2, 1));
         head.addView(headText);
@@ -3339,8 +3348,17 @@ public class MainActivity extends Activity {
             pillBg = blend(0xFFF9AB00, CARD,
                     darkMode ? 0.25f : 0.15f);
             pillFg = darkMode ? 0xFFFDD663 : 0xFFB06000;
+        } else if ("humidifier".equals(cat)) {
+            // Short route pill only -- the full detail already sits
+            // in the meta line under the name. Putting the long
+            // detail here squeezed the name column to ~zero width
+            // and the meta text wrapped into a huge blank card
+            // (Justin Dec 24, 2026, Midea humidifier screenshot).
+            pillLabel = "midea".equals(kind) ? "Midea LAN" : "Wi-Fi";
+            pillBg = TINT; pillFg = accentInk();
         } else {
             pillLabel = d.optString("detail", "Wi-Fi");
+            if (pillLabel.length() > 18) pillLabel = "Wi-Fi";
             pillBg = CHIP; pillFg = SUB;
         }
         if (!pillLabel.isEmpty()) head.addView(
@@ -5781,7 +5799,7 @@ public class MainActivity extends Activity {
         // Updates from GitHub releases (UpdateProtocol.REPO_SLUG).
         LinearLayout updates = settingCard(l, "UPDATES");
         updates.addView(text("Current version: " + currentVersionName(), 17, INK, false));
-        updates.addView(text("What's new in 7.48:\n\u2022 Fixed crash on opening after a fresh install.\n\u2022 Code database now loads only when you search for a brand.", 14, SUB, false), lp(-1, -2, 10));
+        updates.addView(text("What's new in 7.49:\n\u2022 Fixed the huge blank humidifier card in Google Home.\n\u2022 Your Midea humidifier now shows its name, model and IP properly.", 14, SUB, false), lp(-1, -2, 10));
         updates.addView(text("New versions are published as GitHub releases ("
                 + UpdateProtocol.REPO_SLUG + "). Downloading an update "
                 + "installs it over this copy — your devices and settings stay.",
@@ -5933,7 +5951,7 @@ public class MainActivity extends Activity {
                     .getPackageInfo(getPackageName(), 0).versionName;
             if (v != null && !v.isEmpty()) return v;
         } catch (Exception ignored) {}
-        return "7.48";
+        return "7.49";
     }
     int currentVersionCode() {
         try {

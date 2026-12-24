@@ -1,6 +1,6 @@
 # Couch Commander - Universal Remote
 
-Latest: v7.48 -- fixed crash on opening after a fresh install: the 22,501-remote code database (61 MB JSON) is no longer parsed whole at startup; a small index loads lazily in the background when brand search opens and single remotes are read on demand for the test wizard. Includes v7.47 PackageInstaller-session update installs, v7.45 smart humidifiers/dehumidifiers and v7.44 every remote category. 22,501 built-in IR remotes / 3,009 brands / 489,463 button codes. Runs on Android 4.4+.
+Latest: v7.49 -- fixed the huge blank humidifier card in Google Home: the long Midea detail pill squeezed the name column to zero width and the meta text wrapped into a giant empty card; the pill is now short ("Midea LAN"), the name/meta always show, and pills are width-capped app-wide in that section. Includes v7.48 lazy code-database index, v7.47 PackageInstaller-session update installs, v7.45 smart humidifiers/dehumidifiers and v7.44 every remote category. 22,501 built-in IR remotes / 3,009 brands / 489,463 button codes. Runs on Android 4.4+.
 
 Universal IR remote for HONOR Magic8 Pro (any Android phone with an IR blaster).
 UI modeled on HONOR Smart Remote / MagicOS (light theme, #256FFF accent, device
