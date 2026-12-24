@@ -332,6 +332,9 @@ public class MainActivity extends Activity {
     // Last probe result per member key, shown in Settings > Power
     // state check so a grey/stale card is diagnosable, not a mystery.
     final Map<String, String> powerProbeDebug = new java.util.concurrent.ConcurrentHashMap<>();
+    // Last aggressive-wake stage log per smart id/ip, shown in
+    // Settings > Power state check (v7.8 Bedroom Roku diagnosis).
+    final Map<String, String> wakeDebug = new java.util.concurrent.ConcurrentHashMap<>();
     volatile long powerProbeAt = 0;
     final List<PowerBinding> powerBindings = new ArrayList<>();
     final java.util.concurrent.ExecutorService powerProbePool =
@@ -3274,6 +3277,36 @@ public class MainActivity extends Activity {
             ui.postDelayed(() -> rebuildKeepingScroll(this::showSettings), 2500);
         });
         powerCard.addView(powerRefresh, lp(-1, -2, 14));
+        // Wake test (v7.8): run the aggressive wake sequence on demand
+        // and show every stage, so a TV that won't wake from another
+        // room is diagnosable instead of a mystery.
+        for (JSONObject r : saved) {
+            JSONObject sm = "Smart TV".equals(r.optString("type"))
+                    ? r.optJSONObject("smart") : linkedSmart(r);
+            if (sm == null || sm.optString("ip").isEmpty()) continue;
+            Button wakeTest = btn("Wake test: " + r.optString("name"),
+                    CHIP, INK, 99);
+            wakeTest.setMinHeight(dp(52));
+            wakeTest.setOnClickListener(v -> {
+                toast("Wake test: " + r.optString("name") + "…");
+                bg(() -> {
+                    boolean ok = wakeTvAggressive(sm);
+                    onUi(() -> {
+                        toast(ok ? r.optString("name") + " woke up"
+                                : r.optString("name")
+                                        + " didn't confirm — log below");
+                        refreshPowerStates(false);
+                        rebuildKeepingScroll(this::showSettings);
+                    });
+                });
+            });
+            powerCard.addView(wakeTest, lp(-1, -2, 10));
+            String wl = wakeDebug.get(sm.optString("id") + "@"
+                    + sm.optString("ip"));
+            if (wl != null)
+                powerCard.addView(text("Wake log — " + r.optString("name")
+                        + ":\n" + wl, 12, SUB, false), lp(-1, -2, 6));
+        }
         LinearLayout about = settingCard(l, "ABOUT");
         about.addView(text("Couch Commander - Universal Remote "
                 + currentVersionName(), 17, INK, false));
@@ -3293,7 +3326,7 @@ public class MainActivity extends Activity {
                     .getPackageInfo(getPackageName(), 0).versionName;
             if (v != null && !v.isEmpty()) return v;
         } catch (Exception ignored) {}
-        return "7.3";
+        return "7.8";
     }
     String lastCheckedText() {
         long at = prefs.getLong("update_last_checked", 0);
@@ -8135,50 +8168,266 @@ tintSeek(temp, BLUE, BLUE);
             }
             return;
         }
-        // Wake: magic packet first (only path for LG), then platform key.
-        if (plan.equals("wol+on")) {
-            byte[] pkt = SmartTvProtocol.wolPacket(mac);
-            udpSend("255.255.255.255", 9, pkt);
+        // Wake: aggressive sequence (v7.8). A single WoL burst + one
+        // PowerOn keypress was NOT waking Justin's Bedroom Hisense
+        // Roku (Fast TV start confirmed ON): likely stale IP, MAC
+        // never persisted into the link, or the TV needing repeated
+        // nudges while its network stack comes up. Rediscover, burst
+        // WoL repeatedly, ECP PowerOn/Home/launch, probe 15s, and
+        // only claim success when the network confirms PowerOn --
+        // otherwise throw so linkedPower falls back to IR.
+        if (!wakeTvAggressive(smart))
+            throw new Exception("TV didn't confirm wake in 15s — see "
+                    + "Settings > Power state check > wake log");
+    }
+
+    /** Stage log sink for wake: diagnostics map + milestone toasts. */
+    void wakeLog(JSONObject smart, List<String> log, String stage) {
+        log.add(stage);
+        wakeDebug.put(smart.optString("id") + "@" + smart.optString("ip"),
+                String.join("\n", log));
+    }
+
+    /** Repeated magic packets: global + subnet broadcast + unicast,
+     *  ports 9 and 7 (some TV NICs only listen on one). */
+    void wolBurst(JSONObject smart, List<String> log, String when) {
+        String mac = smart.optString("mac"), ip = smart.optString("ip");
+        byte[] pkt = SmartTvProtocol.wolPacket(mac);
+        if (pkt == null) {
+            wakeLog(smart, log, when + " WoL skipped: no MAC saved "
+                    + "(open the TV pad once while it's on to learn it)");
+            return;
+        }
+        WifiManager.MulticastLock lock = multicastLock();
+        int sent = 0;
+        try {
+            List<String> targets = new ArrayList<>();
+            targets.add("255.255.255.255");
             String own = localIpv4();
             if (!own.isEmpty())
-                udpSend(own.substring(0, own.lastIndexOf('.')) + ".255", 9, pkt);
-            udpSend(ip, 9, pkt);
-            Thread.sleep(1500);
+                targets.add(own.substring(0, own.lastIndexOf('.')) + ".255");
+            if (!ip.isEmpty()) targets.add(ip);
+            for (int round = 0; round < 3; round++) {
+                for (String t : targets)
+                    for (int port : new int[]{9, 7})
+                        try { udpSend(t, port, pkt); sent++; }
+                        catch (Exception ignored) {}
+                if (round < 2) Thread.sleep(350);
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (lock != null) try { lock.release(); } catch (Exception ignored) {}
         }
-        switch (platform) {
-            case "roku":
-                try { smartTvKeyBlocking(smart, "poweron"); }
-                catch (Exception e) {
-                    if (!plan.equals("wol+on")) throw e;
+        wakeLog(smart, log, when + " WoL x" + sent + " to broadcast/subnet/"
+                + ip + " ports 9+7, MAC " + mac);
+    }
+
+    /** Fast POST (1.5s connect) for ECP wake keys -- the normal http()
+     *  6s timeout made a sleeping TV stall the whole wake. */
+    int httpFastPost(String url) throws Exception {
+        HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+        Compat.enableTls12(conn);
+        conn.setRequestMethod("POST");
+        conn.setConnectTimeout(1500); conn.setReadTimeout(2000);
+        conn.setDoOutput(true);
+        try (OutputStream os = conn.getOutputStream()) { os.write(new byte[0]); }
+        int code = conn.getResponseCode();
+        conn.disconnect();
+        return code;
+    }
+
+    void rokuEcp(JSONObject smart, List<String> log, String what, String url) {
+        try {
+            int code = httpFastPost(url);
+            wakeLog(smart, log, "ECP " + what + " -> HTTP " + code
+                    + (code >= 400 ? " (rejected: check Control by mobile "
+                            + "apps = Permissive on the TV)" : ""));
+        } catch (Exception e) {
+            wakeLog(smart, log, "ECP " + what + " -> no answer (" + e + ")");
+        }
+    }
+
+    /** One quick state probe for wake confirmation. 1 on, 0 off/standby,
+     *  null no reply. Also refreshes MAC/serial from Roku device-info. */
+    Integer probeSmartOn(JSONObject smart) {
+        String platform = smart.optString("platform"), ip = smart.optString("ip");
+        if (ip.isEmpty()) return null;
+        try {
+            switch (platform) {
+                case "roku": {
+                    HttpRes res = httpFast("GET",
+                            "http://" + ip + ":8060/query/device-info");
+                    if (res.code != 200) return null;
+                    String mac = xmlTag(res.body, "wifi-mac");
+                    if (mac.isEmpty()) mac = xmlTag(res.body, "ethernet-mac");
+                    try {
+                        if (!mac.isEmpty()) smart.put("mac", mac);
+                        String serial = xmlTag(res.body, "serial-number");
+                        if (!serial.isEmpty()) smart.put("serial", serial);
+                        String nm = xmlTag(res.body, "user-device-name");
+                        if (!nm.isEmpty()) smart.put("tvName", nm);
+                    } catch (Exception ignored) {}
+                    String pm = xmlTag(res.body, "power-mode");
+                    if (pm.isEmpty()) return 1;
+                    return pm.equalsIgnoreCase("PowerOn") ? 1 : 0;
                 }
-                break;
-            case "samsung":
-                try { smartTvKeyBlocking(smart, "poweron"); }
-                catch (Exception e) {
-                    try { smartTvKeyBlocking(smart, "power"); }
-                    catch (Exception e2) {
-                        if (!plan.equals("wol+on"))
-                            throw new Exception("TV didn't wake — enable Wake on LAN / "
-                                    + "network standby in TV settings (Ethernet wakes best)");
+                case "samsung": {
+                    HttpRes res = httpFast("GET", "http://" + ip + ":8001/api/v2/");
+                    if (res.code != 200) return null;
+                    String ps = "";
+                    try { ps = new JSONObject(res.body).optJSONObject("device")
+                            .optString("PowerState"); } catch (Exception ignored) {}
+                    return ps.equalsIgnoreCase("standby") ? 0 : 1;
+                }
+                case "lg":
+                    return portOpen(ip, 3001, 700) || portOpen(ip, 3000, 700)
+                            ? 1 : null;
+                default: {
+                    String out = adbShellQuiet(ip,
+                            "dumpsys power | grep -i mWakefulness");
+                    if (out == null) return null;
+                    String low = out.toLowerCase(Locale.US);
+                    if (low.contains("awake")) return 1;
+                    if (low.contains("asleep") || low.contains("dozing")) return 0;
+                    return null;
+                }
+            }
+        } catch (Exception e) { return null; }
+    }
+
+    /** SSDP rediscovery before wake: refresh a stale IP/MAC. Matches
+     *  Roku candidates by serial, then MAC, then TV name; a single
+     *  candidate of the right platform is taken as-is. */
+    void rediscoverForWake(JSONObject smart, List<String> log) {
+        String platform = smart.optString("platform");
+        Map<String, String[]> found = new java.util.concurrent.ConcurrentHashMap<>();
+        WifiManager.MulticastLock lock = multicastLock();
+        try { discoverSsdp(found); }
+        finally { if (lock != null) try { lock.release(); } catch (Exception ignored) {} }
+        List<String[]> cands = new ArrayList<>();
+        for (String[] row : found.values())
+            if (platform.equals(row[2])) cands.add(row);
+        wakeLog(smart, log, "SSDP rediscover: " + cands.size() + " "
+                + platform + " candidate(s)"
+                + (cands.isEmpty() ? " (TV asleep/off Wi-Fi, or AP isolation)"
+                        : ""));
+        if (cands.isEmpty()) return;
+        String wantSerial = smart.optString("serial");
+        String wantMac = smart.optString("mac");
+        String wantName = smart.optString("tvName");
+        String[] best = null; String bestWhy = "";
+        for (String[] row : cands) {
+            if ("roku".equals(platform)) {
+                try {
+                    HttpRes res = httpFast("GET", "http://" + row[0]
+                            + ":8060/query/device-info");
+                    if (res.code != 200) continue;
+                    String serial = xmlTag(res.body, "serial-number");
+                    String mac = xmlTag(res.body, "wifi-mac");
+                    if (mac.isEmpty()) mac = xmlTag(res.body, "ethernet-mac");
+                    String nm = xmlTag(res.body, "user-device-name");
+                    if (!wantSerial.isEmpty() && wantSerial.equals(serial)) {
+                        best = row; bestWhy = "serial match"; 
+                        try { if (!mac.isEmpty()) smart.put("mac", mac); }
+                        catch (Exception ignored) {}
+                        break;
+                    }
+                    if (!wantMac.isEmpty() && wantMac.equalsIgnoreCase(mac)) {
+                        best = row; bestWhy = "MAC match"; break;
+                    }
+                    if (!wantName.isEmpty() && wantName.equals(nm)
+                            && best == null) { best = row; bestWhy = "name match"; }
+                } catch (Exception ignored) {}
+            }
+        }
+        if (best == null && cands.size() == 1) {
+            best = cands.get(0); bestWhy = "only candidate";
+        }
+        if (best == null) {
+            wakeLog(smart, log, "SSDP: no confident match, keeping saved IP "
+                    + smart.optString("ip"));
+            return;
+        }
+        String oldIp = smart.optString("ip");
+        if (!best[0].equals(oldIp)) {
+            try { smart.put("ip", best[0]); } catch (Exception ignored) {}
+            wakeLog(smart, log, "SSDP: IP refreshed " + oldIp + " -> "
+                    + best[0] + " (" + bestWhy + ")");
+            persistSaved();
+        } else {
+            wakeLog(smart, log, "SSDP: IP confirmed " + oldIp
+                    + " (" + bestWhy + ")");
+        }
+        // Learn MAC/serial/name from the (possibly new) address.
+        probeSmartOn(smart);
+        persistSaved();
+    }
+
+    /** Aggressive wake with per-stage diagnostics. Returns true only
+     *  when the network confirms the TV is on within ~15s. */
+    boolean wakeTvAggressive(JSONObject smart) {
+        List<String> log = new ArrayList<>();
+        String platform = smart.optString("platform");
+        wakeLog(smart, log, "Wake start: " + platform + " ip="
+                + smart.optString("ip") + " mac="
+                + (smart.optString("mac").isEmpty() ? "(none saved)"
+                        : smart.optString("mac")));
+        Integer st = probeSmartOn(smart);
+        wakeLog(smart, log, "Probe saved IP: "
+                + (st == null ? "no reply" : st == 1 ? "already ON" : "standby/off"));
+        if (st != null && st == 1) { persistSaved(); return true; }
+        if (st == null) rediscoverForWake(smart, log);
+        else persistSaved(); // MAC/serial just learned
+        long deadline = System.currentTimeMillis() + 15000;
+        int round = 0;
+        while (System.currentTimeMillis() < deadline) {
+            round++;
+            wolBurst(smart, log, "Round " + round);
+            if ("roku".equals(platform)) {
+                String ip = smart.optString("ip");
+                rokuEcp(smart, log, "keypress/PowerOn",
+                        StreamingProtocol.rokuKeyUrl(ip, "PowerOn"));
+                try { Thread.sleep(700); } catch (Exception ignored) {}
+                rokuEcp(smart, log, "keypress/Home",
+                        StreamingProtocol.rokuKeyUrl(ip, "Home"));
+                if (round >= 2)
+                    rokuEcp(smart, log, "launch/tvinput.hdmi1",
+                            "http://" + ip + ":8060/launch/tvinput.hdmi1");
+            } else if (!"lg".equals(platform)) {
+                try {
+                    smartTvKeyBlocking(smart, "poweron");
+                    wakeLog(smart, log, "Round " + round + " poweron key sent");
+                } catch (Exception e) {
+                    wakeLog(smart, log, "Round " + round + " poweron key: " + e);
+                    if ("samsung".equals(platform)) {
+                        try { smartTvKeyBlocking(smart, "power"); }
+                        catch (Exception ignored) {}
                     }
                 }
-                break;
-            case "lg":
-                if (!plan.equals("wol+on"))
-                    throw new Exception("LG power-on needs Wake on LAN — re-pair while "
-                            + "the TV is on so we can learn its MAC, and enable "
-                            + "Wake on LAN in TV settings");
-                break; // WoL only
-            default: // Fire / Android: WAKEUP keyevent (ADB must be reachable)
-                try { smartTvKeyBlocking(smart, "poweron"); }
-                catch (Exception e) {
-                    if (!plan.equals("wol+on"))
-                        throw new Exception("TV didn't wake — deep sleep kills ADB; "
-                                + "enable Wake on LAN / network standby, or wake "
-                                + "once with its own remote");
+            }
+            // Probe loop: check every ~1.5s until next round (~5s).
+            long roundEnd = Math.min(deadline,
+                    System.currentTimeMillis() + 5000);
+            while (System.currentTimeMillis() < roundEnd) {
+                try { Thread.sleep(1500); } catch (Exception ignored) {}
+                st = probeSmartOn(smart);
+                wakeLog(smart, log, "Probe: "
+                        + (st == null ? "no reply"
+                                : st == 1 ? "ON confirmed" : "standby/off"));
+                if (st != null && st == 1) {
+                    try { smart.put("on", true); } catch (Exception ignored) {}
+                    persistSaved();
+                    onUi(() -> toast("TV is on"));
+                    return true;
                 }
-                break;
+            }
         }
+        wakeLog(smart, log, "Wake FAILED after 15s. If Fast TV start is ON, "
+                + "check: Control by mobile apps = Permissive (Roku "
+                + "Settings > System > Advanced system settings), TV and "
+                + "phone on same Wi-Fi band/SSID, router AP/client "
+                + "isolation off.");
+        return false;
     }
 
 

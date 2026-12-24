@@ -462,6 +462,39 @@ final class CcEngine {
             sock.send(new DatagramPacket(data, data.length, InetAddress.getByName(ip), port));
         }
     }
+    /** Fast-timeout HTTP for wake probes/keys (sleeping TV must not
+     *  stall a widget tap for the normal 6-8s timeouts). */
+    HttpRes httpFast(String method, String url) throws Exception {
+        HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+        Compat.enableTls12(conn);
+        conn.setRequestMethod(method);
+        conn.setConnectTimeout(1500); conn.setReadTimeout(2000);
+        if ("POST".equals(method)) {
+            conn.setDoOutput(true);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(new byte[0]);
+            }
+        }
+        HttpRes res = new HttpRes();
+        res.code = conn.getResponseCode();
+        InputStream in = res.code >= 400 ? conn.getErrorStream()
+                : conn.getInputStream();
+        if (in != null) {
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192]; int n;
+            while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+            in.close();
+            res.body = new String(bos.toByteArray(), StandardCharsets.UTF_8);
+        }
+        conn.disconnect();
+        return res;
+    }
+    static String xmlTag(String xml, String tag) {
+        if (xml == null) return "";
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile(
+                "<" + tag + ">([^<]*)</" + tag + ">").matcher(xml);
+        return m.find() ? m.group(1).trim() : "";
+    }
 
     void smartSendBlocking(JSONObject r, String action, int v1, int v2, int v3, int bri) throws Exception {
         String brand = r.optString("brand"), ip = r.optString("ip");
@@ -796,50 +829,188 @@ final class CcEngine {
             }
             return;
         }
-        // Wake: magic packet first (only path for LG), then platform key.
-        if (plan.equals("wol+on")) {
-            byte[] pkt = SmartTvProtocol.wolPacket(mac);
-            udpSend("255.255.255.255", 9, pkt);
-            String own = localIpv4();
-            if (!own.isEmpty())
-                udpSend(own.substring(0, own.lastIndexOf('.')) + ".255", 9, pkt);
-            udpSend(ip, 9, pkt);
-            Thread.sleep(1500);
+        // Wake: aggressive sequence (v7.8, mirrors MainActivity).
+        // One WoL burst + one PowerOn did not wake a Hisense Roku
+        // with Fast TV start ON. Rediscover (stale IP), repeated WoL
+        // ports 9+7, ECP PowerOn/Home/launch, probe 15s, succeed
+        // only on network confirmation.
+        if (!wakeTvAggressive(smart))
+            throw new Exception("TV didn't confirm wake in 15s");
+    }
+
+    void wolBurst(JSONObject smart) {
+        byte[] pkt = SmartTvProtocol.wolPacket(smart.optString("mac"));
+        if (pkt == null) return;
+        String ip = smart.optString("ip");
+        java.util.List<String> targets = new java.util.ArrayList<>();
+        targets.add("255.255.255.255");
+        String own = localIpv4();
+        if (!own.isEmpty())
+            targets.add(own.substring(0, own.lastIndexOf('.')) + ".255");
+        if (!ip.isEmpty()) targets.add(ip);
+        for (int round = 0; round < 3; round++) {
+            for (String t : targets)
+                for (int port : new int[]{9, 7})
+                    try { udpSend(t, port, pkt); } catch (Exception ignored) {}
+            if (round < 2) try { Thread.sleep(350); } catch (Exception ignored) {}
         }
-        switch (platform) {
-            case "roku":
-                try { smartTvKeyBlocking(smart, "poweron"); }
-                catch (Exception e) {
-                    if (!plan.equals("wol+on")) throw e;
+    }
+
+    Integer probeSmartOn(JSONObject smart) {
+        String platform = smart.optString("platform"), ip = smart.optString("ip");
+        if (ip.isEmpty()) return null;
+        try {
+            switch (platform) {
+                case "roku": {
+                    HttpRes res = httpFast("GET",
+                            "http://" + ip + ":8060/query/device-info");
+                    if (res.code != 200) return null;
+                    String mac = xmlTag(res.body, "wifi-mac");
+                    if (mac.isEmpty()) mac = xmlTag(res.body, "ethernet-mac");
+                    try {
+                        if (!mac.isEmpty()) smart.put("mac", mac);
+                        String serial = xmlTag(res.body, "serial-number");
+                        if (!serial.isEmpty()) smart.put("serial", serial);
+                        String nm = xmlTag(res.body, "user-device-name");
+                        if (!nm.isEmpty()) smart.put("tvName", nm);
+                    } catch (Exception ignored) {}
+                    String pm = xmlTag(res.body, "power-mode");
+                    if (pm.isEmpty()) return 1;
+                    return pm.equalsIgnoreCase("PowerOn") ? 1 : 0;
                 }
-                break;
-            case "samsung":
-                try { smartTvKeyBlocking(smart, "poweron"); }
-                catch (Exception e) {
-                    try { smartTvKeyBlocking(smart, "power"); }
-                    catch (Exception e2) {
-                        if (!plan.equals("wol+on"))
-                            throw new Exception("TV didn't wake — enable Wake on LAN / "
-                                    + "network standby in TV settings (Ethernet wakes best)");
-                    }
+                case "samsung": {
+                    HttpRes res = httpFast("GET", "http://" + ip + ":8001/api/v2/");
+                    if (res.code != 200) return null;
+                    String ps = "";
+                    try { ps = new JSONObject(res.body).optJSONObject("device")
+                            .optString("PowerState"); } catch (Exception ignored) {}
+                    return ps.equalsIgnoreCase("standby") ? 0 : 1;
                 }
-                break;
-            case "lg":
-                if (!plan.equals("wol+on"))
-                    throw new Exception("LG power-on needs Wake on LAN — re-pair while "
-                            + "the TV is on so we can learn its MAC, and enable "
-                            + "Wake on LAN in TV settings");
-                break; // WoL only
-            default: // Fire / Android: WAKEUP keyevent (ADB must be reachable)
-                try { smartTvKeyBlocking(smart, "poweron"); }
-                catch (Exception e) {
-                    if (!plan.equals("wol+on"))
-                        throw new Exception("TV didn't wake — deep sleep kills ADB; "
-                                + "enable Wake on LAN / network standby, or wake "
-                                + "once with its own remote");
+                case "lg": {
+                    for (int port : new int[]{3001, 3000})
+                        try (java.net.Socket sock = new java.net.Socket()) {
+                            sock.connect(new InetSocketAddress(ip, port), 700);
+                            return 1;
+                        } catch (Exception ignored) {}
+                    return null;
                 }
-                break;
+                default: {
+                    String out;
+                    try { out = adbShell(ip,
+                            "dumpsys power | grep -i mWakefulness"); }
+                    catch (Exception e) { return null; }
+                    if (out == null) return null;
+                    String low = out.toLowerCase(java.util.Locale.US);
+                    if (low.contains("awake")) return 1;
+                    if (low.contains("asleep") || low.contains("dozing")) return 0;
+                    return null;
+                }
+            }
+        } catch (Exception e) { return null; }
+    }
+
+    /** Quick SSDP rediscovery to refresh a stale Roku IP/MAC. */
+    void rediscoverRoku(JSONObject smart) {
+        java.util.Set<String> ips = new java.util.HashSet<>();
+        try (DatagramSocket sock = new DatagramSocket()) {
+            sock.setBroadcast(true); sock.setSoTimeout(400);
+            for (String st : new String[]{"roku:ecp", "ssdp:all"}) {
+                String msg = "M-SEARCH * HTTP/1.1\r\n"
+                        + "HOST: 239.255.255.250:1900\r\n"
+                        + "MAN: \"ssdp:discover\"\r\nMX: 2\r\nST: " + st
+                        + "\r\n\r\n";
+                byte[] data = msg.getBytes(StandardCharsets.UTF_8);
+                sock.send(new DatagramPacket(data, data.length,
+                        InetAddress.getByName("239.255.255.250"), 1900));
+                sock.send(new DatagramPacket(data, data.length,
+                        InetAddress.getByName("255.255.255.255"), 1900));
+            }
+            long deadline = System.currentTimeMillis() + 2500;
+            byte[] buf = new byte[4096];
+            while (System.currentTimeMillis() < deadline) {
+                try {
+                    DatagramPacket pkt = new DatagramPacket(buf, buf.length);
+                    sock.receive(pkt);
+                    String resp = new String(pkt.getData(), 0, pkt.getLength(),
+                            StandardCharsets.UTF_8).toLowerCase(
+                                    java.util.Locale.US);
+                    if (resp.contains("roku"))
+                        ips.add(pkt.getAddress().getHostAddress());
+                } catch (Exception timeout) {}
+            }
+        } catch (Exception ignored) {}
+        String wantSerial = smart.optString("serial");
+        String wantMac = smart.optString("mac");
+        String wantName = smart.optString("tvName");
+        String best = null;
+        for (String ip : ips) {
+            try {
+                HttpRes res = httpFast("GET",
+                        "http://" + ip + ":8060/query/device-info");
+                if (res.code != 200) continue;
+                String serial = xmlTag(res.body, "serial-number");
+                String mac = xmlTag(res.body, "wifi-mac");
+                if (mac.isEmpty()) mac = xmlTag(res.body, "ethernet-mac");
+                String nm = xmlTag(res.body, "user-device-name");
+                if ((!wantSerial.isEmpty() && wantSerial.equals(serial))
+                        || (!wantMac.isEmpty() && wantMac.equalsIgnoreCase(mac))) {
+                    best = ip;
+                    try { if (!mac.isEmpty()) smart.put("mac", mac); }
+                    catch (Exception ignored) {}
+                    break;
+                }
+                if (!wantName.isEmpty() && wantName.equals(nm) && best == null)
+                    best = ip;
+            } catch (Exception ignored) {}
         }
+        if (best == null && ips.size() == 1) best = ips.iterator().next();
+        if (best != null) {
+            try { smart.put("ip", best); } catch (Exception ignored) {}
+            probeSmartOn(smart);
+        }
+    }
+
+    boolean wakeTvAggressive(JSONObject smart) {
+        String platform = smart.optString("platform");
+        Integer st = probeSmartOn(smart);
+        if (st != null && st == 1) return true;
+        if (st == null && "roku".equals(platform)) rediscoverRoku(smart);
+        long deadline = System.currentTimeMillis() + 15000;
+        int round = 0;
+        while (System.currentTimeMillis() < deadline) {
+            round++;
+            wolBurst(smart);
+            if ("roku".equals(platform)) {
+                String ip = smart.optString("ip");
+                try { httpFast("POST", StreamingProtocol.rokuKeyUrl(ip, "PowerOn")); }
+                catch (Exception ignored) {}
+                try { Thread.sleep(700); } catch (Exception ignored) {}
+                try { httpFast("POST", StreamingProtocol.rokuKeyUrl(ip, "Home")); }
+                catch (Exception ignored) {}
+                if (round >= 2)
+                    try { httpFast("POST",
+                            "http://" + ip + ":8060/launch/tvinput.hdmi1"); }
+                    catch (Exception ignored) {}
+            } else if (!"lg".equals(platform)) {
+                try { smartTvKeyBlocking(smart, "poweron"); }
+                catch (Exception e) {
+                    if ("samsung".equals(platform))
+                        try { smartTvKeyBlocking(smart, "power"); }
+                        catch (Exception ignored) {}
+                }
+            }
+            long roundEnd = Math.min(deadline,
+                    System.currentTimeMillis() + 5000);
+            while (System.currentTimeMillis() < roundEnd) {
+                try { Thread.sleep(1500); } catch (Exception ignored) {}
+                st = probeSmartOn(smart);
+                if (st != null && st == 1) {
+                    try { smart.put("on", true); } catch (Exception ignored) {}
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
 

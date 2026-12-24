@@ -401,3 +401,16 @@ first - Roku PowerOn + WoL (MAC learned from device-info),
 Fire/Android ADB wake + WoL, LG WoL, Samsung WoL/key - with IR
 only as fallback and a verify re-probe after waking. Fire/Android
 state probes connect signature-only and never trigger Allow.
+
+## Aggressive wake (v7.8)
+A single WoL burst + one PowerOn still didn't wake a Hisense Roku
+with Fast TV start ON, so wake is now a sequence: probe the saved
+IP, SSDP-rediscover to refresh a stale IP/MAC (matched by serial,
+MAC, then TV name), repeated Wake-on-LAN bursts (global + subnet
+broadcast + unicast, ports 9 and 7), Roku ECP keypress/PowerOn,
+keypress/Home and launch/tvinput.hdmi1, with a 15-second probe loop
+that only claims success when the network confirms PowerOn --
+otherwise IR fallback fires. Every stage is logged in Settings >
+Power state check, which also has a per-TV "Wake test" button.
+Widgets run the same sequence. If wake still fails, the log says
+why; on Roku also set Control by mobile apps to Permissive.
