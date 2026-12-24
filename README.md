@@ -1,6 +1,6 @@
 # Couch Commander - Universal Remote
 
-Latest: v7.39 -- Report an issue: one tap (Settings, wizard end, Smart TV setup, or after a crash) opens a GitHub issue with your description + full diagnostics already filled in -- just review and tap Submit. 9,751 built-in IR remotes / 1,896 brands / 306,591 button codes. Runs on Android 4.4+.
+Latest: v7.40 -- Cold-start crash fixed: fully closing the app and reopening no longer crashes on the first tap. The theme keepalive service no longer asks Android to redeliver it into a cold background process (where foreground-service restrictions could kill the launch), crash capture is installed before any component runs, and home has a safe fallback instead of a crash. 9,751 built-in IR remotes / 1,896 brands / 306,591 button codes. Runs on Android 4.4+.
 
 Universal IR remote for HONOR Magic8 Pro (any Android phone with an IR blaster).
 UI modeled on HONOR Smart Remote / MagicOS (light theme, #256FFF accent, device

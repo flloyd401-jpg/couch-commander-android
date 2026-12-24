@@ -41,8 +41,13 @@ public class ThemeKeepAliveService extends Service {
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock wifiLock;
 
-    public static void start(Context ctx, String ip, String sku, String lightName,
+    /** Returns false instead of throwing when Android refuses the
+     *  foreground-service start (background restrictions on 12+):
+     *  the caller then falls back to the in-app theme thread rather
+     *  than crashing the process on a cold start. */
+    public static boolean start(Context ctx, String ip, String sku, String lightName,
                              ThemeProtocol.Theme theme, int count) {
+        try {
         Intent i = new Intent(ctx, ThemeKeepAliveService.class);
         i.putExtra("ip", ip);
         i.putExtra("sku", sku);
@@ -53,18 +58,32 @@ public class ThemeKeepAliveService extends Service {
         i.putExtra("count", count);
         if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i);
         else ctx.startService(i);
+        return true;
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     public static void stop(Context ctx) {
-        ctx.stopService(new Intent(ctx, ThemeKeepAliveService.class));
+        try {
+            ctx.stopService(new Intent(ctx, ThemeKeepAliveService.class));
+        } catch (Throwable ignored) {}
     }
 
     @Override public IBinder onBind(Intent intent) { return null; }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        // Never let this service kill the process. On Android 12+
+        // startForeground() can throw ForegroundServiceStartNotAllowed
+        // when the system recreates the service in the background
+        // (swipe-away / process kill / app update) -- that exception
+        // on the main thread took the whole cold launch down with it,
+        // and the next tap opened fine because the redelivered intent
+        // was consumed. Any failure here just ends the theme.
+        try {
         if (intent != null && ACTION_STOP.equals(intent.getAction())) {
             token++;
-            stopForeground(true);
+            try { stopForeground(true); } catch (Throwable ignored) {}
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -92,7 +111,18 @@ public class ThemeKeepAliveService extends Service {
         final int my = ++token;
         new Thread(() -> stream(my, ip, sku, theme, count),
                 "cc-theme-keepalive").start();
-        return START_REDELIVER_INTENT;
+        // NOT_STICKY, never REDELIVER: if the process is killed the
+        // theme simply ends. Redelivering this intent recreated the
+        // foreground service in a cold background process, where
+        // Android 12+ foreground-service restrictions can throw and
+        // crash the next launch (v7.40 cold-start fix).
+        return START_NOT_STICKY;
+        } catch (Throwable t) {
+            token++;
+            try { stopForeground(true); } catch (Throwable ignored) {}
+            stopSelf();
+            return START_NOT_STICKY;
+        }
     }
 
     private void stream(int my, String ip, String sku,
@@ -126,12 +156,12 @@ public class ThemeKeepAliveService extends Service {
                     slept += slice;
                 }
             }
-        } catch (Exception ignored) {
+        } catch (Throwable ignored) {
             // Light unreachable / interrupted: end quietly rather than
             // spin. The in-app toast already told the user it started;
             // a dead stream reverting is the pre-fix behavior, no worse.
             if (my == token) {
-                stopForeground(true);
+                try { stopForeground(true); } catch (Throwable ignored2) {}
                 stopSelf();
             }
         }

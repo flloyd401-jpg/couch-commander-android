@@ -388,23 +388,74 @@ public class MainActivity extends Activity {
                 }
             }
         };
-        if (Build.VERSION.SDK_INT >= 33)
-            registerReceiver(usbReceiver, new IntentFilter(USB_PERM_ACTION), Context.RECEIVER_NOT_EXPORTED);
-        else registerReceiver(usbReceiver, new IntentFilter(USB_PERM_ACTION));
+        try {
+            if (Build.VERSION.SDK_INT >= 33)
+                registerReceiver(usbReceiver, new IntentFilter(USB_PERM_ACTION), Context.RECEIVER_NOT_EXPORTED);
+            else registerReceiver(usbReceiver, new IntentFilter(USB_PERM_ACTION));
+        } catch (Throwable ignored) {}
         prefs = getSharedPreferences("remotes", MODE_PRIVATE);
-        installCrashCapture(); // v7.39: offer to report a crash next launch
-        irOutputMode(); // v7.27: heal stale USB pref before first send
+        installCrashCapture(); // v7.39/v7.40: also installed in CcApplication
+        try { irOutputMode(); } catch (Throwable ignored) {} // heal stale USB pref
         applySettings();
-        loadDb(); loadSaved(); loadLights(); loadRooms(); ensureMemberIds();
+        loadDb(); loadSaved(); loadLights(); loadRooms();
+        try { ensureMemberIds(); } catch (Throwable ignored) {}
         if (Build.VERSION.SDK_INT >= 33) {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                     android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,
                     () -> handleBack());
         }
-        showHome();
-        handleWidgetIntent(getIntent());
-        scheduleAutoUpdateCheck();
-        ui.postDelayed(this::checkPendingCrashReport, 700);
+        // Cold start must never die on the first frame (v7.40): if
+        // building home throws for any reason, show a minimal
+        // fallback with Retry/Report instead of crashing -- and the
+        // crash is captured for the report either way.
+        try {
+            showHome();
+        } catch (Throwable t) {
+            showColdStartFallback(t);
+        }
+        try { handleWidgetIntent(getIntent()); } catch (Throwable ignored) {}
+        try { scheduleAutoUpdateCheck(); } catch (Throwable ignored) {}
+        ui.postDelayed(this::checkPendingCrashReport, 1200);
+    }
+
+    /** Minimal screen if home fails to build on cold start: plain
+     *  framework views only, so it cannot fail the same way. */
+    void showColdStartFallback(Throwable t) {
+        try {
+            String trace = android.util.Log.getStackTraceString(t);
+            if (trace.length() > 4000) trace = trace.substring(0, 4000);
+            prefs.edit().putString("pending_crash_report", trace)
+                    .putString("pending_crash_version", currentVersionName())
+                    .putLong("pending_crash_at", System.currentTimeMillis())
+                    .commit();
+        } catch (Throwable ignored) {}
+        try {
+            LinearLayout l = new LinearLayout(this);
+            l.setOrientation(LinearLayout.VERTICAL);
+            l.setPadding(dp(24), dp(48), dp(24), dp(24));
+            TextView title = new TextView(this);
+            title.setText("Couch Commander hit a startup problem");
+            title.setTextSize(20);
+            l.addView(title);
+            TextView body = new TextView(this);
+            body.setText("Your devices and settings are safe. Tap Retry, "
+                    + "or send the report so it can be fixed.");
+            body.setTextSize(15);
+            l.addView(body);
+            Button retry = new Button(this);
+            retry.setText("Retry");
+            retry.setOnClickListener(v -> {
+                try { showHome(); } catch (Throwable t2) {
+                    showColdStartFallback(t2);
+                }
+            });
+            l.addView(retry);
+            Button report = new Button(this);
+            report.setText("Report an issue");
+            report.setOnClickListener(v -> reportIssue("Cold start"));
+            l.addView(report);
+            super.setContentView(l);
+        } catch (Throwable ignored) {}
     }
 
     @Override protected void onResume() {
@@ -4896,7 +4947,7 @@ public class MainActivity extends Activity {
                     }
                     try {
                         st = probeBindingPower(fb);
-                    } catch (Exception e) {
+                    } catch (Throwable e) {
                         powerProbeDebug.put(fb.key, "probe error: " + e);
                     }
                 }
@@ -4905,6 +4956,7 @@ public class MainActivity extends Activity {
                 else if (fst == 1) onCount.incrementAndGet();
                 else offCount.incrementAndGet();
                 onUi(() -> {
+                  try {
                     if (gen != powerProbeGen) return;
                     setPowerState(fb.key, fst); // per-device, as it answers
                     String tk = fb.light ? null : linkTargetKey(fb.obj);
@@ -4914,6 +4966,7 @@ public class MainActivity extends Activity {
                         toast("Power check: " + onCount.get() + " on, "
                                 + offCount.get() + " off, " + noReply.get()
                                 + " no reply — details in Settings");
+                  } catch (Throwable ignored) {}
                 });
             });
         }
@@ -5482,7 +5535,7 @@ public class MainActivity extends Activity {
         // Updates from GitHub releases (UpdateProtocol.REPO_SLUG).
         LinearLayout updates = settingCard(l, "UPDATES");
         updates.addView(text("Current version: " + currentVersionName(), 17, INK, false));
-        updates.addView(text("What's new in 7.39:\n\u2022 Report an issue: one tap opens GitHub with diagnostics filled in \u2014 just tap Submit.\n\u2022 If the app crashes, it offers to send the crash report next launch.", 14, SUB, false), lp(-1, -2, 10));
+        updates.addView(text("What's new in 7.40:\n\u2022 Cold-start crash fixed: fully closing and reopening no longer crashes first.\n\u2022 Light themes end cleanly if the app is killed, instead of crashing the next launch.", 14, SUB, false), lp(-1, -2, 10));
         updates.addView(text("New versions are published as GitHub releases ("
                 + UpdateProtocol.REPO_SLUG + "). Downloading an update "
                 + "installs it over this copy — your devices and settings stay.",
@@ -5618,7 +5671,7 @@ public class MainActivity extends Activity {
                     .getPackageInfo(getPackageName(), 0).versionName;
             if (v != null && !v.isEmpty()) return v;
         } catch (Exception ignored) {}
-        return "7.39";
+        return "7.40";
     }
     String lastCheckedText() {
         long at = prefs.getLong("update_last_checked", 0);
@@ -7580,7 +7633,14 @@ public class MainActivity extends Activity {
             lock.setReferenceCounted(false); lock.acquire(); return lock;
         } catch (Exception e) { return null; }
     }
-    void bg(Runnable r) { Executors.newSingleThreadExecutor().execute(r); }
+    void bg(Runnable r) {
+        // An uncaught exception on a background thread kills the
+        // whole process; background work must never take the app
+        // (or a cold launch) down with it.
+        Executors.newSingleThreadExecutor().execute(() -> {
+            try { r.run(); } catch (Throwable ignored) {}
+        });
+    }
     /** End any playing theme + its keepalive stream. */
     void stopTheme() {
         themeAnimToken++; themeAnimName = "";
@@ -9186,15 +9246,21 @@ public class MainActivity extends Activity {
         // changing the light.
         if (r.optString("brand").equals("Govee") && !r.optString("ip").isEmpty()) {
             themeAnimName = theme.name;
-            ThemeKeepAliveService.start(this, r.optString("ip"),
-                    r.optString("sku"), r.optString("name"), theme, count);
-            if (animLabel != null) animLabel.setText("Playing " + theme.name
-                    + " — it stays on until you tap Stop, pick a color, "
-                    + "or turn the light off. You can leave this screen.");
-            toast(theme.name + (animated ? " playing" : " applied")
-                    + " — stays on");
-            status.setText(lightSubtitle(r));
-            return;
+            boolean started = ThemeKeepAliveService.start(this,
+                    r.optString("ip"), r.optString("sku"),
+                    r.optString("name"), theme, count);
+            if (started) {
+                if (animLabel != null) animLabel.setText("Playing " + theme.name
+                        + " — it stays on until you tap Stop, pick a color, "
+                        + "or turn the light off. You can leave this screen.");
+                toast(theme.name + (animated ? " playing" : " applied")
+                        + " — stays on");
+                status.setText(lightSubtitle(r));
+                return;
+            }
+            // Android refused the foreground service: fall through to
+            // the in-app theme thread below instead of crashing or
+            // claiming it will stay on.
         }
         boolean cloudOnly = r.optString("brand").equals("Govee")
                 && r.optString("ip").isEmpty();
@@ -12805,6 +12871,7 @@ tintSeek(temp, BLUE, BLUE);
         if (!lastIrDiag.isEmpty())
             sb.append("Last IR send: ").append(lastIrDiag).append("\n");
         sb.append("Phone IP: ").append(localIpv4()).append("\n");
+        sb.append(lastExitLine());
         for (JSONObject r : saved) {
             JSONObject sm = "Smart TV".equals(r.optString("type"))
                     ? r.optJSONObject("smart") : linkedSmart(r);
@@ -12825,6 +12892,27 @@ tintSeek(temp, BLUE, BLUE);
         if (!adbSteps.isEmpty()) sb.append("\nADB log:\n")
                 .append(adbSteps).append("\n");
         return sb.toString();
+    }
+    /** Why the previous process died (Android 11+), so a cold-start
+     *  crash that left no stack trace still leaves evidence. */
+    String lastExitLine() {
+        if (Build.VERSION.SDK_INT < 30) return "";
+        try {
+            android.app.ActivityManager am = (android.app.ActivityManager)
+                    getSystemService(Context.ACTIVITY_SERVICE);
+            if (am == null) return "";
+            java.util.List<android.app.ApplicationExitInfo> exits =
+                    am.getHistoricalProcessExitReasons(getPackageName(), 0, 1);
+            if (exits == null || exits.isEmpty()) return "";
+            android.app.ApplicationExitInfo e = exits.get(0);
+            String desc = e.getDescription();
+            return "Last exit: reason=" + e.getReason()
+                    + " status=" + e.getStatus()
+                    + (desc == null || desc.isEmpty() ? "" : " " + desc)
+                    + " at " + new Date(e.getTimestamp()) + "\n";
+        } catch (Throwable t) {
+            return "";
+        }
     }
     void shareDiagnostics(String context) {
         Intent share = new Intent(Intent.ACTION_SEND);
@@ -12923,30 +13011,11 @@ tintSeek(temp, BLUE, BLUE);
         } catch (Exception ignored) {}
     }
 
-    // ---------- Crash capture (v7.39) ----------
-    private static boolean crashCaptureInstalled;
+    // ---------- Crash capture (v7.39, hardened v7.40) ----------
     void installCrashCapture() {
-        if (crashCaptureInstalled) return;
-        crashCaptureInstalled = true;
-        final Thread.UncaughtExceptionHandler previous =
-                Thread.getDefaultUncaughtExceptionHandler();
-        Thread.setDefaultUncaughtExceptionHandler((thread, error) -> {
-            try {
-                String trace = android.util.Log.getStackTraceString(error);
-                if (trace.length() > 4000) trace = trace.substring(0, 4000);
-                // commit(), not apply(): the process is about to die.
-                getSharedPreferences("remotes", MODE_PRIVATE).edit()
-                    .putString("pending_crash_report", trace)
-                    .putString("pending_crash_version", currentVersionName())
-                    .putLong("pending_crash_at", System.currentTimeMillis())
-                    .commit();
-            } catch (Exception ignored) {}
-            if (previous != null) previous.uncaughtException(thread, error);
-            else {
-                android.os.Process.killProcess(android.os.Process.myPid());
-                System.exit(10);
-            }
-        });
+        // Installed in CcApplication before any component runs; this
+        // call is just a belt-and-braces no-op if already installed.
+        CcApplication.installCrashCapture(this);
     }
     void checkPendingCrashReport() {
         if (prefs == null || activityGone()) return;
@@ -12954,29 +13023,36 @@ tintSeek(temp, BLUE, BLUE);
         if (trace.isEmpty()) return;
         final String crashedVersion =
                 prefs.getString("pending_crash_version", currentVersionName());
-        Runnable clear = () -> prefs.edit()
-                .remove("pending_crash_report")
-                .remove("pending_crash_version")
-                .remove("pending_crash_at").apply();
-        AlertDialog dialog = themedDialog()
-            .setTitle("Couch Commander crashed last time")
-            .setMessage("Send the report? It opens GitHub with the crash "
-                    + "and diagnostics filled in \u2014 review it, then tap "
-                    + "Submit. Nothing is sent until you do.")
-            .setPositiveButton("Report", (d, w) -> {
-                clear.run();
-                reportIssue("Crash report (v" + crashedVersion + ")",
-                        "Couch Commander crashed last time (v"
-                        + crashedVersion + ").\n\nWhat I was doing: "
-                        + "\n\nCrash:\n" + trace);
-            })
-            .setNegativeButton("Dismiss", (d, w) -> clear.run())
-            .create();
-        dialog.setOnCancelListener(d -> clear.run());
-        dialog.setOnShowListener(d -> {
-            styleOledDialog(dialog); styleDialogButtons(dialog, false);
-        });
-        dialog.show();
+        // Clear BEFORE showing anything (commit, not apply): if the
+        // dialog itself or the process dies here, the next launch
+        // must not loop on the same crash report forever. The trace
+        // lives in memory for the Report button.
+        try {
+            prefs.edit().remove("pending_crash_report")
+                    .remove("pending_crash_version")
+                    .remove("pending_crash_at").commit();
+        } catch (Throwable ignored) {}
+        try {
+            AlertDialog dialog = themedDialog()
+                .setTitle("Couch Commander crashed last time")
+                .setMessage("Send the report? It opens GitHub with the crash "
+                        + "and diagnostics filled in \u2014 review it, then tap "
+                        + "Submit. Nothing is sent until you do.")
+                .setPositiveButton("Report", (d, w) -> {
+                    reportIssue("Crash report (v" + crashedVersion + ")",
+                            "Couch Commander crashed last time (v"
+                            + crashedVersion + ").\n\nWhat I was doing: "
+                            + "\n\nCrash:\n" + trace);
+                })
+                .setNegativeButton("Dismiss", null)
+                .create();
+            dialog.setOnShowListener(d -> {
+                try {
+                    styleOledDialog(dialog); styleDialogButtons(dialog, false);
+                } catch (Throwable ignored) {}
+            });
+            if (!activityGone()) dialog.show();
+        } catch (Throwable ignored) {}
     }
     void pairTv(JSONObject smart) throws Exception {
         String platform = smart.optString("platform"), ip = smart.optString("ip");
