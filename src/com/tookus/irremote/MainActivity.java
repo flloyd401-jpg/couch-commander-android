@@ -327,6 +327,10 @@ public class MainActivity extends Activity {
     // Home power-state display (v7.3, like Vita): real fetched state per
     // card. Cache: member key -> 1 on / 0 off; absent = unknown/checking.
     final Map<String, Integer> powerStateCache = new HashMap<>();
+    // Last probe result per member key, shown in Settings > Power
+    // state check so a grey/stale card is diagnosable, not a mystery.
+    final Map<String, String> powerProbeDebug = new java.util.concurrent.ConcurrentHashMap<>();
+    volatile long powerProbeAt = 0;
     final List<PowerBinding> powerBindings = new ArrayList<>();
     final java.util.concurrent.ExecutorService powerProbePool =
             Executors.newCachedThreadPool();
@@ -554,7 +558,25 @@ public class MainActivity extends Activity {
     boolean send(JSONObject remote, String function) {
         JSONArray code = findButton(remote, function);
         if (code == null) { toast("No " + function + " code in this remote"); return false; }
-        return sendCode(code);
+        boolean ok = sendCode(code);
+        // IR has no readback: a successful Power blast flips the
+        // persisted assumed state (shared with widgets via the same
+        // widget_state_ pref), so home/pad/room/widget stay in sync.
+        if (ok && "Power".equals(function) && saved.contains(remote)
+                && !"Smart TV".equals(remote.optString("type"))) {
+            String key = devKey(remote);
+            boolean now = !irAssumedOn(key);
+            prefs.edit().putBoolean("widget_state_" + key, now).apply();
+            powerProbeDebug.put(key, "IR: assumed " + (now ? "on" : "off")
+                    + " (flipped by Power blast; no readback)");
+            setPowerState(key, now ? 1 : 0);
+        }
+        return ok;
+    }
+    /** IR assumed state: last Power toggle, persisted. Default off
+     *  until first toggle (matches widget power-off red). */
+    boolean irAssumedOn(String key) {
+        return prefs != null && prefs.getBoolean("widget_state_" + key, false);
     }
     boolean sendCode(JSONArray code) {
         try {
@@ -2363,6 +2385,16 @@ public class MainActivity extends Activity {
         b.key = key; b.obj = obj; b.light = light; b.btn = btn;
         b.meta = meta; b.baseMeta = baseMeta; b.icon = icon; b.tint = tint;
         powerBindings.add(b);
+        // Seed from last known/assumed state so cards are green/red
+        // immediately on open, never a wall of grey while probes run.
+        if (!powerStateCache.containsKey(key)) {
+            if (light) powerStateCache.put(key, obj.optBoolean("on") ? 1 : 0);
+            else if ("Smart TV".equals(obj.optString("type"))) {
+                JSONObject sm = obj.optJSONObject("smart");
+                powerStateCache.put(key,
+                        sm == null || sm.optBoolean("on", true) ? 1 : 0);
+            } else powerStateCache.put(key, irAssumedOn(key) ? 1 : 0);
+        }
         applyPowerBinding(b);
     }
     void applyPowerBinding(PowerBinding b) {
@@ -2376,41 +2408,96 @@ public class MainActivity extends Activity {
                     st != null && st == 1 ? b.tint : SUB);
         } else if (b.baseMeta != null) {
             boolean ir = !"Smart TV".equals(b.obj.optString("type"));
-            b.meta.setText(b.baseMeta + (ir ? "  •  ○ IR" : label));
+            // IR: green/red from persisted assumed state, labelled
+            // honestly; toggle flips it (see send()).
+            String irLabel = st != null && st == 1
+                    ? "  •  ● On (assumed)" : "  •  ○ Off (assumed)";
+            b.meta.setText(b.baseMeta + (ir ? irLabel : label));
         }
         b.btn.setContentDescription("Power — " + b.obj.optString("name")
                 + (st == null ? ", state unknown" : st == 1 ? ", on" : ", off"));
     }
     void setPowerState(String key, Integer st) {
-        if (st == null) return; // unreachable: keep last known / grey
+        if (st == null) return; // unreachable: keep last known/assumed
         powerStateCache.put(key, st);
+        if (prefs != null) prefs.edit()
+                .putBoolean("widget_state_" + key, st == 1).apply();
         for (PowerBinding b : new ArrayList<>(powerBindings))
             if (b.key.equals(key)) applyPowerBinding(b);
     }
-    /** Probe every home card async in parallel; UI never blocks.
-     *  IR devices stay grey (no readback exists). */
+    /** Probe every smart home card immediately, in parallel, fast
+     *  timeouts; each card updates the moment its device answers.
+     *  IR cards show persisted assumed state (no readback exists). */
     void refreshPowerStates(boolean manual) {
         final int gen = ++powerProbeGen;
+        powerProbeAt = System.currentTimeMillis();
+        final java.util.concurrent.atomic.AtomicInteger remaining =
+                new java.util.concurrent.atomic.AtomicInteger(0);
+        final java.util.concurrent.atomic.AtomicInteger onCount =
+                new java.util.concurrent.atomic.AtomicInteger(0);
+        final java.util.concurrent.atomic.AtomicInteger offCount =
+                new java.util.concurrent.atomic.AtomicInteger(0);
+        final java.util.concurrent.atomic.AtomicInteger noReply =
+                new java.util.concurrent.atomic.AtomicInteger(0);
+        List<PowerBinding> smart = new ArrayList<>();
         for (PowerBinding b : new ArrayList<>(powerBindings)) {
-            final PowerBinding fb = b;
             if (!b.light && !"Smart TV".equals(b.obj.optString("type"))) {
-                applyPowerBinding(b); continue;
+                // IR: assumed state, applied instantly, no probe.
+                setPowerState(b.key, irAssumedOn(b.key) ? 1 : 0);
+                if (!powerProbeDebug.containsKey(b.key))
+                    powerProbeDebug.put(b.key, "IR: assumed "
+                            + (irAssumedOn(b.key) ? "on" : "off")
+                            + " (no readback; Power toggle flips it)");
+                continue;
             }
+            smart.add(b);
+        }
+        remaining.set(smart.size());
+        if (manual && smart.isEmpty()) toast("No smart devices to check");
+        for (PowerBinding b : smart) {
+            final PowerBinding fb = b;
             powerProbePool.execute(() -> {
                 Integer st = null;
                 try {
-                    st = fb.light ? probeLightPower(fb.obj)
-                            : probeTvPower(fb.obj.optJSONObject("smart"));
-                } catch (Exception ignored) {}
+                    st = fb.light ? probeLightPower(fb.obj, fb.key)
+                            : probeTvPower(fb.obj.optJSONObject("smart"), fb.key);
+                } catch (Exception e) {
+                    powerProbeDebug.put(fb.key, "probe error: " + e);
+                }
                 final Integer fst = st;
-                onUi(() -> { if (gen == powerProbeGen) setPowerState(fb.key, fst); });
+                if (fst == null) noReply.incrementAndGet();
+                else if (fst == 1) onCount.incrementAndGet();
+                else offCount.incrementAndGet();
+                onUi(() -> {
+                    if (gen != powerProbeGen) return;
+                    setPowerState(fb.key, fst); // per-device, as it answers
+                    if (manual && remaining.decrementAndGet() == 0)
+                        toast("Power check: " + onCount.get() + " on, "
+                                + offCount.get() + " off, " + noReply.get()
+                                + " no reply — details in Settings");
+                });
             });
         }
     }
-    Integer probeLightPower(JSONObject r) {
+    String powerDebugLine(String key, String name) {
+        String d = powerProbeDebug.get(key);
+        return name + ": " + (d == null ? "not checked yet" : d);
+    }
+    Integer probeLightPower(JSONObject r, String key) {
         SmartLightProtocol.State s = null;
-        try { s = smartFetchStateBlocking(r); } catch (Exception ignored) {}
-        if (s == null || !s.known) return null;
+        try { s = smartFetchStateBlocking(r); }
+        catch (Exception e) {
+            powerProbeDebug.put(key, r.optString("brand") + " "
+                    + r.optString("ip") + ": no reply (" + e + ")");
+            return null;
+        }
+        if (s == null || !s.known) {
+            powerProbeDebug.put(key, r.optString("brand") + " "
+                    + r.optString("ip") + ": no state reply, showing last known");
+            return null;
+        }
+        powerProbeDebug.put(key, r.optString("brand") + " "
+                + r.optString("ip") + ": " + (s.on ? "on" : "off"));
         try {
             r.put("on", s.on);
             if (s.brightness > 0) r.put("brightness", s.brightness);
@@ -2418,64 +2505,101 @@ public class MainActivity extends Activity {
         persistLights();
         return s.on ? 1 : 0;
     }
-    Integer probeTvPower(JSONObject smart) {
-        if (smart == null) return null;
+    Integer probeTvPower(JSONObject smart, String key) {
+        if (smart == null) { powerProbeDebug.put(key, "Smart TV: not linked"); return null; }
         String platform = smart.optString("platform"), ip = smart.optString("ip");
-        if (ip.isEmpty()) return null;
+        if (ip.isEmpty()) { powerProbeDebug.put(key, platform + ": no IP saved"); return null; }
         try {
             switch (platform) {
                 case "roku": {
-                    HttpRes res = http("GET", "http://" + ip + ":8060/query/device-info", null, null);
-                    if (res.code != 200) return null;
+                    HttpRes res = httpFast("GET", "http://" + ip + ":8060/query/device-info");
+                    if (res.code != 200) {
+                        powerProbeDebug.put(key, "Roku " + ip + ": HTTP " + res.code);
+                        return null;
+                    }
                     String pm = xmlTag(res.body, "power-mode");
-                    if (pm.isEmpty()) return 1;
+                    if (pm.isEmpty()) {
+                        powerProbeDebug.put(key, "Roku " + ip + ": reachable, no power-mode (on)");
+                        return 1;
+                    }
                     boolean on = pm.equalsIgnoreCase("PowerOn");
+                    powerProbeDebug.put(key, "Roku " + ip + ": power-mode=" + pm);
                     try { smart.put("on", on); } catch (Exception ignored) {}
                     persistSaved();
                     return on ? 1 : 0;
                 }
                 case "samsung": {
-                    HttpRes res = http("GET", "http://" + ip + ":8001/api/v2/", null, null);
-                    if (res.code != 200) return null;
+                    HttpRes res = httpFast("GET", "http://" + ip + ":8001/api/v2/");
+                    if (res.code != 200) {
+                        powerProbeDebug.put(key, "Samsung " + ip + ": HTTP " + res.code);
+                        return null;
+                    }
                     String ps = "";
                     try { ps = new JSONObject(res.body).optJSONObject("device")
                             .optString("PowerState"); } catch (Exception ignored) {}
                     boolean on = !ps.equalsIgnoreCase("standby");
+                    powerProbeDebug.put(key, "Samsung " + ip + ": PowerState="
+                            + (ps.isEmpty() ? "(none, reachable=on)" : ps));
                     try { smart.put("on", on); } catch (Exception ignored) {}
                     persistSaved();
                     return on ? 1 : 0;
                 }
                 case "lg": {
-                    String key = loadSecret("tv_" + smart.optString("id"));
-                    if (key.isEmpty()) return null; // never trigger pairing
-                    if (!portOpen(ip, 3001, 900) && !portOpen(ip, 3000, 900))
+                    String lgKey = loadSecret("tv_" + smart.optString("id"));
+                    if (lgKey.isEmpty()) { // never trigger pairing
+                        powerProbeDebug.put(key, "LG " + ip + ": not paired, showing last known");
                         return null;
-                    String resp = lgRequestBody(ip, key,
+                    }
+                    if (!portOpen(ip, 3001, 700) && !portOpen(ip, 3000, 700)) {
+                        powerProbeDebug.put(key, "LG " + ip + ": port closed, showing last known");
+                        return null;
+                    }
+                    String key2 = lgKey;
+                    String resp = lgRequestBody(ip, key2,
                             "ssap://com.webos.service.tvpower/power/getPowerState", null);
                     String low = resp.toLowerCase(java.util.Locale.US);
                     if (low.contains("\"state\":\"active\"")
                             || low.contains("screen on")) {
                         try { smart.put("on", true); } catch (Exception ignored) {}
-                        persistSaved(); return 1;
+                        persistSaved();
+                        powerProbeDebug.put(key, "LG " + ip + ": active/on");
+                        return 1;
                     }
                     if (low.contains("suspend") || low.contains("standby")
                             || low.contains("screen off")) {
                         try { smart.put("on", false); } catch (Exception ignored) {}
-                        persistSaved(); return 0;
+                        persistSaved();
+                        powerProbeDebug.put(key, "LG " + ip + ": standby/off");
+                        return 0;
                     }
+                    powerProbeDebug.put(key, "LG " + ip + ": unrecognised state reply");
                     return null;
                 }
                 default: { // Fire / Android: only over a live ADB session
                     if (adbSock == null || !ip.equals(adbSockIp)
-                            || adbSock.isClosed()) return null;
+                            || adbSock.isClosed()) {
+                        powerProbeDebug.put(key, platform + " " + ip
+                                + ": no live ADB session, showing last known (open its pad to connect)");
+                        return null;
+                    }
                     String out = adbShell(ip, "dumpsys power | grep -i mWakefulness");
                     String low = out.toLowerCase(java.util.Locale.US);
-                    if (low.contains("awake")) return 1;
-                    if (low.contains("asleep") || low.contains("dozing")) return 0;
+                    if (low.contains("awake")) {
+                        powerProbeDebug.put(key, platform + " " + ip + ": Awake");
+                        return 1;
+                    }
+                    if (low.contains("asleep") || low.contains("dozing")) {
+                        powerProbeDebug.put(key, platform + " " + ip + ": Asleep");
+                        return 0;
+                    }
+                    powerProbeDebug.put(key, platform + " " + ip + ": dumpsys gave no wakefulness");
                     return null;
                 }
             }
-        } catch (Exception e) { return null; }
+        } catch (Exception e) {
+            powerProbeDebug.put(key, platform + " " + ip + ": no reply (" + e + ")");
+            return null;
+        }
     }
     // ---------- Settings ----------
     LinearLayout settingCard(LinearLayout parent, String title) {
@@ -2863,6 +2987,29 @@ public class MainActivity extends Activity {
         updateCheckButton.setMinHeight(dp(52));
         updateCheckButton.setOnClickListener(v -> checkForUpdates(true));
         updates.addView(updateCheckButton, lp(-1, -2, 14));
+        LinearLayout powerCard = settingCard(l, "POWER STATE CHECK");
+        powerCard.addView(text(powerProbeAt == 0
+                ? "No check yet this launch."
+                : "Last check: " + new java.text.SimpleDateFormat(
+                        "h:mm:ss a", java.util.Locale.US)
+                        .format(new java.util.Date(powerProbeAt))
+                        + " — probes run immediately on open, in parallel.",
+                14, SUB, false));
+        for (JSONObject r : saved)
+            if ("Smart TV".equals(r.optString("type")) || hasFunction(r, "Power"))
+                powerCard.addView(text(powerDebugLine(devKey(r),
+                        r.optString("name")), 13, SUB, false), lp(-1, -2, 6));
+        for (JSONObject r : lights)
+            powerCard.addView(text(powerDebugLine(lightKey(r),
+                    r.optString("name")), 13, SUB, false), lp(-1, -2, 6));
+        Button powerRefresh = btn("Refresh power states now", BLUE, onAccent(), 99);
+        powerRefresh.setMinHeight(dp(52));
+        powerRefresh.setOnClickListener(v -> {
+            toast("Checking devices\u2026");
+            refreshPowerStates(true);
+            ui.postDelayed(() -> rebuildKeepingScroll(this::showSettings), 2500);
+        });
+        powerCard.addView(powerRefresh, lp(-1, -2, 14));
         LinearLayout about = settingCard(l, "ABOUT");
         about.addView(text("Couch Commander - Universal Remote "
                 + currentVersionName(), 17, INK, false));
@@ -4722,6 +4869,25 @@ public class MainActivity extends Activity {
         conn.disconnect();
         return res;
     }
+    /** Fast-timeout GET for power probes: answer in ~1.5s or give up. */
+    HttpRes httpFast(String method, String url) throws Exception {
+        HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+        Compat.enableTls12(conn);
+        conn.setRequestMethod(method);
+        conn.setConnectTimeout(1500); conn.setReadTimeout(2000);
+        HttpRes res = new HttpRes();
+        res.code = conn.getResponseCode();
+        InputStream in = res.code >= 400 ? conn.getErrorStream() : conn.getInputStream();
+        if (in != null) {
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192]; int n;
+            while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+            in.close();
+            res.body = new String(bos.toByteArray(), StandardCharsets.UTF_8);
+        }
+        conn.disconnect();
+        return res;
+    }
     void udpSend(String ip, int port, byte[] data) throws Exception {
         try (DatagramSocket sock = new DatagramSocket()) {
             sock.setBroadcast(true);
@@ -4903,7 +5069,7 @@ public class MainActivity extends Activity {
         switch (brand) {
             case "WiZ": {
                 String resp = udpRequest(ip, SmartLightProtocol.WIZ_PORT,
-                        SmartLightProtocol.wizGetPilot().getBytes(StandardCharsets.UTF_8), 2500);
+                        SmartLightProtocol.wizGetPilot().getBytes(StandardCharsets.UTF_8), 1500);
                 return SmartLightProtocol.parseWizState(resp); }
             case "Yeelight":
                 return SmartLightProtocol.parseYeelightState(
@@ -4919,7 +5085,7 @@ public class MainActivity extends Activity {
             case "LIFX": {
                 byte[] resp = udpRequestBytes(ip, SmartLightProtocol.LIFX_PORT,
                         SmartLightProtocol.lifxGetColor(
-                                SmartLightProtocol.hexToBytes(r.optString("deviceId"))), 2500);
+                                SmartLightProtocol.hexToBytes(r.optString("deviceId"))), 1500);
                 return SmartLightProtocol.parseLifxState(resp); }
             case "Govee": {
                 GoveeProtocol.LightState gs = goveeFetchState(r);
@@ -4933,21 +5099,31 @@ public class MainActivity extends Activity {
     GoveeProtocol.LightState goveeFetchState(JSONObject r) throws Exception {
         String ip = r.optString("ip");
         if (!ip.isEmpty()) {
+          try {
             synchronized (goveeLock) {
                 WifiManager.MulticastLock lock = multicastLock();
                 try (DatagramSocket sock = new DatagramSocket(null)) {
                     sock.setReuseAddress(true);
                     sock.bind(new InetSocketAddress(GoveeProtocol.LAN_REPLY_PORT));
-                    sock.setSoTimeout(2500);
+                    sock.setSoTimeout(1500);
                     byte[] q = GoveeProtocol.lanStatus().getBytes(StandardCharsets.UTF_8);
                     sock.send(new DatagramPacket(q, q.length,
                             InetAddress.getByName(ip), GoveeProtocol.LAN_CONTROL_PORT));
                     byte[] buf = new byte[2048];
                     DatagramPacket pkt = new DatagramPacket(buf, buf.length);
                     sock.receive(pkt);
-                    return GoveeProtocol.parseStatus(new String(pkt.getData(), 0,
-                            pkt.getLength(), StandardCharsets.UTF_8));
+                    GoveeProtocol.LightState lan = GoveeProtocol.parseStatus(
+                            new String(pkt.getData(), 0, pkt.getLength(),
+                                    StandardCharsets.UTF_8));
+                    if (lan.known || loadSecret("govee_api_key").isEmpty())
+                        return lan;
+                    // unknown LAN reply: fall through to cloud below
                 } finally { if (lock != null) lock.release(); }
+            }
+          } catch (Exception lanErr) {
+                // LAN silent (DHCP moved / LAN Control off): fall
+                // through to cloud state if an API key is saved.
+                if (loadSecret("govee_api_key").isEmpty()) throw lanErr;
             }
         }
         String key = loadSecret("govee_api_key");
