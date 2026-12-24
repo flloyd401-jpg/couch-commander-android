@@ -42,8 +42,9 @@ the carrying path in-app and from widgets; LAN keys run serially
 so rapid taps keep order. Wizard testing still blasts IR.
 Roku Input over LAN jumps to HDMI 1 (no ECP input-cycle key).
 
-## TV screen grab (v7.15)
-Smart TV pads (and IR pads linked to a Smart TV) show a TV screen card:
+## TV screen grab (v7.15, moved to bottom v7.17)
+Smart TV pads (and IR pads linked to a Smart TV) show a TV screen card
+at the bottom of the pad, below the controls and streaming section:
 Fire TV / Android TV get a real ADB screenshot, LG webOS uses SSAP
 executeOneShot where the set allows it, Roku shows open app + playback
 state + app icon (retail Roku has no screenshot API), and Samsung shows

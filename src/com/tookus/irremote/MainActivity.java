@@ -4900,10 +4900,6 @@ public class MainActivity extends Activity {
         l.addView(padHead);
         l.addView(text(type + "  •  " + r.optString("brand") + " " + r.optString("model"), 14, SUB, false), lp(-1, -2, 4));
         addLinkBanner(l, idx, r);
-        // Linked smart TV: screen grab from the IR pad too (tap to
-        // grab, so opening the pad never triggers an ADB prompt).
-        if (hasNetLink(r) && linkTargetLight(r) == null)
-            addScreenGrabCard(l, linkedSmart(r), false);
         // top row power / input / mute
         LinearLayout top = row();
         IconView power = iconPadBtn(r, "Power", "power", "Power", RED, Color.WHITE);
@@ -5006,6 +5002,11 @@ public class MainActivity extends Activity {
         Button all = btn("All buttons", Color.TRANSPARENT, accentInk(), 99);
         all.setOnClickListener(v -> showAllButtons(idx));
         l.addView(all, lp(-1, dp(50), 18));
+        // Linked smart TV: screen grab at the bottom of the IR pad
+        // too (tap to grab, so opening the pad never triggers an
+        // ADB prompt).
+        if (hasNetLink(r) && linkTargetLight(r) == null)
+            addScreenGrabCard(l, linkedSmart(r), false);
         setContentView(scroll(l));
     }
     void sendAcTemp(JSONObject r, String fn) {
@@ -8019,8 +8020,8 @@ tintSeek(temp, BLUE, BLUE);
         l.addView(row, lp(-1, -2, 14));
     }
 
-    // ---------- TV screen grab / preview (v7.15) ----------
-    /** Card at the top of a TV pad showing what's on the TV screen.
+    // ---------- TV screen grab / preview (v7.15, bottom v7.17) ----------
+    /** Card at the bottom of a TV pad showing what's on the TV screen.
      *  Fire/Android: real ADB screencap PNG. LG: SSAP executeOneShot
      *  image. Roku: no retail screenshot API, so active app + playback
      *  state + app icon instead. Samsung: honest no-capture note.
@@ -8248,7 +8249,6 @@ tintSeek(temp, BLUE, BLUE);
                 + (smart != null ? smart.optString("ip") : "") + "  •  checking…",
                 14, SUB, false);
         l.addView(connStatus, lp(-1, -2, 4));
-        addScreenGrabCard(l, smart, true);
         // top row power / input / mute
         LinearLayout top = row();
         IconView power = new IconView(this, "power", Color.WHITE, RED, 99, "Power");
@@ -8354,6 +8354,9 @@ tintSeek(temp, BLUE, BLUE);
         repair.setOnClickListener(v -> showLinkTv(idx));
         conn.addView(repair, lp(-1, dp(44), 6));
         l.addView(conn, lp(-1, -2, 18));
+        // What's on / screen grab at the bottom, below controls,
+        // streaming and connection (auto-grabs once on open).
+        addScreenGrabCard(l, smart, true);
         setContentView(scroll(l));
         // live connection probe
         if (smart != null) bg(() -> {
