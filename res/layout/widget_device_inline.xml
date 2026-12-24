@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Couch Commander device widget, wide-but-short tier (~4x1):
+     name + Vol-/Vol+ + power in ONE horizontal row, so a short
+     widget still gets buttons instead of name-only. Rendered from
+     cached state only; no polling (updatePeriodMillis=0). -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/w_root" android:layout_width="match_parent"
+    android:layout_height="match_parent" android:orientation="horizontal"
+    android:padding="12dp" android:gravity="center_vertical"
+    android:background="@drawable/widget_bg_dark">
+    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content"
+        android:layout_weight="1" android:orientation="vertical">
+        <TextView android:id="@+id/w_title" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:text="Living room TV"
+            android:textSize="16sp" android:textStyle="bold" android:maxLines="1"
+            android:ellipsize="end" android:textColor="#F2F4F8"/>
+        <TextView android:id="@+id/w_subtitle" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:text="Smart TV"
+            android:textSize="11sp" android:maxLines="1" android:ellipsize="end"
+            android:textColor="#9AA3B2"/>
+        <TextView android:id="@+id/w_hint" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:text=""
+            android:textSize="11sp" android:maxLines="1" android:ellipsize="end"
+            android:visibility="gone" android:textColor="#9AA3B2"/>
+    </LinearLayout>
+    <TextView android:id="@+id/w_a0" android:layout_width="58dp" android:layout_height="48dp"
+        android:layout_marginStart="8dp" android:gravity="center"
+        android:text="Vol -" android:textSize="14sp" android:textStyle="bold"
+        android:maxLines="1" android:ellipsize="end"
+        android:background="@drawable/widget_chip_dark" android:textColor="#F2F4F8"/>
+    <TextView android:id="@+id/w_a1" android:layout_width="58dp" android:layout_height="48dp"
+        android:layout_marginStart="8dp" android:gravity="center"
+        android:text="Vol +" android:textSize="14sp" android:textStyle="bold"
+        android:maxLines="1" android:ellipsize="end"
+        android:background="@drawable/widget_chip_dark" android:textColor="#F2F4F8"/>
+    <ImageView android:id="@+id/w_power" android:layout_width="52dp"
+        android:layout_height="52dp" android:layout_marginStart="8dp"
+        android:padding="13dp" android:scaleType="fitCenter"
+        android:src="@drawable/ic_widget_power"
+        android:background="@drawable/widget_power"
+        android:contentDescription="Power"/>
+</LinearLayout>

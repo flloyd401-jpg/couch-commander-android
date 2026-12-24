@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_device_desc">Control one saved device — TV, soundbar, fan, Smart TV or smart light. Pick the device and its quick buttons. No polling, battery-friendly.</string>
+    <string name="widget_room_desc">One room at a glance: power everything on or off, tap a device to open its remote. No polling, battery-friendly.</string>
+    <string name="widget_favorites_desc">Your favorite devices as one-tap power tiles. No polling, battery-friendly.</string>
+</resources>

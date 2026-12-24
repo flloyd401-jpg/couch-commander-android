@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Paths UpdateFileProvider may serve: downloaded update APKs only.
+     Standard FileProvider format; the provider enforces the same
+     directories in code (framework-only app, no AndroidX). -->
+<paths>
+    <cache-path name="updates" path="updates/"/>
+    <files-path name="updates_files" path="updates/"/>
+</paths>

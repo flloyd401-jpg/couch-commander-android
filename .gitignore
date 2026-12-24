@@ -1,0 +1,10 @@
+*.keystore
+*.jks
+keystore-password.txt
+release/
+build-tmp/
+*.apk
+*.aab
+*.idsig
+__pycache__/
+local.properties

@@ -1,0 +1,8444 @@
+package com.tookus.irremote;
+
+import android.animation.ValueAnimator;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Context;
+import android.content.DialogInterface;
+import android.content.SharedPreferences;
+import android.content.res.ColorStateList;
+import android.content.res.Configuration;
+import android.media.AudioManager;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.LinearGradient;
+import android.graphics.Outline;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RadialGradient;
+import android.graphics.Shader;
+import android.graphics.SweepGradient;
+import android.graphics.RectF;
+import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.RippleDrawable;
+import android.graphics.drawable.StateListDrawable;
+import android.hardware.ConsumerIrManager;
+import android.hardware.usb.UsbConstants;
+import android.hardware.usb.UsbDevice;
+import android.hardware.usb.UsbDeviceConnection;
+import android.hardware.usb.UsbEndpoint;
+import android.hardware.usb.UsbInterface;
+import android.hardware.usb.UsbManager;
+import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.media.AudioAttributes;
+import android.media.AudioFormat;
+import android.media.AudioTrack;
+import android.net.Uri;
+import android.net.wifi.WifiManager;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Base64;
+import android.util.TypedValue;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.text.Editable;
+import android.text.InputType;
+import android.text.TextWatcher;
+import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
+import android.provider.Settings;
+import android.view.MotionEvent;
+import android.view.animation.DecelerateInterpolator;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
+import android.view.WindowManager;
+import android.widget.ArrayAdapter;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.ScrollView;
+import android.widget.SeekBar;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.util.zip.GZIPInputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
+import java.net.HttpURLConnection;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.URL;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.Date;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.concurrent.Executors;
+
+/**
+ * Tookus IR Remote — universal IR remote in HONOR Smart Remote (MagicOS) style.
+ * Original code; code database derived from open Flipper-IRDB.
+ */
+public class MainActivity extends Activity {
+    // MagicOS palette
+    static int BG = 0xFFF2F3F5, CARD = 0xFFFFFFFF, INK = 0xFF111318, SUB = 0xFF8A8F98;
+    static int BLUE = 0xFF256FFF, RED = 0xFFE53935, GREEN = 0xFF16A34A, CHIP = 0xFFE9EBEF, TINT = 0xFFEAF1FF;
+    static final int[] ACCENTS = {0xFF256FFF, 0xFF7C3AED, 0xFF0E9594, 0xFFF97316, 0xFFDB2777, 0xFF16A34A};
+    static final String[] ACCENT_NAMES = {"Blue", "Purple", "Teal", "Orange", "Pink", "Green"};
+    boolean darkMode = false, oledMode = false, haptics = true, pressSound = false, animations = true;
+    final List<Runnable> accentRefreshers = new ArrayList<>();
+    static double luminance(int c) {
+        double r = Color.red(c) / 255.0, g = Color.green(c) / 255.0, b = Color.blue(c) / 255.0;
+        r = r <= 0.03928 ? r / 12.92 : Math.pow((r + 0.055) / 1.055, 2.4);
+        g = g <= 0.03928 ? g / 12.92 : Math.pow((g + 0.055) / 1.055, 2.4);
+        b = b <= 0.03928 ? b / 12.92 : Math.pow((b + 0.055) / 1.055, 2.4);
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    }
+    /** Text/icon color that stays readable on top of the accent color. */
+    static int onAccent() { return luminance(BLUE) > 0.20 ? 0xFF111318 : Color.WHITE; }
+    static int blend(int a, int b, float fa) {
+        return Color.rgb((int) (Color.red(a) * fa + Color.red(b) * (1 - fa)),
+                (int) (Color.green(a) * fa + Color.green(b) * (1 - fa)),
+                (int) (Color.blue(a) * fa + Color.blue(b) * (1 - fa)));
+    }
+    /** Accent adjusted so it stays readable as text/icons on the background. */
+    int accentInk() {
+        int c = BLUE;
+        if (darkMode) { while (luminance(c) < 0.18) c = blend(c, Color.WHITE, 0.82f); }
+        else { while (luminance(c) > 0.42) c = blend(c, Color.BLACK, 0.82f); }
+        return c;
+    }
+    static String hexOf(int c) {
+        return String.format(Locale.US, "#%02X%02X%02X", Color.red(c), Color.green(c), Color.blue(c));
+    }
+    float densityScale = 1f;
+    float fontScale() { return getResources().getConfiguration().fontScale; }
+    /** Button whose label auto-shrinks (API 26+) instead of clipping at
+     *  large system font scales; pre-26 falls back to a scaled-down size. */
+    class FitButton extends Button {
+        FitButton(Context c) { super(c); setMinWidth(0); setMinimumWidth(0);
+            setMinHeight(0); setMinimumHeight(0); setIncludeFontPadding(false);
+            setMaxLines(2); setEllipsize(null); }
+        @Override public void setTextSize(float size) { setTextSize(TypedValue.COMPLEX_UNIT_SP, size); }
+        @Override public void setTextSize(int unit, float size) {
+            if (unit != TypedValue.COMPLEX_UNIT_SP) { super.setTextSize(unit, size); return; }
+            if (Build.VERSION.SDK_INT >= 26) {
+                super.setTextSize(unit, size);
+                setAutoSizeTextTypeUniformWithConfiguration(9,
+                        Math.max(10, (int) Math.ceil(size)), 1, TypedValue.COMPLEX_UNIT_SP);
+            } else super.setTextSize(unit, size / Math.max(1f, fontScale() * 0.9f));
+        }
+    }
+    /** Single-line title that deterministically shrinks to fit instead of
+     *  clipping/ellipsizing. Android autosize stops at its minimum size,
+     *  which at large font scales is still too wide ("Commander" clipped
+     *  to "Comman" on Justin's HONOR) — so we measure with Paint at the
+     *  max size and scale down by exactly avail/measured (TextFit),
+     *  accounting for fontScale (via scaledDensity), letter spacing,
+     *  padding, and italic/shadow overhang. Refits on every size change,
+     *  so it is correct on any device width/font scale. */
+    class FitTextView extends TextView {
+        float maxSp = 0, minSp = 0, explicitAvailPx = 0;
+        boolean applyingFit = false;
+        FitTextView(Context c) { super(c); setSingleLine(true); setEllipsize(null);
+            setIncludeFontPadding(false);
+            if (Build.VERSION.SDK_INT >= 26)
+                setAutoSizeTextTypeWithDefaults(AUTO_SIZE_TEXT_TYPE_NONE);
+        }
+        void fit(float maxSp, float minSp) {
+            this.maxSp = maxSp; this.minSp = minSp;
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, maxSp);
+            refit(getWidth());
+        }
+        /** Fit within an explicit available width (px) — for wrap-content
+         *  views like the tagline pill, whose own width is not a bound. */
+        float fitWithin(float maxSp, float minSp, float availPx) {
+            this.maxSp = maxSp; this.minSp = minSp; this.explicitAvailPx = availPx;
+            return refit(availPx);
+        }
+        /** Measure at maxSp and scale down to fit availPx; returns size used. */
+        float refit(float availPx) {
+            if (maxSp <= 0 || availPx <= 0 || getText() == null
+                    || getText().length() == 0) return getTextSize()
+                    / getResources().getDisplayMetrics().scaledDensity;
+            float scaledDensity = getResources().getDisplayMetrics().scaledDensity;
+            float maxPx = maxSp * scaledDensity; // sp -> px incl. fontScale
+            Paint p = new Paint(getPaint());
+            p.setTextSize(maxPx);
+            String s = getText().toString();
+            float measured = p.measureText(s);
+            // Letter spacing (em) is added per character by TextView but
+            // not fully reflected in Paint.measureText — reserve it.
+            if (Build.VERSION.SDK_INT >= 21)
+                measured += Math.abs(getLetterSpacing()) * maxPx * s.length();
+            // Italic slant + shadow glow overhang past the advance width.
+            measured += maxPx * 0.16f;
+            // Padding is fixed dp (doesn't shrink with text) — reserve it
+            // separately so the scaled text + padding still fits exactly.
+            float size = TextFit.fittedSizeSp(measured, availPx, maxSp, minSp,
+                    getPaddingLeft() + getPaddingRight());
+            float curSp = getTextSize() / scaledDensity;
+            if (Math.abs(size - curSp) > 0.05f && !applyingFit) {
+                applyingFit = true;
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, size);
+                applyingFit = false;
+            }
+            return size;
+        }
+        @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
+            super.onSizeChanged(w, h, ow, oh);
+            float avail = explicitAvailPx > 0 ? Math.min(w, explicitAvailPx) : w;
+            refit(avail);
+        }
+        @Override public void setText(CharSequence text, BufferType type) {
+            super.setText(text, type);
+            if (maxSp > 0 && getWidth() > 0)
+                refit(explicitAvailPx > 0
+                        ? Math.min(getWidth(), explicitAvailPx) : getWidth());
+        }
+    }
+    /** Fit-to-width title painted with a horizontal color gradient
+     *  (hero branding: "Commander" in the user's accent). The shader is
+     *  (re)built on size change so it always spans the measured text. */
+    class GradientFitTextView extends FitTextView {
+        final int from, to;
+        GradientFitTextView(Context c, int from, int to) {
+            super(c); this.from = from; this.to = to; setTextColor(from);
+        }
+        @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
+            super.onSizeChanged(w, h, ow, oh);
+            refreshShader();
+        }
+        @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
+            super.onLayout(changed, l, t, r, b);
+            // Autosize may settle after onSizeChanged; rebuild so the
+            // gradient spans the final measured text, not a stale size.
+            refreshShader();
+        }
+        void refreshShader() {
+            float tw = Math.max(1f, getPaint().measureText(getText().toString()));
+            getPaint().setShader(new LinearGradient(0, 0, tw, 0,
+                    from, to, Shader.TileMode.CLAMP));
+        }
+    }
+    TextView fitTitle(String str, int sp, int color) {
+        FitTextView t = new FitTextView(this); t.setText(str); t.setTextColor(color);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        // Full width of its column so refit() has a real bound (callers in
+        // weighted rows override with weight params). Preferred floor is
+        // low — deterministic fit keeps shrinking rather than clipping.
+        t.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
+        t.fit(sp, Math.max(10, sp * 0.5f));
+        return t;
+    }
+    // "Smart TV" first + prominent: full network remote (Roku / LG webOS /
+    // Fire TV / Android TV / Samsung) with NO IR blaster needed, so phones
+    // without a blaster (most Samsung/Pixel) are first-class too. IR types
+    // and Smart light coexist unchanged.
+    static final String[] TYPES = {"Smart TV", "TV", "Soundbar", "AC", "Fan", "Cable Box", "DVD", "Blu-ray",
+            "Projector", "Receiver", "Streaming", "Light", "Heater", "Speaker", "Other", "Smart light"};
+    static final Map<String, String> ONLINE_CAT = new LinkedHashMap<>();
+    static {
+        ONLINE_CAT.put("TV", "TVs"); ONLINE_CAT.put("Soundbar", "SoundBars"); ONLINE_CAT.put("AC", "ACs");
+        ONLINE_CAT.put("Fan", "Fans"); ONLINE_CAT.put("Cable Box", "Cable_Boxes"); ONLINE_CAT.put("DVD", "DVD_Players");
+        ONLINE_CAT.put("Blu-ray", "Blu-Ray"); ONLINE_CAT.put("Projector", "Projectors");
+        ONLINE_CAT.put("Receiver", "Audio_and_Video_Receivers"); ONLINE_CAT.put("Streaming", "Streaming_Devices");
+        ONLINE_CAT.put("Light", "LED_Lighting"); ONLINE_CAT.put("Heater", "Heaters"); ONLINE_CAT.put("Speaker", "Speakers");
+    }
+
+    Runnable backAction = null; // null = home (back exits)
+    ConsumerIrManager ir;
+    List<JSONObject> db = new ArrayList<>();
+    List<JSONObject> saved = new ArrayList<>();
+    List<JSONObject> lights = new ArrayList<>(); // saved Govee smart lights
+    // User-created rooms (Google Home-style): {id,name,icon,members[]}.
+    // Fully renameable, nothing preset; members are "dev:<ccId>"/"light:<ccId>"
+    // and a device/light may be in several rooms. selectedRoomId "" = All.
+    List<JSONObject> rooms = new ArrayList<>();
+    String selectedRoomId = "";
+    // Room view: every device/light card shows its own controls
+    // expanded by default (separated per device, scrollable);
+    // chevron collapses. Session-only, keyed by member key.
+    final Set<String> collapsedRoomCards = new HashSet<>();
+    final Handler ui = new Handler(Looper.getMainLooper());
+    final Object goveeLock = new Object(); // serialize UDP 4002 listener use
+    final Map<String, Long> cloudLastCmd = new HashMap<>();
+    int screenToken = 0; // invalidates light-screen polling on navigation
+    // shared segment state (set by addSegmentSection, used by themes)
+    int[] segCountRef; int[][] segColorsRef; Runnable segRebuildRef;
+    Compat.StrCallback segApplyRef;
+    volatile int themeAnimToken = 0; String themeAnimName = "";
+    SharedPreferences prefs;
+    int acTempF = 72;
+    ScrollView currentScroll; // scroll container of the screen now showing
+    UsbManager usbManager;
+    static final String USB_PERM_ACTION = "com.tookus.irremote.USB_PERMISSION";
+    int pendingScrollY = -1;  // restore this Y on the next screen built
+    // UI motion (v6.7): push-over screen transitions + subtle entrances.
+    // pendingNavDir is set by back affordances; direction is otherwise
+    // inferred from home-ness in setContentView. suppressScreenAnim marks
+    // same-screen rebuilds (theme/rename/refresh) that must not slide.
+    int pendingNavDir = AnimProtocol.DIR_NONE;
+    boolean suppressScreenAnim = false, screenAnimRunning = false;
+    FrameLayout screenStage; // push-over stage while a transition runs
+    boolean wasHomeScreen = true, heroEntrancePending = true;
+    // GitHub-release update check (UpdateProtocol): once-per-launch
+    // auto-check + manual check from Settings -> Updates.
+    boolean autoUpdateScheduled = false;
+    volatile boolean updateCheckRunning = false, updateDownloadCancelled = false;
+    HttpURLConnection updateDownloadConn;
+    TextView updateLastCheckedView; // live Settings row, refreshed in place
+    Button updateCheckButton;
+    String pendingInstallPath; // APK waiting on unknown-sources permission
+    long pendingInstallAt = 0;
+
+    @Override protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        ir = (ConsumerIrManager) getSystemService(Context.CONSUMER_IR_SERVICE);
+        usbManager = (UsbManager) getSystemService(Context.USB_SERVICE);
+        BroadcastReceiver usbReceiver = new BroadcastReceiver() {
+            @Override public void onReceive(Context c, Intent intent) {
+                if (USB_PERM_ACTION.equals(intent.getAction())) {
+                    boolean granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false);
+                    toast(granted ? "USB IR dongle ready" : "USB permission denied — dongle can't send");
+                }
+            }
+        };
+        if (Build.VERSION.SDK_INT >= 33)
+            registerReceiver(usbReceiver, new IntentFilter(USB_PERM_ACTION), Context.RECEIVER_NOT_EXPORTED);
+        else registerReceiver(usbReceiver, new IntentFilter(USB_PERM_ACTION));
+        prefs = getSharedPreferences("remotes", MODE_PRIVATE);
+        applySettings();
+        loadDb(); loadSaved(); loadLights(); loadRooms(); ensureMemberIds();
+        if (Build.VERSION.SDK_INT >= 33) {
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                    () -> handleBack());
+        }
+        showHome();
+        handleWidgetIntent(getIntent());
+        scheduleAutoUpdateCheck();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        // Back from the unknown-sources settings screen with an update
+        // APK already downloaded: offer the install right away (only
+        // for a fresh pending install, never a stale surprise).
+        if (pendingInstallPath != null && prefs != null
+                && System.currentTimeMillis() - pendingInstallAt < 10 * 60 * 1000L
+                && (Build.VERSION.SDK_INT < 26
+                    || getPackageManager().canRequestPackageInstalls())) {
+            final File apk = new File(pendingInstallPath);
+            pendingInstallPath = null;
+            if (apk.isFile()) {
+                AlertDialog dialog = themedDialog()
+                    .setTitle("Ready to install")
+                    .setMessage("Couch Commander can now install updates. "
+                        + "Install the downloaded update?")
+                    .setPositiveButton("Install", (d, w) -> installApk(apk))
+                    .setNegativeButton("Later", null).create();
+                dialog.setOnShowListener(d -> {
+                    styleOledDialog(dialog); styleDialogButtons(dialog, false);
+                });
+                dialog.show();
+            }
+        }
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleWidgetIntent(intent);
+    }
+
+    /** Widget deep links: tap a widget header/row to land on that
+     *  device's pad (or the room-filtered home). */
+    void handleWidgetIntent(Intent intent) {
+        if (intent == null) return;
+        String member = intent.getStringExtra("open_member");
+        String roomId = intent.getStringExtra("open_room");
+        intent.removeExtra("open_member");
+        intent.removeExtra("open_room");
+        if (member != null && member.startsWith("dev:")) {
+            String id = member.substring(4);
+            for (int i = 0; i < saved.size(); i++)
+                if (id.equals(saved.get(i).optString("ccId"))) { showPad(i); return; }
+        } else if (member != null && member.startsWith("light:")) {
+            String id = member.substring(6);
+            for (int i = 0; i < lights.size(); i++)
+                if (id.equals(lights.get(i).optString("ccId"))) { showLight(i); return; }
+        } else if (roomId != null && roomById(roomId) != null) {
+            selectedRoomId = roomId;
+            persistRooms();
+            showHome();
+        }
+    }
+
+    void handleBack() {
+        Runnable b = backAction;
+        if (b != null) {
+            backAction = null;
+            pendingNavDir = AnimProtocol.DIR_BACK;
+            b.run();
+        } else finish();
+    }
+    @Override public void onBackPressed() { handleBack(); }
+
+    // ---------- data ----------
+    void loadDb() {
+        try {
+            InputStream raw;
+            try { raw = new GZIPInputStream(getAssets().open("irdb.json.gz")); }
+            catch (Exception e) { raw = getAssets().open("irdb.json"); }
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] chunk = new byte[65536]; int n;
+            while ((n = raw.read(chunk)) > 0) bos.write(chunk, 0, n);
+            raw.close();
+            JSONArray arr = new JSONObject(new String(bos.toByteArray(), StandardCharsets.UTF_8)).getJSONArray("remotes");
+            for (int i = 0; i < arr.length(); i++) db.add(arr.getJSONObject(i));
+        } catch (Exception e) { toast("Code database failed to load"); }
+    }
+    void loadSaved() {
+        saved.clear();
+        try {
+            JSONArray arr = new JSONArray(prefs.getString("saved", "[]"));
+            for (int i = 0; i < arr.length(); i++) saved.add(arr.getJSONObject(i));
+        } catch (Exception ignored) {}
+    }
+    void persistSaved() {
+        JSONArray arr = new JSONArray();
+        for (JSONObject r : saved) arr.put(r);
+        prefs.edit().putString("saved", arr.toString()).apply();
+        CcWidgets.refreshAll(this); // rename/delete/reorder -> widgets
+    }
+
+    // ---------- Settings / theme ----------
+    void applySettings() {
+        String theme = prefs.getString("theme", "light");
+        boolean systemDark = (getResources().getConfiguration().uiMode
+                & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        // "system" follows the phone's light/dark setting (dark, not OLED);
+        // OLED is an explicit choice so true black is never a surprise.
+        oledMode = theme.equals("oled");
+        darkMode = oledMode || theme.equals("dark") || (theme.equals("system") && systemDark);
+        if (oledMode) {
+            // True black: OLED pixels switch fully off, saving battery when
+            // the screen is left on. Cards/chips stay barely-there dark grey
+            // (with a hairline outline, see round()) so controls still read
+            // as separate surfaces; accent + red power are unchanged.
+            BG = 0xFF000000; CARD = 0xFF0A0A0A; INK = 0xFFFFFFFF; SUB = 0xFFA8AEB8;
+            CHIP = 0xFF111111; TINT = 0xFF0A0A0A; GREEN = 0xFF34D399;
+        } else if (darkMode) {
+            BG = 0xFF0F1115; CARD = 0xFF1C1F26; INK = 0xFFF2F4F8; SUB = 0xFF9AA3B2;
+            CHIP = 0xFF262B35; TINT = 0xFF1E2A44; GREEN = 0xFF34D399;
+        } else {
+            BG = 0xFFF2F3F5; CARD = 0xFFFFFFFF; INK = 0xFF111318; SUB = 0xFF8A8F98;
+            CHIP = 0xFFE9EBEF; TINT = 0xFFEAF1FF; GREEN = 0xFF16A34A;
+        }
+        BLUE = prefs.getInt("accent", ACCENTS[0]) | 0xFF000000;
+        TINT = oledMode ? blend(BLUE, BG, 0.20f)
+                : darkMode ? blend(BLUE, BG, 0.28f) : blend(BLUE, onAccent(), 0.12f);
+        String dens = prefs.getString("density", "comfortable");
+        densityScale = dens.equals("compact") ? 0.85f : dens.equals("large") ? 1.15f : 1f;
+        haptics = prefs.getBoolean("haptics", true);
+        animations = prefs.getBoolean("animations", true);
+        pressSound = prefs.getBoolean("sound", false);
+        if (Build.VERSION.SDK_INT >= 21) {
+            getWindow().setStatusBarColor(BG);
+            getWindow().setNavigationBarColor(BG);
+        }
+        getWindow().setBackgroundDrawable(new ColorDrawable(BG));
+        int flags = getWindow().getDecorView().getSystemUiVisibility();
+        int lightFlags = 0;
+        if (Build.VERSION.SDK_INT >= 23)
+            lightFlags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+        if (Build.VERSION.SDK_INT >= 26)
+            lightFlags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        if (darkMode) flags &= ~lightFlags; else flags |= lightFlags;
+        getWindow().getDecorView().setSystemUiVisibility(flags);
+        CcWidgets.refreshAll(this); // theme/accent -> follow-app widgets
+    }
+    void setSetting(String key, String val) { prefs.edit().putString(key, val).apply(); applySettings(); rebuildKeepingScroll(this::showSettings); }
+    void styleInput(EditText et) { et.setTextColor(INK); et.setHintTextColor(SUB); }
+
+    // ---------- IR ----------
+    boolean hasIr() { try { return ir != null && ir.hasIrEmitter(); } catch (Exception e) { return false; } }
+    // Standard ConsumerIrManager only; clamp carrier to device ranges, fall back
+    // to 38kHz, and trim over-long patterns (API limit: under 2 seconds).
+    void transmitCompat(IrEncoder.Signal sig) throws Exception {
+        int carrier = sig.carrierHz > 0 ? sig.carrierHz : 38000;
+        try {
+            ConsumerIrManager.CarrierFrequencyRange[] ranges = ir.getCarrierFrequencies();
+            if (ranges != null && ranges.length > 0) {
+                boolean ok = false; int best = carrier; long bestDist = Long.MAX_VALUE;
+                for (ConsumerIrManager.CarrierFrequencyRange r : ranges) {
+                    if (carrier >= r.getMinFrequency() && carrier <= r.getMaxFrequency()) { ok = true; break; }
+                    int cand = carrier < r.getMinFrequency() ? r.getMinFrequency() : r.getMaxFrequency();
+                    long d = Math.abs((long) cand - carrier);
+                    if (d < bestDist) { bestDist = d; best = cand; }
+                }
+                if (!ok) carrier = best;
+            }
+        } catch (Exception ignored) {}
+        int[] pattern = sig.pattern;
+        long total = 0; for (int v : pattern) total += v;
+        if (total > 1900000L) { // trim trailing repeats to fit API limit
+            int n = 0; long acc = 0;
+            while (n < pattern.length && acc + pattern[n] <= 1900000L) { acc += pattern[n]; n++; }
+            if (n > 0 && n % 2 == 0) n--; // end on a mark
+            int[] trimmed = new int[Math.max(n, 1)];
+            System.arraycopy(pattern, 0, trimmed, 0, trimmed.length);
+            pattern = trimmed;
+        }
+        try { ir.transmit(carrier, pattern); }
+        catch (Exception e1) {
+            if (carrier != 38000) ir.transmit(38000, pattern); // manufacturer quirk fallback
+            else throw e1;
+        }
+    }
+    boolean send(JSONObject remote, String function) {
+        JSONArray code = findButton(remote, function);
+        if (code == null) { toast("No " + function + " code in this remote"); return false; }
+        return sendCode(code);
+    }
+    boolean sendCode(JSONArray code) {
+        try {
+            IrEncoder.Signal sig;
+            if ("RAW".equals(code.optString(0))) {
+                JSONArray d = code.getJSONArray(2); int[] data = new int[d.length()];
+                for (int i = 0; i < d.length(); i++) data[i] = d.getInt(i);
+                sig = IrEncoder.raw(code.optInt(1, 38000), data);
+            } else {
+                sig = IrEncoder.encode(code.optString(0), code.optLong(1), code.optLong(2));
+            }
+            if (sig == null) { toast("Unsupported code format"); return false; }
+            transmitAny(sig);
+            if (haptics) {
+                try {
+                    Vibrator v = (Vibrator) getSystemService(VIBRATOR_SERVICE);
+                    if (v != null) {
+                        if (Build.VERSION.SDK_INT >= 26)
+                            v.vibrate(VibrationEffect.createOneShot(18, VibrationEffect.DEFAULT_AMPLITUDE));
+                        else v.vibrate(18);
+                    }
+                } catch (Exception ignored) {}
+            }
+            if (pressSound) {
+                AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+                if (am != null) am.playSoundEffect(AudioManager.FX_KEY_CLICK, 0.6f);
+            }
+            return true;
+        } catch (Exception e) { toast("IR send failed: " + e.getMessage()); return false; }
+    }
+
+    static String norm(String s) { return s.toLowerCase(Locale.US).replaceAll("[^a-z0-9]", ""); }
+    static final Map<String, String[]> ALIASES = new LinkedHashMap<>();
+    static {
+        ALIASES.put("Power", new String[]{"power", "powertoggle", "onoff", "poweronoff", "standby", "onstandby", "powa", "poweron"});
+        ALIASES.put("Vol+", new String[]{"volup", "volumeup", "vol", "volume", "up"}); // up only as fallback handled below
+        ALIASES.put("Vol-", new String[]{"voldn", "voldown", "volumedown", "vdown", "down"});
+        ALIASES.put("Mute", new String[]{"mute"});
+        ALIASES.put("Input", new String[]{"input", "source", "tvvideo", "inputsource"});
+        ALIASES.put("Ch+", new String[]{"chnext", "chup", "channelup", "progup", "prup"});
+        ALIASES.put("Ch-", new String[]{"chprev", "chdn", "chdown", "channeldown", "progdown", "prdown"});
+        ALIASES.put("Up", new String[]{"up", "directionup", "navup", "arrowup", "cursorup"});
+        ALIASES.put("Down", new String[]{"down", "directiondown", "navdn", "navdown", "arrowdown", "cursordown"});
+        ALIASES.put("Left", new String[]{"left", "directionleft", "navleft", "arrowleft"});
+        ALIASES.put("Right", new String[]{"right", "directionright", "navright", "arrowright"});
+        ALIASES.put("OK", new String[]{"ok", "enter", "select", "confirm"});
+        ALIASES.put("Back", new String[]{"back", "return", "exit", "prev"});
+        ALIASES.put("Menu", new String[]{"menu", "setup", "settings", "home"});
+        ALIASES.put("Home", new String[]{"home", "menu"});
+        ALIASES.put("Play", new String[]{"play", "playpause"});
+        ALIASES.put("Pause", new String[]{"pause", "playpause"});
+        ALIASES.put("Stop", new String[]{"stop"});
+        ALIASES.put("Next", new String[]{"next", "skipnext", "ff", "fastforward"});
+        ALIASES.put("Prev", new String[]{"prev", "previous", "skipprev", "rew", "rewind"});
+        ALIASES.put("Bass+", new String[]{"bassup", "bass", "subwooferup", "subup", "swup"});
+        ALIASES.put("Bass-", new String[]{"bassdn", "bassdown", "subwooferdown", "subdown", "swdown"});
+        ALIASES.put("Treble+", new String[]{"trebleup", "treble"});
+        ALIASES.put("Treble-", new String[]{"trebledn", "trebledown"});
+        ALIASES.put("Temp+", new String[]{"temp", "tempup", "temperatureup", "up"});
+        ALIASES.put("Temp-", new String[]{"temp", "tempdn", "tempdown", "temperaturedown", "down"});
+        ALIASES.put("Mode", new String[]{"mode"});
+        ALIASES.put("Fan Speed", new String[]{"fan", "fanspeed", "windspeed", "speed"});
+        ALIASES.put("Swing", new String[]{"swing", "oscillate", "udwindmode", "lrwindmode"});
+        ALIASES.put("Timer", new String[]{"timer", "sleep"});
+        ALIASES.put("Speed", new String[]{"speed", "fanspeed", "windspeed"});
+        ALIASES.put("Oscillate", new String[]{"oscillate", "swing", "rotate"});
+        ALIASES.put("EQ", new String[]{"eq", "soundmode", "sound", "audio", "surround"});
+        ALIASES.put("Info", new String[]{"info", "display"});
+        ALIASES.put("Guide", new String[]{"guide", "epg"});
+    }
+    JSONArray findButton(JSONObject remote, String function) {
+        JSONObject btns = remote.optJSONObject("buttons");
+        if (btns == null) return null;
+        // exact-ish normalized match on function name first
+        String want = norm(function);
+        Iterator<String> it = btns.keys();
+        while (it.hasNext()) { String k = it.next(); if (norm(k).equals(want)) return btns.optJSONArray(k); }
+        String[] aliases = ALIASES.get(function);
+        if (aliases != null) for (String a : aliases) {
+            // for Vol+/Temp+ the bare "up"/"temp" alias is ambiguous; only accept if no real Vol code exists (handled by order)
+            it = btns.keys();
+            while (it.hasNext()) { String k = it.next(); if (norm(k).equals(a)) {
+                if ((function.equals("Vol+") || function.equals("Vol-")) && (a.equals("up") || a.equals("down"))
+                        && hasAny(btns, "volup", "voldn", "volumeup", "volumedown")) continue;
+                return btns.optJSONArray(k);
+            } }
+        }
+        // contains match
+        it = btns.keys();
+        while (it.hasNext()) { String k = it.next(); if (norm(k).contains(want) && want.length() > 2) return btns.optJSONArray(k); }
+        return null;
+    }
+    boolean hasAny(JSONObject btns, String... names) {
+        Iterator<String> it = btns.keys();
+        while (it.hasNext()) { String nk = norm(it.next()); for (String n : names) if (nk.equals(n)) return true; }
+        return false;
+    }
+    boolean hasFunction(JSONObject r, String f) { return findButton(r, f) != null; }
+
+    // ---------- UI helpers (MagicOS style) ----------
+    int dp(int v) { return (int) (v * densityScale * getResources().getDisplayMetrics().density); }
+    /** Density-independent size ignoring the button-size setting (for fit-to-screen grids). */
+    int dpRaw(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
+    /** Transparent background with only a subtle accent ripple while
+     *  pressed (API 21+; pressed-state tint before that). */
+    Drawable pressRipple() {
+        int ripple = (accentInk() & 0x00FFFFFF) | 0x2E000000;
+        if (Build.VERSION.SDK_INT >= 21) {
+            GradientDrawable mask = new GradientDrawable();
+            mask.setColor(Color.WHITE); mask.setCornerRadius(dpRaw(18));
+            return new RippleDrawable(ColorStateList.valueOf(ripple), null, mask);
+        }
+        GradientDrawable pressed = new GradientDrawable();
+        pressed.setColor(ripple); pressed.setCornerRadius(dpRaw(18));
+        StateListDrawable states = new StateListDrawable();
+        states.addState(new int[]{android.R.attr.state_pressed}, pressed);
+        states.addState(new int[]{}, new ColorDrawable(Color.TRANSPARENT));
+        return states;
+    }
+    /** setLetterSpacing is API 21+. */
+    static void letterSpacing(TextView t, float v) {
+        if (Build.VERSION.SDK_INT >= 21) t.setLetterSpacing(v);
+    }
+    /** SeekBar tint lists are API 21+; stock look before that. */
+    static void tintSeek(SeekBar bar, int progress, int thumb) {
+        if (Build.VERSION.SDK_INT >= 21) {
+            bar.setProgressTintList(ColorStateList.valueOf(progress));
+            if (thumb != 0) bar.setThumbTintList(ColorStateList.valueOf(thumb));
+        }
+    }
+    GradientDrawable round(int color, int radiusDp) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(color); g.setCornerRadius(dp(radiusDp));
+        // On true black, near-black cards/chips need a hairline edge or
+        // they vanish into the background.
+        if (oledMode && (color == CARD || color == CHIP || color == TINT))
+            g.setStroke(Math.max(1, dpRaw(1)), 0xFF2A2A2A);
+        return g;
+    }
+    /** Let children draw past their layout bounds (lifted drag card's
+     *  outline + shadow, rotated hero icon). Without this, Android clips
+     *  a scaled card to its parent's bounds and the left/right outline
+     *  is sliced off even though screen padding has room for it. */
+    static void unclip(ViewGroup g) {
+        g.setClipChildren(false);
+        g.setClipToPadding(false);
+    }
+    LinearLayout root() {
+        themeAnimToken++; themeAnimName = "";
+        LinearLayout l = new LinearLayout(this);
+        l.setOrientation(LinearLayout.VERTICAL); l.setBackgroundColor(BG);
+        unclip(l);
+        int wDp = (int) (getResources().getDisplayMetrics().widthPixels
+                / getResources().getDisplayMetrics().density);
+        // Tablet/foldable: cap content width. Minimum 20dp side padding
+        // even in compact button-size mode, so a lifted (1.03x) card's
+        // full outline + shadow always fits inside the screen edge.
+        int side = wDp > 680 ? dp(20 + (wDp - 680) / 2)
+                : Math.max(dp(20), dpRaw(20));
+        l.setPadding(side, dp(18), side, dp(24));
+        return l;
+    }
+    ScrollView scroll(View v) { ScrollView s = new ScrollView(this); s.setBackgroundColor(BG);
+        unclip(s);
+        s.setFillViewport(true);
+        v.setLayoutParams(new ScrollView.LayoutParams(-1, -2));
+        s.addView(v);
+        currentScroll = s;
+        if (pendingScrollY > 0) {
+            // Same-screen refresh (rename, theme change, ...): put the user
+            // back where they were instead of jumping to the top. Restore
+            // after first layout so the content height is known (scrollTo
+            // would clamp to 0 before measure).
+            final int y = pendingScrollY; pendingScrollY = -1;
+            s.getViewTreeObserver().addOnGlobalLayoutListener(
+                    new android.view.ViewTreeObserver.OnGlobalLayoutListener() {
+                public void onGlobalLayout() {
+                    s.getViewTreeObserver().removeOnGlobalLayoutListener(this);
+                    s.scrollTo(0, y);
+                }
+            });
+        }
+        return s; }
+    /** Run a same-screen rebuild (showHome/showSettings/...) keeping scroll Y. */
+    void rebuildKeepingScroll(Runnable rebuild) {
+        pendingScrollY = currentScroll != null ? currentScroll.getScrollY() : -1;
+        boolean prev = suppressScreenAnim;
+        suppressScreenAnim = true; // same-screen refresh: never slide
+        try { rebuild.run(); } finally { suppressScreenAnim = prev; }
+    }
+    Runnable keepingScroll(Runnable r) { return () -> rebuildKeepingScroll(r); }
+    // ---------- UI motion (v6.7) ----------
+    // Tasteful, performant, battery-free: 200-300ms decelerate push-over
+    // screen transitions (single activity, so view-level), capped list
+    // stagger, press feedback, dialog fade/scale. No infinite animations.
+    // Gated by Settings -> Feedback -> Animations AND the system animator
+    // duration scale (0 = reduced motion, everything instant again).
+    float animatorScale() {
+        try {
+            return Settings.Global.getFloat(getContentResolver(),
+                    Settings.Global.ANIMATOR_DURATION_SCALE, 1f);
+        } catch (Exception e) { return 1f; }
+    }
+    boolean animEnabled() {
+        return AnimProtocol.enabled(animations, animatorScale());
+    }
+    static final DecelerateInterpolator DECEL = new DecelerateInterpolator(1.6f);
+
+    /** Every screen in this single-activity app arrives here, so this is
+     *  the one place that animates navigation: forward pushes the new
+     *  screen in from the right over a parallax-drifting old screen,
+     *  back reverses it, home-to-home (room switch) fades/rises.
+     *  Same-screen rebuilds (suppressScreenAnim) swap instantly. */
+    @Override public void setContentView(View view) {
+        ViewGroup content = findViewById(android.R.id.content);
+        View old = content != null && content.getChildCount() > 0
+                ? content.getChildAt(0) : null;
+        boolean refresh = suppressScreenAnim;
+        int requested = pendingNavDir;
+        pendingNavDir = AnimProtocol.DIR_NONE;
+        boolean isHome = backAction == null;
+        int dir = AnimProtocol.resolveDirection(requested, wasHomeScreen, isHome);
+        wasHomeScreen = isHome;
+        int width = getResources().getDisplayMetrics().widthPixels;
+        if (old == null || old == view || screenAnimRunning
+                || !AnimProtocol.shouldAnimateScreen(animEnabled(), refresh,
+                        old != null, width)) {
+            // Rapid navigation mid-transition: cancel the stage cleanly
+            // so its end action can't clobber this newer screen.
+            if (screenStage != null) {
+                for (int i = 0; i < screenStage.getChildCount(); i++)
+                    screenStage.getChildAt(i).animate().cancel();
+                screenStage = null;
+                screenAnimRunning = false;
+            }
+            super.setContentView(view);
+            return;
+        }
+        // Push-over: stack old + new in a frame, slide new in while old
+        // drifts opposite at parallax rate, then settle on the new view
+        // alone. Old view stops taking touches immediately.
+        screenAnimRunning = true;
+        old.animate().cancel();
+        view.animate().cancel();
+        if (old.getParent() instanceof ViewGroup)
+            ((ViewGroup) old.getParent()).removeView(old);
+        FrameLayout stage = new FrameLayout(this);
+        screenStage = stage;
+        stage.setBackgroundColor(BG);
+        unclip(stage);
+        old.setEnabled(false);
+        stage.addView(old, new FrameLayout.LayoutParams(-1, -1));
+        stage.addView(view, new FrameLayout.LayoutParams(-1, -1));
+        // Transparent input blocker for the 260ms transition: prevents
+        // double-tap navigation and taps on the exposed old screen.
+        View blocker = new View(this);
+        blocker.setClickable(true);
+        blocker.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        stage.addView(blocker, new FrameLayout.LayoutParams(-1, -1));
+        super.setContentView(stage);
+        if (dir == AnimProtocol.DIR_NONE) {
+            // Room switch / home-to-home: gentle fade + rise, no slide.
+            view.setAlpha(0f);
+            view.setTranslationY(dpRaw(14));
+            view.animate().alpha(1f).translationY(0f)
+                    .setDuration(AnimProtocol.ENTER_MS).setInterpolator(DECEL)
+                    .withEndAction(() -> settleScreen(stage, view)).start();
+            old.animate().alpha(0f).setDuration(AnimProtocol.ENTER_MS)
+                    .setInterpolator(DECEL).start();
+        } else {
+            view.setTranslationX(AnimProtocol.enterOffsetX(dir, width));
+            // Hairline shadow edge on the incoming screen (API 21+).
+            if (Build.VERSION.SDK_INT >= 21) view.setElevation(dpRaw(8));
+            view.animate().translationX(0f)
+                    .setDuration(AnimProtocol.SCREEN_MS).setInterpolator(DECEL)
+                    .withEndAction(() -> settleScreen(stage, view)).start();
+            old.animate().translationX(AnimProtocol.exitOffsetX(dir, width))
+                    .alpha(0.55f)
+                    .setDuration(AnimProtocol.SCREEN_MS).setInterpolator(DECEL)
+                    .start();
+        }
+    }
+    void settleScreen(FrameLayout stage, View view) {
+        if (screenStage != stage) return; // superseded by a newer screen
+        screenStage = null;
+        screenAnimRunning = false;
+        view.setAlpha(1f);
+        view.setTranslationX(0f);
+        view.setTranslationY(0f);
+        if (Build.VERSION.SDK_INT >= 21) view.setElevation(0f);
+        if (view.getParent() instanceof ViewGroup)
+            ((ViewGroup) view.getParent()).removeView(view);
+        super.setContentView(view);
+    }
+
+    /** Subtle entrance for a list item: fade + small rise, staggered by
+     *  position (capped). Skipped on same-screen refreshes so renames /
+     *  theme changes don't replay the cascade. */
+    void enterItem(View v, int index) {
+        if (!animEnabled() || suppressScreenAnim) return;
+        v.setAlpha(0f);
+        v.setTranslationY(dpRaw(14));
+        v.animate().alpha(1f).translationY(0f)
+                .setStartDelay(AnimProtocol.staggerDelayMs(index))
+                .setDuration(AnimProtocol.ENTER_MS).setInterpolator(DECEL)
+                .withEndAction(() -> { v.setAlpha(1f); v.setTranslationY(0f); })
+                .start();
+    }
+
+    /** Press feedback: quick scale dip while touched, spring back on
+     *  release. Returns false from the touch listener so clicks,
+     *  long-presses and scrolling behave exactly as before. */
+    void pressFeedback(View v, float scale) {
+        v.setOnTouchListener((view, e) -> {
+            if (animEnabled()) {
+                int a = e.getActionMasked();
+                if (a == MotionEvent.ACTION_DOWN)
+                    view.animate().scaleX(scale).scaleY(scale)
+                            .setDuration(AnimProtocol.PRESS_MS)
+                            .setInterpolator(DECEL).start();
+                else if (a == MotionEvent.ACTION_UP
+                        || a == MotionEvent.ACTION_CANCEL)
+                    view.animate().scaleX(1f).scaleY(1f)
+                            .setDuration(AnimProtocol.PRESS_MS)
+                            .setInterpolator(DECEL).start();
+            }
+            return false;
+        });
+    }
+
+
+    // ---------- Hold-and-drag reorder (home device + light lists) ----------
+    // Press and hold a card: it lifts (scale/shadow/accent edge + haptic),
+    // then drag up/down — neighbours animate aside, edge auto-scrolls,
+    // drop persists the new order immediately. Hold and release WITHOUT
+    // dragging opens the options menu (rename / move up / move down /
+    // delete), so that path — and TalkBack long-press — still work.
+    // A quick tap opens the pad and a swipe scrolls, as before: the lift
+    // only starts if the finger stays put for ~320ms (before the system
+    // long-press fires, which we then suppress), and the power button is
+    // a child view so its taps never reach the card's touch listener.
+    class DragState {
+        View card; LinearLayout container; List<View> cards; List<?> data;
+        Runnable persist; Runnable options;
+        // Filtered (room) lists: drop reorders visible slots in the global
+        // list instead of moving within `data` directly.
+        Compat.PairCallback dropHandler;
+        int from, target; float downRawY, lastRawY, scrollComp, maxAbsDy;
+        float[] centers; float slot;
+        boolean dragging, suppressMenu, dead;
+        Runnable liftTimer, scrollTick;
+    }
+    DragState activeDrag;
+
+    void attachDragReorder(View card, LinearLayout container, List<View> cards,
+                           List<?> data, int idx, Runnable persist, Runnable options) {
+        attachDragReorder(card, container, cards, data, idx, persist, options, null);
+    }
+    void attachDragReorder(View card, LinearLayout container, List<View> cards,
+                           List<?> data, int idx, Runnable persist, Runnable options,
+                           Compat.PairCallback dropHandler) {
+        card.setLongClickable(true);
+        card.setOnLongClickListener(v -> {
+            // Our lift already claimed this hold — don't pop the menu.
+            if (activeDrag != null && activeDrag.card == v && activeDrag.suppressMenu)
+                return true;
+            if (haptics) v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+            options.run();
+            return true;
+        });
+        card.setOnTouchListener((v, e) -> {
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN: {
+                    if (activeDrag != null) return false;
+                    DragState s = new DragState();
+                    s.card = v; s.container = container; s.cards = cards;
+                    s.data = data; s.persist = persist; s.options = options; s.dropHandler = dropHandler;
+                    s.from = s.target = idx;
+                    s.downRawY = s.lastRawY = e.getRawY();
+                    s.liftTimer = () -> liftDrag(s);
+                    activeDrag = s;
+                    ui.postDelayed(s.liftTimer, 320);
+                    if (animEnabled())
+                        v.animate().scaleX(AnimProtocol.CARD_PRESS_SCALE)
+                                .scaleY(AnimProtocol.CARD_PRESS_SCALE)
+                                .setDuration(AnimProtocol.PRESS_MS)
+                                .setInterpolator(DECEL).start();
+                    return false; // tap / scroll / system long-press proceed
+                }
+                case MotionEvent.ACTION_MOVE: {
+                    DragState s = activeDrag;
+                    if (s == null || s.card != v || s.dead) return false;
+                    s.lastRawY = e.getRawY();
+                    s.maxAbsDy = Math.max(s.maxAbsDy, Math.abs(e.getRawY() - s.downRawY));
+                    if (!s.dragging) {
+                        if (s.maxAbsDy > dpRaw(10)) { // it's a scroll, not a hold
+                            ui.removeCallbacks(s.liftTimer); s.dead = true; activeDrag = null;
+                            v.animate().scaleX(1f).scaleY(1f)
+                                    .setDuration(AnimProtocol.PRESS_MS).start();
+                        }
+                        return false;
+                    }
+                    updateDrag(s);
+                    return true;
+                }
+                case MotionEvent.ACTION_UP: {
+                    DragState s = activeDrag;
+                    if (s == null || s.card != v) return false;
+                    ui.removeCallbacks(s.liftTimer);
+                    if (!s.dragging) { // tap: click fires, undo press dip
+                        activeDrag = null;
+                        v.animate().scaleX(1f).scaleY(1f)
+                                .setDuration(AnimProtocol.PRESS_MS).start();
+                        return false;
+                    }
+                    finishDrag(s, false);
+                    return true; // swallow the click after a drag/menu hold
+                }
+                case MotionEvent.ACTION_CANCEL: {
+                    DragState s = activeDrag;
+                    if (s == null || s.card != v) return false;
+                    ui.removeCallbacks(s.liftTimer);
+                    if (s.dragging) { finishDrag(s, true); return true; }
+                    activeDrag = null;
+                    v.animate().scaleX(1f).scaleY(1f)
+                            .setDuration(AnimProtocol.PRESS_MS).start();
+                    return false;
+                }
+                default: return false;
+            }
+        });
+    }
+
+    void liftDrag(DragState s) {
+        if (activeDrag != s || s.dead) return;
+        s.dragging = true; s.suppressMenu = true;
+        // Unclip every ancestor: the 1.03x lift expands the card past its
+        // layout bounds, and any clipping ancestor slices the outline's
+        // left/right edges off (Justin's screenshot, v5.4).
+        for (android.view.ViewParent p = s.card.getParent(); p instanceof ViewGroup;
+                p = ((ViewGroup) p).getParent())
+            unclip((ViewGroup) p);
+        if (haptics) s.card.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+        if (s.card.getParent() != null)
+            s.card.getParent().requestDisallowInterceptTouchEvent(true);
+        s.centers = new float[s.cards.size()];
+        for (int i = 0; i < s.cards.size(); i++) {
+            View c = s.cards.get(i);
+            s.centers[i] = c.getTop() + c.getHeight() / 2f;
+        }
+        ViewGroup.LayoutParams lp = s.card.getLayoutParams();
+        int margin = lp instanceof ViewGroup.MarginLayoutParams
+                ? ((ViewGroup.MarginLayoutParams) lp).topMargin : 0;
+        s.slot = s.card.getHeight() + margin;
+        GradientDrawable lifted = round(CARD, 22);
+        lifted.setStroke(Math.max(2, dpRaw(2)), BLUE);
+        s.card.setBackground(lifted);
+        if (Build.VERSION.SDK_INT >= 21) s.card.setElevation(dpRaw(14));
+        s.card.animate().scaleX(1.03f).scaleY(1.03f).setDuration(140).start();
+        // Edge auto-scroll while the finger is held near the viewport edge.
+        s.scrollTick = () -> {
+            if (activeDrag != s || !s.dragging) return;
+            if (currentScroll != null) {
+                int[] loc = new int[2];
+                currentScroll.getLocationOnScreen(loc);
+                int step = ReorderProtocol.autoScrollStep(s.lastRawY, loc[1],
+                        loc[1] + currentScroll.getHeight(), dpRaw(76), dpRaw(14));
+                if (step != 0) {
+                    int before = currentScroll.getScrollY();
+                    currentScroll.scrollBy(0, step);
+                    int actual = currentScroll.getScrollY() - before;
+                    if (actual != 0) { s.scrollComp += actual; updateDrag(s); }
+                }
+            }
+            ui.postDelayed(s.scrollTick, 16);
+        };
+        ui.postDelayed(s.scrollTick, 16);
+    }
+
+    void updateDrag(DragState s) {
+        float dy = (s.lastRawY - s.downRawY) + s.scrollComp;
+        // Keep the card's centre within the list (half a slot past either end).
+        float minDy = s.centers[0] - s.slot / 2f - s.centers[s.from];
+        float maxDy = s.centers[s.centers.length - 1] + s.slot / 2f - s.centers[s.from];
+        dy = Math.max(minDy, Math.min(maxDy, dy));
+        s.card.setTranslationY(dy);
+        int target = ReorderProtocol.targetIndex(s.centers, s.from, s.centers[s.from] + dy);
+        if (target != s.target) {
+            s.target = target;
+            if (haptics) s.card.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+            for (int i = 0; i < s.cards.size(); i++) {
+                if (i == s.from) continue;
+                s.cards.get(i).animate()
+                        .translationY(ReorderProtocol.offsetFor(i, s.from, target, s.slot))
+                        .setDuration(150).start();
+            }
+        }
+    }
+
+    void finishDrag(DragState s, boolean cancelled) {
+        s.dragging = false;
+        if (s.scrollTick != null) ui.removeCallbacks(s.scrollTick);
+        if (s.card.getParent() != null)
+            s.card.getParent().requestDisallowInterceptTouchEvent(false);
+        boolean moved = s.maxAbsDy > dpRaw(8);
+        activeDrag = null;
+        boolean reordered = false;
+        if (!cancelled && moved && s.target != s.from) {
+            if (s.dropHandler != null) { s.dropHandler.accept(s.from, s.target); reordered = true; }
+            else reordered = ReorderProtocol.moveTo(s.data, s.from, s.target) >= 0;
+        }
+        if (reordered) {
+            s.persist.run();
+            if (haptics) s.card.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+            s.card.announceForAccessibility("Moved to position " + (s.target + 1)
+                    + " of " + s.cards.size());
+            rebuildKeepingScroll(this::showHome); // fresh indices everywhere
+            return;
+        }
+        // Settle back: no move (hold-release), dragged home, or cancelled.
+        s.card.animate().translationY(0f).scaleX(1f).scaleY(1f).setDuration(160)
+                .withEndAction(() -> {
+                    // Unless the same card was grabbed again mid-settle.
+                    if (activeDrag == null || activeDrag.card != s.card
+                            || !activeDrag.dragging) {
+                        if (Build.VERSION.SDK_INT >= 21) s.card.setElevation(0f);
+                        s.card.setBackground(round(CARD, 22));
+                    }
+                }).start();
+        for (int i = 0; i < s.cards.size(); i++)
+            if (i != s.from) s.cards.get(i).animate().translationY(0f).setDuration(160).start();
+        if (!cancelled && !moved) s.options.run(); // hold + release = menu
+    }
+    /** In-place container rebuild: restore scroll Y after relayout, in case
+     *  removing the tapped (focused) button makes Android refocus/scroll. */
+    void keepScrollDuring(Runnable body) {
+        final ScrollView sv = currentScroll;
+        final int y = sv != null ? sv.getScrollY() : 0;
+        body.run();
+        if (sv != null && y > 0) sv.post(() -> { if (sv == currentScroll) sv.scrollTo(0, y); });
+    }
+    TextView text(String s, int sp, int color, boolean bold) {
+        TextView t = new TextView(this); t.setText(s); t.setTextSize(sp * (densityScale < 1 ? 0.94f : densityScale > 1 ? 1.06f : 1f)); t.setTextColor(color);
+        if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
+        return t;
+    }
+    Button btn(String label, int bg, int fg, int radius) {
+        Button b = new FitButton(this); b.setText(label); b.setTextColor(fg); b.setTextSize(16);
+        b.setAllCaps(false); b.setBackground(round(bg, radius));
+        b.setPadding(dp(6), dp(8), dp(6), dp(8));
+        pressFeedback(b, AnimProtocol.PRESS_SCALE);
+        return b;
+    }
+    LinearLayout.LayoutParams lp(int w, int h, int mt) {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(w, h);
+        p.topMargin = dp(mt); return p;
+    }
+    LinearLayout row() { LinearLayout l = new LinearLayout(this); l.setOrientation(LinearLayout.HORIZONTAL); return l; }
+    void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_SHORT).show(); }
+    View header(String title, Runnable back) {
+        LinearLayout h = row(); h.setGravity(Gravity.CENTER_VERTICAL);
+        if (back != null) {
+            IconView b = new IconView(this, "back", INK, Color.TRANSPARENT, 99, null);
+            b.setLayoutParams(new LinearLayout.LayoutParams(dp(48), dp(48)));
+            b.setContentDescription("Back");
+            b.setOnClickListener(v -> { pendingNavDir = AnimProtocol.DIR_BACK; back.run(); }); h.addView(b);
+        }
+        TextView ht = fitTitle(title, 26, INK);
+        ht.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+        h.addView(ht);
+        return h;
+    }
+
+    // ---------- Home ----------
+    /** Hero branding header: big buddy icon + stacked oversized title.
+     *  "Couch" in ink, "Commander" in an accent gradient with a soft accent
+     *  glow, tagline pill under — colors follow the user's accent/theme.
+     *  Sizes derive from screen width and each line is Paint-measured and
+     *  deterministically scaled to fit (TextFit) — no clipping on any
+     *  device width or font scale. */
+    View homeHeader() {
+        int accent = accentInk();
+        int accentHi = blend(accent, Color.WHITE, darkMode ? 0.45f : 0.30f);
+        int glow = (accent & 0x00FFFFFF) | (darkMode ? 0x66000000 : 0x38000000);
+        LinearLayout head = row(); head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setPadding(0, dpRaw(2), 0, dpRaw(4));
+
+        // Buddy: flat app icon, prominent, rounded, accent ring, slight tilt.
+        FrameLayout buddyWrap = new FrameLayout(this);
+        GradientDrawable ring = new GradientDrawable();
+        ring.setColor(TINT); ring.setCornerRadius(dpRaw(24));
+        ring.setStroke(dpRaw(2), accent);
+        buddyWrap.setBackground(ring);
+        buddyWrap.setPadding(dpRaw(3), dpRaw(3), dpRaw(3), dpRaw(3));
+        buddyWrap.setRotation(-3f);
+        buddyWrap.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        ImageView buddy = new ImageView(this);
+        int iconId = getResources().getIdentifier("ic_launcher", "mipmap", getPackageName());
+        if (iconId != 0) buddy.setImageResource(iconId);
+        buddy.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        if (Build.VERSION.SDK_INT >= 21) {
+            buddy.setClipToOutline(true);
+            buddy.setOutlineProvider(new ViewOutlineProvider() {
+                @Override public void getOutline(View v, Outline o) {
+                    o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), dpRaw(20));
+                }
+            });
+        }
+        buddyWrap.addView(buddy, new FrameLayout.LayoutParams(-1, -1));
+        // Universal fit: buddy/gear/title sizes derive from the actual
+        // screen width (dp), then each title line is Paint-measured and
+        // scaled to the exact space between buddy and gear — no clipping
+        // on narrow screens or large font scales.
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        int screenDp = (int) (dm.widthPixels / dm.density);
+        int buddyDp = TextFit.buddyDp(screenDp);
+        buddyWrap.setLayoutParams(new LinearLayout.LayoutParams(dpRaw(buddyDp), dpRaw(buddyDp)));
+        head.addView(buddyWrap);
+        float titleAvailPx = TextFit.heroTitleAvailDp(screenDp, densityScale) * dm.density;
+        float heroMaxSp = TextFit.heroTitleMaxSp(titleAvailPx / dm.density);
+
+        // Stacked display title + tagline pill.
+        LinearLayout titles = new LinearLayout(this);
+        titles.setOrientation(LinearLayout.VERTICAL);
+        titles.setPadding(dpRaw(12), 0, dpRaw(2), 0);
+        titles.setContentDescription("Couch Commander — Universal Remote");
+        Typeface display = Typeface.create("sans-serif-black", Typeface.BOLD_ITALIC);
+        // Fit "Commander" (the wide line) first, then set "Couch" to the
+        // same size so the stacked logo stays matched at any width.
+        GradientFitTextView commander = new GradientFitTextView(this, accent, accentHi);
+        commander.setText("Commander"); commander.setTypeface(display);
+        letterSpacing(commander, 0.005f); commander.setLineSpacing(0, 0.92f);
+        commander.setShadowLayer(dpRaw(10), 0, dpRaw(2), glow);
+        float heroSp = commander.fitWithin(heroMaxSp, 18, titleAvailPx);
+        FitTextView couch = new FitTextView(this);
+        couch.setText("Couch"); couch.setTextColor(INK); couch.setTypeface(display);
+        letterSpacing(couch, 0.01f); couch.setLineSpacing(0, 0.92f);
+        couch.setShadowLayer(dpRaw(7), 0, dpRaw(2), glow);
+        couch.fitWithin(heroSp, 18, titleAvailPx);
+        couch.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
+        titles.addView(couch);
+        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-1, -2);
+        cp.topMargin = -dpRaw(6);
+        titles.addView(commander, cp);
+        FitTextView tag = new FitTextView(this);
+        tag.setText("UNIVERSAL REMOTE"); tag.setTextColor(accent);
+        tag.setTypeface(Typeface.DEFAULT_BOLD); letterSpacing(tag, 0.12f);
+        tag.setBackground(round(TINT, 99));
+        tag.setPadding(dpRaw(8), dpRaw(4), dpRaw(8), dpRaw(4));
+        tag.fitWithin(11, 7, titleAvailPx);
+        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(-2, -2);
+        tp.topMargin = dpRaw(7);
+        titles.addView(tag, tp);
+        titles.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+        head.addView(titles);
+
+        IconView gear = new IconView(this, "gear", INK, Color.TRANSPARENT, 99, null);
+        LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(
+                dpRaw(TextFit.GEAR_DP), dpRaw(TextFit.GEAR_DP));
+        gp.gravity = Gravity.TOP; gp.topMargin = dpRaw(2);
+        gear.setLayoutParams(gp);
+        gear.setContentDescription("Settings");
+        gear.setOnClickListener(v -> showSettings());
+        head.addView(gear);
+        if (heroEntrancePending) {
+            heroEntrancePending = false;
+            if (animEnabled() && !suppressScreenAnim) {
+                buddyWrap.setAlpha(0f);
+                buddyWrap.setScaleX(0.85f); buddyWrap.setScaleY(0.85f);
+                buddyWrap.setRotation(-9f);
+                titles.setAlpha(0f); titles.setTranslationY(dpRaw(10));
+                gear.setAlpha(0f);
+                head.post(() -> {
+                    buddyWrap.animate().alpha(1f).scaleX(1f).scaleY(1f)
+                            .rotation(-3f).setDuration(AnimProtocol.ENTER_MS)
+                            .setInterpolator(DECEL).start();
+                    titles.animate().alpha(1f).translationY(0f)
+                            .setStartDelay(AnimProtocol.staggerDelayMs(1))
+                            .setDuration(AnimProtocol.ENTER_MS)
+                            .setInterpolator(DECEL).start();
+                    gear.animate().alpha(1f)
+                            .setStartDelay(AnimProtocol.staggerDelayMs(2))
+                            .setDuration(AnimProtocol.ENTER_MS)
+                            .setInterpolator(DECEL).start();
+                });
+            }
+        }
+        return head;
+    }
+    // ---------- Rooms (user-created, Google Home-style) ----------
+    void loadRooms() {
+        rooms.clear();
+        try {
+            JSONArray arr = new JSONArray(prefs.getString("rooms", "[]"));
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject r = arr.optJSONObject(i);
+                if (r != null && !r.optString("id").isEmpty()) rooms.add(r);
+            }
+        } catch (Exception ignored) {}
+        selectedRoomId = prefs.getString("selected_room", "");
+        if (roomById(selectedRoomId) == null) selectedRoomId = "";
+    }
+    void persistRooms() {
+        JSONArray arr = new JSONArray();
+        for (JSONObject r : rooms) arr.put(r);
+        prefs.edit().putString("rooms", arr.toString())
+                .putString("selected_room", selectedRoomId).apply();
+        CcWidgets.refreshAll(this);
+    }
+    JSONObject roomById(String id) {
+        if (id == null || id.isEmpty()) return null;
+        for (JSONObject r : rooms) if (id.equals(r.optString("id"))) return r;
+        return null;
+    }
+    JSONObject selectedRoom() { return roomById(selectedRoomId); }
+    /** Every saved device/light gets a stable id so rooms can reference it
+     *  across renames/reorders. Assigned once, then persisted. */
+    void ensureMemberIds() {
+        boolean changedDev = false, changedLight = false;
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        for (JSONObject r : saved) {
+            String id = r.optString("ccId");
+            if (id.isEmpty() || !seen.add("dev:" + id)) {
+                id = java.util.UUID.randomUUID().toString();
+                try { r.put("ccId", id); } catch (Exception ignored) {}
+                seen.add("dev:" + id); changedDev = true;
+            }
+        }
+        for (JSONObject r : lights) {
+            String id = r.optString("ccId");
+            if (id.isEmpty() || !seen.add("light:" + id)) {
+                id = java.util.UUID.randomUUID().toString();
+                try { r.put("ccId", id); } catch (Exception ignored) {}
+                seen.add("light:" + id); changedLight = true;
+            }
+        }
+        if (changedDev) persistSaved();
+        if (changedLight) persistLights();
+        pruneRoomMembers();
+    }
+    String devKey(JSONObject r) { return RoomsProtocol.memberKey("dev", r.optString("ccId")); }
+    String lightKey(JSONObject r) { return RoomsProtocol.memberKey("light", r.optString("ccId")); }
+    java.util.Set<String> existingMemberKeys() {
+        java.util.Set<String> keys = new java.util.HashSet<>();
+        for (JSONObject r : saved) keys.add(devKey(r));
+        for (JSONObject r : lights) keys.add(lightKey(r));
+        return keys;
+    }
+    List<String> roomMembers(JSONObject room) {
+        List<String> out = new ArrayList<>();
+        JSONArray arr = room == null ? null : room.optJSONArray("members");
+        if (arr != null) for (int i = 0; i < arr.length(); i++)
+            out.add(arr.optString(i));
+        return RoomsProtocol.cleanMembers(out);
+    }
+    void setRoomMembers(JSONObject room, List<String> members) {
+        JSONArray arr = new JSONArray();
+        for (String m : RoomsProtocol.cleanMembers(members)) arr.put(m);
+        try { room.put("members", arr); } catch (Exception ignored) {}
+    }
+    /** Drop members whose device/light was deleted; persist if changed. */
+    void pruneRoomMembers() {
+        java.util.Set<String> existing = existingMemberKeys();
+        boolean changed = false;
+        for (JSONObject room : rooms) {
+            List<String> before = roomMembers(room);
+            List<String> after = RoomsProtocol.pruneMembers(before, existing);
+            if (!before.equals(after)) { setRoomMembers(room, after); changed = true; }
+        }
+        if (changed) persistRooms();
+    }
+    List<Integer> roomDeviceIndices(JSONObject room) {
+        List<String> keys = new ArrayList<>();
+        for (JSONObject r : saved) keys.add(devKey(r));
+        return RoomsProtocol.visibleIndices(keys, roomMembers(room));
+    }
+    List<Integer> roomLightIndices(JSONObject room) {
+        List<String> keys = new ArrayList<>();
+        for (JSONObject r : lights) keys.add(lightKey(r));
+        return RoomsProtocol.visibleIndices(keys, roomMembers(room));
+    }
+    List<Integer> allIndices(int size) {
+        List<Integer> out = new ArrayList<>();
+        for (int i = 0; i < size; i++) out.add(i);
+        return out;
+    }
+    void reorderVisibleDevices(List<Integer> visible, int from, int to) {
+        List<JSONObject> out = RoomsProtocol.reorderVisibleSlots(saved, visible, from, to);
+        if (out != null) { saved.clear(); saved.addAll(out); persistSaved(); }
+    }
+    void reorderVisibleLights(List<Integer> visible, int from, int to) {
+        List<JSONObject> out = RoomsProtocol.reorderVisibleSlots(lights, visible, from, to);
+        if (out != null) { lights.clear(); lights.addAll(out); persistLights(); }
+    }
+    /** Move up/down honoring the selected room: swap with the visible
+     *  neighbour, not a hidden device. Returns false at the edge. */
+    boolean moveInView(List<JSONObject> list, int idx, int delta, boolean isLight) {
+        JSONObject room = selectedRoom();
+        if (room == null) return BackupProtocol.move(list, idx, delta) >= 0;
+        List<Integer> vis = isLight ? roomLightIndices(room) : roomDeviceIndices(room);
+        int pos = vis.indexOf(idx);
+        if (pos < 0) return BackupProtocol.move(list, idx, delta) >= 0;
+        int to = pos + delta;
+        if (to < 0 || to >= vis.size()) return false;
+        Collections.swap(list, vis.get(pos), vis.get(to));
+        return true;
+    }
+    void selectRoom(String id) {
+        selectedRoomId = id == null ? "" : id;
+        persistRooms();
+        showHome();
+    }
+
+    GradientDrawable chipBg(boolean selected) {
+        GradientDrawable g = round(selected ? BLUE : CARD, 99);
+        if (!selected)
+            g.setStroke(Math.max(1, dpRaw(1)),
+                    oledMode ? 0xFF2A2A2A : darkMode ? 0xFF333A47 : 0xFFD8DCE3);
+        return g;
+    }
+    /** Room selector row under the hero: All + user rooms + Add room.
+     *  Horizontal scroll; tap selects, hold opens room options. */
+    View roomSelector() {
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout head = row(); head.setGravity(Gravity.CENTER_VERTICAL);
+        head.addView(text("Rooms", 17, INK, true));
+        TextView hint = text(rooms.isEmpty()
+                ? "  •  group devices by room"
+                : "  •  tap a room, hold to edit", 13, SUB, false);
+        head.addView(hint);
+        wrap.addView(head, lp(-1, -2, 20));
+        HorizontalScrollView hs = new HorizontalScrollView(this);
+        hs.setHorizontalScrollBarEnabled(false);
+        unclip(hs);
+        LinearLayout chips = row(); unclip(chips);
+        chips.setPadding(dpRaw(2), dpRaw(8), dpRaw(2), dpRaw(8));
+        chips.addView(roomChip(null));
+        for (JSONObject room : rooms) chips.addView(roomChip(room));
+        // Add-room chip
+        LinearLayout add = row(); add.setGravity(Gravity.CENTER_VERTICAL);
+        add.setBackground(chipBg(false));
+        add.setPadding(dp(14), dp(10), dp(16), dp(10));
+        TextView plus = text("+  Add room", 15, accentInk(), true);
+        add.addView(plus);
+        add.setContentDescription("Add room");
+        pressFeedback(add, AnimProtocol.PRESS_SCALE);
+        add.setOnClickListener(v -> showRoomEditor(-1, null));
+        LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(-2, -2);
+        ap.leftMargin = dp(10); add.setLayoutParams(ap);
+        chips.addView(add);
+        hs.addView(chips);
+        wrap.addView(hs, lp(-1, -2, 2));
+        return wrap;
+    }
+    View roomChip(JSONObject room) {
+        boolean isAll = room == null;
+        boolean selected = isAll ? selectedRoomId.isEmpty()
+                : room.optString("id").equals(selectedRoomId);
+        String name = isAll ? "All" : room.optString("name");
+        int count = isAll ? saved.size() + lights.size()
+                : roomDeviceIndices(room).size() + roomLightIndices(room).size();
+        LinearLayout chip = row(); chip.setGravity(Gravity.CENTER_VERTICAL);
+        chip.setBackground(chipBg(selected));
+        chip.setPadding(dp(10), dp(8), dp(16), dp(8));
+        IconView icon = new IconView(this,
+                isAll ? "home" : RoomsProtocol.validIcon(room.optString("icon")),
+                selected ? onAccent() : accentInk(), Color.TRANSPARENT, 99, null);
+        icon.setLayoutParams(new LinearLayout.LayoutParams(dp(34), dp(34)));
+        icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        chip.addView(icon);
+        LinearLayout mid = new LinearLayout(this); mid.setOrientation(LinearLayout.VERTICAL);
+        mid.setPadding(dp(6), 0, 0, 0);
+        TextView nm = text(name, 15, selected ? onAccent() : INK, true);
+        nm.setSingleLine(true);
+        mid.addView(nm);
+        mid.addView(text(count + (count == 1 ? " device" : " devices"), 12,
+                selected ? onAccent() : SUB, false));
+        chip.addView(mid);
+        chip.setContentDescription(isAll ? "All devices"
+                : name + " room, " + count + " devices. Hold for room options.");
+        pressFeedback(chip, AnimProtocol.PRESS_SCALE);
+        chip.setOnClickListener(v -> selectRoom(isAll ? "" : room.optString("id")));
+        if (!isAll) chip.setOnLongClickListener(v -> {
+            if (haptics) v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+            roomOptions(room);
+            return true;
+        });
+        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-2, -2);
+        if (!isAll || true) cp.leftMargin = isAll ? 0 : dp(10);
+        chip.setLayoutParams(cp);
+        return chip;
+    }
+    void roomOptions(JSONObject room) {
+        int idx = rooms.indexOf(room);
+        if (idx < 0) return;
+        String[] labels = {"Edit room", "Move left", "Move right", "Power room…", "Delete room"};
+        ArrayAdapter<String> options = new ArrayAdapter<String>(this,
+                android.R.layout.simple_list_item_1, labels) {
+            @Override public View getView(int pos, View convert, ViewGroup parent) {
+                TextView rowv = (TextView) super.getView(pos, convert, parent);
+                rowv.setTextColor(pos == 4 ? RED : INK); rowv.setTextSize(17);
+                return rowv;
+            }
+        };
+        AlertDialog dialog = themedDialog().setTitle(room.optString("name"))
+            .setAdapter(options, (d, w) -> {
+                if (w == 0) showRoomEditor(idx, null);
+                else if (w == 1 || w == 2) {
+                    if (BackupProtocol.move(rooms, idx, w == 1 ? -1 : 1) < 0)
+                        toast(w == 1 ? "Already first" : "Already last");
+                    else persistRooms();
+                    rebuildKeepingScroll(this::showHome);
+                }
+                else if (w == 3) confirmRoomPower(room);
+                else confirmDeleteRoom(room);
+            }).create();
+        dialog.setOnShowListener(d -> styleOledDialog(dialog));
+        dialog.show();
+    }
+    void confirmDeleteRoom(JSONObject room) {
+        String name = room.optString("name");
+        AlertDialog dialog = themedDialog().setTitle("Delete room?")
+            .setMessage("Remove the \"" + name + "\" room? Its devices and "
+                    + "lights stay saved — only the grouping goes away.")
+            .setPositiveButton("Delete room", (d, w) -> {
+                rooms.remove(room);
+                if (room.optString("id").equals(selectedRoomId)) selectedRoomId = "";
+                persistRooms();
+                toast("Deleted room " + name);
+                showHome();
+            })
+            .setNegativeButton("Cancel", null).create();
+        dialog.setOnShowListener(d -> { styleOledDialog(dialog); styleDialogButtons(dialog, true); });
+        dialog.show();
+    }
+
+    /** Create/edit a room: custom name (generic suggestions optional),
+     *  icon picker, device/light checklist. Devices may be in many rooms. */
+    void showRoomEditor(int roomIdx, String initialMemberKey) {
+        final JSONObject existing = roomIdx >= 0 && roomIdx < rooms.size()
+                ? rooms.get(roomIdx) : null;
+        backAction = this::showHome;
+        LinearLayout l = root();
+        l.addView(header(existing == null ? "Add room" : "Edit room", this::showHome));
+        l.addView(text("Name it anything you like — suggestions are just starting points. "
+                + "A device can be in more than one room.", 14, SUB, false), lp(-1, -2, 6));
+        EditText nameEt = new EditText(this); styleInput(nameEt);
+        nameEt.setHint("Room name");
+        nameEt.setSingleLine(true);
+        nameEt.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
+        nameEt.setTextSize(18);
+        nameEt.setBackground(round(CARD, 16));
+        nameEt.setPadding(dp(18), dp(16), dp(18), dp(16));
+        if (existing != null) nameEt.setText(existing.optString("name"));
+        l.addView(nameEt, lp(-1, -2, 18));
+        final String[] chosenIcon = {existing != null
+                ? RoomsProtocol.validIcon(existing.optString("icon")) : "sofa"};
+        final java.util.Set<String> chosen = new java.util.LinkedHashSet<>(
+                existing != null ? roomMembers(existing) : new ArrayList<>());
+        if (initialMemberKey != null && RoomsProtocol.isMemberKey(initialMemberKey))
+            chosen.add(initialMemberKey);
+        // Generic suggestion chips (optional; never preset/personal)
+        HorizontalScrollView hs = new HorizontalScrollView(this);
+        hs.setHorizontalScrollBarEnabled(false); unclip(hs);
+        LinearLayout sug = row(); unclip(sug);
+        sug.setPadding(dpRaw(2), dpRaw(6), dpRaw(2), dpRaw(6));
+        final Runnable[] refreshIcons = new Runnable[1];
+        for (String suggestion : RoomsProtocol.SUGGESTED_NAMES) {
+            Button b = btn(suggestion, CHIP, INK, 99); b.setTextSize(14);
+            b.setPadding(dp(14), dp(8), dp(14), dp(8));
+            LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(-2, dp(44));
+            bp.leftMargin = dp(8); b.setLayoutParams(bp);
+            b.setOnClickListener(v -> {
+                nameEt.setText(suggestion);
+                nameEt.setSelection(suggestion.length());
+                chosenIcon[0] = RoomsProtocol.suggestIcon(suggestion);
+                if (refreshIcons[0] != null) refreshIcons[0].run();
+            });
+            sug.addView(b);
+        }
+        hs.addView(sug);
+        l.addView(hs, lp(-1, -2, 6));
+        // Icon picker: two rows of four, selected = accent
+        l.addView(text("Icon", 15, SUB, true), lp(-1, -2, 14));
+        LinearLayout iconBox = new LinearLayout(this);
+        iconBox.setOrientation(LinearLayout.VERTICAL);
+        l.addView(iconBox, lp(-1, -2, 8));
+        refreshIcons[0] = () -> {
+            iconBox.removeAllViews();
+            for (int start = 0; start < RoomsProtocol.ICONS.length; start += 4) {
+                LinearLayout r = row();
+                for (int i = start; i < Math.min(start + 4, RoomsProtocol.ICONS.length); i++) {
+                    final String kind = RoomsProtocol.ICONS[i];
+                    boolean sel = kind.equals(chosenIcon[0]);
+                    LinearLayout cell = new LinearLayout(this);
+                    cell.setOrientation(LinearLayout.VERTICAL);
+                    cell.setGravity(Gravity.CENTER);
+                    cell.setBackground(chipBg(sel));
+                    cell.setPadding(dp(4), dp(10), dp(4), dp(10));
+                    IconView iv = new IconView(this, kind,
+                            sel ? onAccent() : accentInk(), Color.TRANSPARENT, 99, null);
+                    iv.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(40)));
+                    iv.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                    cell.addView(iv);
+                    TextView lb = text(RoomsProtocol.ICON_LABELS[i], 12,
+                            sel ? onAccent() : SUB, sel);
+                    lb.setGravity(Gravity.CENTER);
+                    cell.addView(lb);
+                    cell.setContentDescription(RoomsProtocol.ICON_LABELS[i] + " icon"
+                            + (sel ? ", selected" : ""));
+                    cell.setOnClickListener(v -> { chosenIcon[0] = kind; refreshIcons[0].run(); });
+                    LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0, -2, 1);
+                    if (i > start) cp.leftMargin = dp(8);
+                    cell.setLayoutParams(cp);
+                    r.addView(cell);
+                }
+                iconBox.addView(r, lp(-1, -2, start == 0 ? 0 : 8));
+            }
+        };
+        refreshIcons[0].run();
+        // Device + light checklist
+        l.addView(text("In this room", 15, SUB, true), lp(-1, -2, 20));
+        if (saved.isEmpty() && lights.isEmpty())
+            l.addView(text("No devices yet — add devices first, then put them in rooms. "
+                    + "You can still save the room now.", 14, SUB, false), lp(-1, -2, 8));
+        for (JSONObject r : saved)
+            l.addView(memberCheckRow(devKey(r), typeKind(r.optString("type")),
+                    r.optString("name"),
+                    ("Smart TV".equals(r.optString("type")) ? "Smart TV" : r.optString("type"))
+                            + "  •  " + r.optString("brand"), chosen), lp(-1, -2, 10));
+        for (JSONObject r : lights)
+            l.addView(memberCheckRow(lightKey(r), "light", r.optString("name"),
+                    lightSubtitle(r), chosen), lp(-1, -2, 10));
+        Button save = btn(existing == null ? "Create room" : "Save room", BLUE, onAccent(), 99);
+        save.setTextSize(17);
+        save.setOnClickListener(v -> {
+            String name = RoomsProtocol.cleanName(nameEt.getText().toString());
+            if (name.isEmpty()) { toast("Give the room a name"); nameEt.requestFocus(); return; }
+            List<String> names = new ArrayList<>();
+            for (JSONObject room : rooms) names.add(room.optString("name"));
+            if (RoomsProtocol.nameTaken(name, names,
+                    existing == null ? null : existing.optString("name"))) {
+                toast("There's already a room called " + name); return;
+            }
+            JSONObject room = existing;
+            if (room == null) {
+                room = new JSONObject();
+                try { room.put("id", java.util.UUID.randomUUID().toString()); }
+                catch (Exception ignored) {}
+                rooms.add(room);
+            }
+            try {
+                room.put("name", name);
+                room.put("icon", RoomsProtocol.validIcon(chosenIcon[0]));
+            } catch (Exception ignored) {}
+            setRoomMembers(room, new ArrayList<>(chosen));
+            selectedRoomId = room.optString("id");
+            persistRooms();
+            toast((existing == null ? "Created room " : "Saved room ") + name);
+            showHome();
+        });
+        l.addView(save, lp(-1, dp(56), 24));
+        if (existing != null) {
+            Button del = btn("Delete room", CHIP, RED, 99);
+            del.setOnClickListener(v -> confirmDeleteRoom(existing));
+            l.addView(del, lp(-1, dp(50), 12));
+        }
+        setContentView(scroll(l));
+    }
+    View memberCheckRow(String key, String iconKind, String name, String sub,
+                        java.util.Set<String> chosen) {
+        LinearLayout card = row(); card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setPadding(dp(16), dp(14), dp(16), dp(14));
+        IconView icon = new IconView(this, iconKind, accentInk(), TINT, 14, null);
+        icon.setLayoutParams(new LinearLayout.LayoutParams(dp(48), dp(48)));
+        icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        card.addView(icon);
+        LinearLayout mid = new LinearLayout(this); mid.setOrientation(LinearLayout.VERTICAL);
+        mid.setPadding(dp(14), 0, 0, 0);
+        mid.addView(fitTitle(name, 17, INK));
+        mid.addView(text(sub, 13, SUB, false));
+        mid.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+        card.addView(mid);
+        IconView check = new IconView(this, "check", onAccent(), BLUE, 99, null);
+        check.setLayoutParams(new LinearLayout.LayoutParams(dp(36), dp(36)));
+        check.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        card.addView(check);
+        Runnable paint = () -> {
+            boolean sel = chosen.contains(key);
+            GradientDrawable bg = round(sel ? TINT : CARD, 20);
+            bg.setStroke(Math.max(1, dpRaw(sel ? 2 : 1)),
+                    sel ? BLUE : oledMode ? 0xFF2A2A2A : darkMode ? 0xFF333A47 : 0xFFD8DCE3);
+            card.setBackground(bg);
+            check.setVisibility(sel ? View.VISIBLE : View.INVISIBLE);
+            card.setContentDescription(name + (sel ? ", in this room" : ", not in this room"));
+        };
+        paint.run();
+        card.setOnClickListener(v -> {
+            if (chosen.contains(key)) chosen.remove(key); else chosen.add(key);
+            if (haptics) v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+            paint.run();
+        });
+        return card;
+    }
+    /** Assign one device/light to rooms (multi-select) from its options. */
+    void assignToRooms(String memberKey, String deviceName) {
+        if (rooms.isEmpty()) { showRoomEditor(-1, memberKey); return; }
+        String[] names = new String[rooms.size()];
+        boolean[] checked = new boolean[rooms.size()];
+        for (int i = 0; i < rooms.size(); i++) {
+            names[i] = rooms.get(i).optString("name");
+            checked[i] = roomMembers(rooms.get(i)).contains(memberKey);
+        }
+        AlertDialog dialog = themedDialog().setTitle(deviceName + " — rooms")
+            .setMultiChoiceItems(names, checked, (d, w, isChecked) -> checked[w] = isChecked)
+            .setPositiveButton("Save", (d, w) -> {
+                for (int i = 0; i < rooms.size(); i++) {
+                    List<String> members = roomMembers(rooms.get(i));
+                    boolean has = members.contains(memberKey);
+                    if (checked[i] && !has) members.add(memberKey);
+                    if (!checked[i] && has) members.remove(memberKey);
+                    setRoomMembers(rooms.get(i), members);
+                }
+                persistRooms();
+                toast("Rooms updated for " + deviceName);
+                rebuildKeepingScroll(this::showHome);
+            })
+            .setNeutralButton("New room…", (d, w) -> showRoomEditor(-1, memberKey))
+            .setNegativeButton("Cancel", null).create();
+        dialog.setOnShowListener(d -> { styleOledDialog(dialog); styleDialogButtons(dialog, false); });
+        dialog.show();
+    }
+
+    /** Explicit-tap room power: confirm first, then send sequentially.
+     *  Lights/Smart TVs move toward the chosen state; IR devices get a
+     *  Power toggle (the phone can't know their current state). */
+    void confirmRoomPower(JSONObject room) {
+        List<Integer> devs = roomDeviceIndices(room);
+        List<Integer> lts = roomLightIndices(room);
+        if (devs.isEmpty() && lts.isEmpty()) {
+            toast(room.optString("name") + " has no devices yet"); return;
+        }
+        boolean hasIr = false;
+        for (int i : devs) if (!"Smart TV".equals(saved.get(i).optString("type"))) hasIr = true;
+        String msg = (devs.size() + lts.size()) + " devices in "
+                + room.optString("name") + ". Lights and Smart TVs turn on/off; "
+                + (hasIr ? "IR devices get a Power toggle (their current state "
+                        + "can't be read). " : "")
+                + "Nothing sends until you choose.";
+        AlertDialog dialog = themedDialog().setTitle("Power — " + room.optString("name"))
+            .setMessage(msg)
+            .setPositiveButton("Turn all on", (d, w) -> runRoomPower(room, true))
+            .setNeutralButton("Turn all off", (d, w) -> runRoomPower(room, false))
+            .setNegativeButton("Cancel", null).create();
+        dialog.setOnShowListener(d -> { styleOledDialog(dialog); styleDialogButtons(dialog, false); });
+        dialog.show();
+    }
+    void runRoomPower(JSONObject room, boolean turnOn) {
+        List<Integer> devs = roomDeviceIndices(room);
+        List<Integer> lts = roomLightIndices(room);
+        toast((turnOn ? "Turning on " : "Turning off ") + room.optString("name") + "…");
+        roomPowerStep(devs, lts, 0, turnOn, room.optString("name"));
+    }
+    void roomPowerStep(List<Integer> devs, List<Integer> lts, int step,
+                       boolean turnOn, String roomName) {
+        if (step < devs.size()) {
+            int idx = devs.get(step);
+            if (idx >= saved.size()) { roomPowerStep(devs, lts, step + 1, turnOn, roomName); return; }
+            JSONObject r = saved.get(idx);
+            long delay = 450;
+            if ("Smart TV".equals(r.optString("type"))) {
+                JSONObject smart = r.optJSONObject("smart");
+                boolean assumedOn = smart == null || smart.optBoolean("on", true);
+                if (assumedOn != turnOn) { smartTvPower(idx, null); delay = 1400; }
+            } else if (hasFunction(r, "Power")) {
+                send(r, "Power");
+            }
+            ui.postDelayed(() -> roomPowerStep(devs, lts, step + 1, turnOn, roomName), delay);
+            return;
+        }
+        int li = step - devs.size();
+        if (li < lts.size()) {
+            int idx = lts.get(li);
+            if (idx >= lights.size()) { roomPowerStep(devs, lts, step + 1, turnOn, roomName); return; }
+            JSONObject r = lights.get(idx);
+            if (r.optBoolean("on") == turnOn) {
+                roomPowerStep(devs, lts, step + 1, turnOn, roomName); return;
+            }
+            smartSend(r, "power", turnOn ? 1 : 0, 0, 0, err -> {
+                if (err == null) {
+                    try { r.put("on", turnOn); } catch (Exception ignored) {}
+                    persistLights();
+                }
+                ui.postDelayed(() -> roomPowerStep(devs, lts, step + 1, turnOn, roomName), 300);
+            });
+            return;
+        }
+        toast(roomName + (turnOn ? " on" : " off"));
+        rebuildKeepingScroll(this::showHome);
+    }
+
+    // ---------- Home cards ----------
+    View deviceCard(int idx, LinearLayout container, List<View> cards,
+                    List<Integer> visible) {
+        JSONObject r = saved.get(idx);
+        boolean expandable = visible != null; // room view only; All unchanged
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(round(CARD, 22)); card.setPadding(dp(18), dp(16), dp(18), dp(16));
+        LinearLayout head = row(); head.setGravity(Gravity.CENTER_VERTICAL);
+        card.addView(head);
+        IconView icon = new IconView(this, typeKind(r.optString("type")), accentInk(), TINT, 16, null);
+        icon.setLayoutParams(new LinearLayout.LayoutParams(dp(54), dp(54)));
+        icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        head.addView(icon);
+        LinearLayout mid = new LinearLayout(this); mid.setOrientation(LinearLayout.VERTICAL);
+        mid.setPadding(dp(14), 0, 0, 0);
+        mid.addView(fitTitle(r.optString("name"), 18, INK));
+        boolean isSmartTv = "Smart TV".equals(r.optString("type"));
+        JSONObject smartObj = r.optJSONObject("smart");
+        mid.addView(text(isSmartTv
+                ? "Smart TV  •  " + r.optString("brand")
+                    + (smartObj != null ? "  •  " + smartObj.optString("ip") : "")
+                : r.optString("type") + "  •  " + r.optString("brand"), 14, SUB, false));
+        mid.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+        head.addView(mid);
+        final LinearLayout devPanel = expandable ? roomDevicePanel(r) : null;
+        if (expandable) head.addView(expandChevron(devKey(r), r.optString("name"), devPanel));
+        if (isSmartTv || hasFunction(r, "Power")) {
+            PowerButton power = new PowerButton(this);
+            power.setLayoutParams(new LinearLayout.LayoutParams(dp(58), dp(58)));
+            power.setContentDescription("Power — " + r.optString("name"));
+            power.setOnClickListener(v -> {
+                int cur = saved.indexOf(r);
+                if (cur < 0) return;
+                if (isSmartTv) smartTvPower(cur, null);
+                else if (send(r, "Power")) toast("Power sent — " + r.optString("name"));
+            });
+            head.addView(power);
+        }
+        if (expandable) card.addView(devPanel);
+        card.setContentDescription(r.optString("name")
+                + ". Hold and drag to reorder. Long-press for rename, rooms, move and delete options.");
+        View.OnClickListener openPad = v -> {
+            int cur = saved.indexOf(r);
+            if (cur >= 0) showPad(cur);
+        };
+        card.setOnClickListener(openPad);
+        if (expandable) { icon.setOnClickListener(openPad); mid.setOnClickListener(openPad); }
+        int pos = cards.size();
+        cards.add(card);
+        if (visible == null) {
+            attachDragReorder(card, container, cards, saved, idx,
+                    this::persistSaved,
+                    () -> deviceOptions(saved.indexOf(r), keepingScroll(this::showHome)));
+        } else {
+            attachDragReorder(card, container, cards, saved, pos,
+                    this::persistSaved,
+                    () -> deviceOptions(saved.indexOf(r), keepingScroll(this::showHome)),
+                    (from, to) -> reorderVisibleDevices(visible, from, to));
+        }
+        return card;
+    }
+
+    // ---------- Room view: inline controls per device (v6.9) ----------
+    // Selected room shows ALL its devices separated per card, each with
+    // its own controls expanded underneath by default (scrollable list);
+    // chevron collapses (session-remembered). Tap name/icon = full pad.
+    // All view cards stay compact exactly as before.
+    IconView expandChevron(String key, String name, LinearLayout panel) {
+        boolean expanded = !collapsedRoomCards.contains(key);
+        panel.setVisibility(expanded ? View.VISIBLE : View.GONE);
+        IconView chev = new IconView(this, "down", accentInk(), CHIP, 99, null);
+        chev.iconScale = 0.24f;
+        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(dp(48), dp(48));
+        cp.rightMargin = dp(10); chev.setLayoutParams(cp);
+        chev.setRotation(expanded ? 180f : 0f);
+        chev.setContentDescription((expanded ? "Collapse" : "Expand")
+                + " controls — " + name);
+        chev.setOnClickListener(v -> {
+            boolean nowExpanded = collapsedRoomCards.contains(key);
+            if (nowExpanded) collapsedRoomCards.remove(key);
+            else collapsedRoomCards.add(key);
+            chev.setContentDescription((nowExpanded ? "Collapse" : "Expand")
+                    + " controls — " + name);
+            if (animEnabled())
+                chev.animate().rotation(nowExpanded ? 180f : 0f)
+                        .setDuration(AnimProtocol.ENTER_MS)
+                        .setInterpolator(DECEL).start();
+            else chev.setRotation(nowExpanded ? 180f : 0f);
+            animatePanel(panel, nowExpanded);
+        });
+        return chev;
+    }
+    /** Smooth height expand/collapse; instant when animations are off. */
+    void animatePanel(final LinearLayout panel, boolean expand) {
+        if (!animEnabled()) {
+            panel.setVisibility(expand ? View.VISIBLE : View.GONE);
+            return;
+        }
+        if (expand) {
+            panel.setVisibility(View.VISIBLE);
+            panel.setAlpha(0f);
+            panel.post(() -> {
+                int target = panel.getHeight();
+                if (target <= 0) { panel.setAlpha(1f); return; }
+                ValueAnimator a = ValueAnimator.ofInt(0, target);
+                a.setDuration(AnimProtocol.ENTER_MS);
+                a.setInterpolator(DECEL);
+                a.addUpdateListener(an -> {
+                    LinearLayout.LayoutParams p =
+                            (LinearLayout.LayoutParams) panel.getLayoutParams();
+                    p.height = (Integer) an.getAnimatedValue();
+                    panel.setLayoutParams(p);
+                });
+                a.addListener(new android.animation.AnimatorListenerAdapter() {
+                    @Override public void onAnimationEnd(android.animation.Animator an) {
+                        LinearLayout.LayoutParams p =
+                                (LinearLayout.LayoutParams) panel.getLayoutParams();
+                        p.height = LinearLayout.LayoutParams.WRAP_CONTENT;
+                        panel.setLayoutParams(p);
+                    }
+                });
+                panel.animate().alpha(1f)
+                        .setDuration(AnimProtocol.ENTER_MS)
+                        .setInterpolator(DECEL).start();
+                a.start();
+            });
+        } else {
+            final int start = panel.getHeight();
+            if (start <= 0) { panel.setVisibility(View.GONE); return; }
+            ValueAnimator a = ValueAnimator.ofInt(start, 0);
+            a.setDuration(AnimProtocol.ENTER_MS);
+            a.setInterpolator(DECEL);
+            a.addUpdateListener(an -> {
+                LinearLayout.LayoutParams p =
+                        (LinearLayout.LayoutParams) panel.getLayoutParams();
+                p.height = (Integer) an.getAnimatedValue();
+                panel.setLayoutParams(p);
+            });
+            a.addListener(new android.animation.AnimatorListenerAdapter() {
+                @Override public void onAnimationEnd(android.animation.Animator an) {
+                    panel.setVisibility(View.GONE);
+                    LinearLayout.LayoutParams p =
+                            (LinearLayout.LayoutParams) panel.getLayoutParams();
+                    p.height = LinearLayout.LayoutParams.WRAP_CONTENT;
+                    panel.setLayoutParams(p);
+                }
+            });
+            panel.animate().alpha(0f)
+                    .setDuration(AnimProtocol.ENTER_MS)
+                    .setInterpolator(DECEL).start();
+            a.start();
+        }
+    }
+    LinearLayout roomPanelBase() {
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(0, dp(14), 0, dp(2));
+        panel.setClickable(true); // panel taps don't open the full pad
+        return panel;
+    }
+    Button quickBtn(String label, Runnable action) {
+        Button b = btn(label, CHIP, INK, 99);
+        b.setTextSize(14);
+        b.setPadding(dp(2), dp(6), dp(2), dp(6));
+        b.setOnClickListener(v -> action.run());
+        return b;
+    }
+    /** Direction quick button: same drawn triangle as the pads' D-pad
+     *  (IconView "up"/"down"/"left"/"right", theme INK on CHIP). Never a
+     *  text glyph — HONOR's emoji font renders left/right triangles as orange emoji. */
+    IconView quickArrowBtn(String kind, String desc, Runnable action) {
+        IconView b = new IconView(this, kind, INK, CHIP, 99, null);
+        b.iconScale = 0.21f; // match D-pad triangles
+        b.setContentDescription(desc);
+        b.setOnClickListener(v -> action.run());
+        return b;
+    }
+    /** Lay buttons out in even rows (3/row at large font, else 4). */
+    void quickRows(LinearLayout panel, List<? extends View> btns) {
+        int cols = fontScale() > 1.15f ? 3 : 4;
+        LinearLayout row = null;
+        for (int i = 0; i < btns.size(); i++) {
+            if (i % cols == 0) { row = row(); panel.addView(row, lp(-1, -2, i == 0 ? 0 : 10)); }
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(52), 1);
+            if (i % cols > 0) p.leftMargin = dp(8);
+            btns.get(i).setLayoutParams(p);
+            row.addView(btns.get(i));
+            if (i == btns.size() - 1)
+                for (int k = (i % cols) + 1; k < cols; k++) {
+                    View sp = new View(this);
+                    LinearLayout.LayoutParams spp =
+                            new LinearLayout.LayoutParams(0, dp(52), 1);
+                    spp.leftMargin = dp(8); sp.setLayoutParams(spp); row.addView(sp);
+                }
+        }
+    }
+    void openFullBtn(LinearLayout panel, JSONObject r, boolean light) {
+        Button open = btn(light ? "Open light controls" : "Open full remote",
+                Color.TRANSPARENT, accentInk(), 99);
+        open.setTextSize(14);
+        open.setOnClickListener(v -> {
+            if (light) { int cur = lights.indexOf(r); if (cur >= 0) showLight(cur); }
+            else { int cur = saved.indexOf(r); if (cur >= 0) showPad(cur); }
+        });
+        panel.addView(open, lp(-1, dp(44), 8));
+    }
+    LinearLayout roomDevicePanel(JSONObject r) {
+        LinearLayout panel = roomPanelBase();
+        if ("Smart TV".equals(r.optString("type"))) {
+            List<View> btns = new ArrayList<>();
+            String[][] acts = {{"voldown", "Vol −"}, {"volup", "Vol +"},
+                    {"mute", "Mute"}, {"input", "Input"},
+                    {"chdown", "Ch −"}, {"chup", "Ch +"},
+                    {"play", "Play"}, {"pause", "Pause"},
+                    {"back", "Back"}, {"home", "Home"},
+                    {"ok", "OK"}, {"menu", "Menu"}};
+            for (String[] a : acts) {
+                final String action = a[0];
+                btns.add(quickBtn(a[1], () -> {
+                    int cur = saved.indexOf(r);
+                    if (cur >= 0) sendTvKey(cur, action);
+                }));
+            }
+            quickRows(panel, btns);
+            panel.addView(text("Streaming", 14, SUB, true), lp(-1, -2, 14));
+            List<Button> chips = new ArrayList<>();
+            for (StreamingProtocol.Service svc : StreamingProtocol.SERVICES) {
+                final StreamingProtocol.Service s2 = svc;
+                chips.add(quickBtn(svc.name, () -> {
+                    int cur = saved.indexOf(r);
+                    if (cur >= 0) launchService(cur, r, s2, null);
+                }));
+            }
+            // streaming names are long: 2-3 per row like the pad section
+            int cols = fontScale() > 1.15f ? 2 : 3;
+            LinearLayout row = null;
+            for (int i = 0; i < chips.size(); i++) {
+                if (i % cols == 0) { row = row(); panel.addView(row, lp(-1, -2, i == 0 ? 8 : 10)); }
+                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(52), 1);
+                if (i % cols > 0) p.leftMargin = dp(8);
+                chips.get(i).setLayoutParams(p);
+                row.addView(chips.get(i));
+                if (i == chips.size() - 1)
+                    for (int k = (i % cols) + 1; k < cols; k++) {
+                        View sp = new View(this);
+                        LinearLayout.LayoutParams spp =
+                                new LinearLayout.LayoutParams(0, dp(52), 1);
+                        spp.leftMargin = dp(8); sp.setLayoutParams(spp); row.addView(sp);
+                    }
+            }
+            openFullBtn(panel, r, false);
+            return panel;
+        }
+        String type = r.optString("type");
+        List<View> btns = new ArrayList<>();
+        if (type.equals("AC")) {
+            btns.add(quickBtn("Temp −", () -> sendAcTemp(r, "Temp-")));
+            btns.add(quickBtn("Temp +", () -> sendAcTemp(r, "Temp+")));
+            for (String fn : new String[]{"Mode", "Fan Speed", "Swing", "Timer"})
+                if (hasFunction(r, fn)) { final String f = fn;
+                    btns.add(quickBtn(fn, () -> send(r, f))); }
+        } else if (type.equals("Fan")) {
+            for (String fn : new String[]{"Speed", "Oscillate", "Timer", "Mode",
+                    "Light", "Breeze", "Sleep", "Natural", "Rotate", "Swing"})
+                if (hasFunction(r, fn)) { final String f = fn;
+                    btns.add(quickBtn(fn, () -> send(r, f))); }
+        } else {
+            String[][] fns = {{"Vol-", "Vol −"}, {"Vol+", "Vol +"},
+                    {"Mute", "Mute"}, {"Input", "Input"},
+                    {"Ch-", "Ch −"}, {"Ch+", "Ch +"},
+                    {"Play", "Play"}, {"Pause", "Pause"},
+                    {"Back", "Back"}, {"Home", "Home"},
+                    {"OK", "OK"}, {"Menu", "Menu"}};
+            for (String[] f : fns)
+                if (hasFunction(r, f[0])) { final String fn = f[0];
+                    btns.add(quickBtn(f[1], () -> send(r, fn))); }
+            // Directions: drawn triangles like the pads, never text glyphs
+            // (left/right triangles render as orange emoji in HONOR's font).
+            String[][] dirs = {{"Up", "up"}, {"Down", "down"},
+                    {"Left", "left"}, {"Right", "right"}};
+            for (String[] d : dirs)
+                if (hasFunction(r, d[0])) { final String fn = d[0];
+                    btns.add(quickArrowBtn(d[1], fn, () -> send(r, fn))); }
+            if (type.equals("Soundbar") || type.equals("Receiver")
+                    || type.equals("Speaker"))
+                btns.add(quickBtn("EQ", () -> {
+                    int cur = saved.indexOf(r);
+                    if (cur >= 0) showEq(cur);
+                }));
+        }
+        if (btns.isEmpty())
+            panel.addView(text("No quick controls in this code set — "
+                    + "tap the name for the full remote.", 14, SUB, false));
+        else quickRows(panel, btns);
+        openFullBtn(panel, r, false);
+        return panel;
+    }
+    LinearLayout roomLightPanel(JSONObject r, TextView sub, IconView icon, int tint) {
+        LinearLayout panel = roomPanelBase();
+        Runnable refreshCard = () -> {
+            sub.setText(lightSubtitle(r));
+            icon.setFgColor(r.optBoolean("on") ? tint : SUB);
+        };
+        Button onOff = btn(r.optBoolean("on") ? "Turn off" : "Turn on",
+                r.optBoolean("on") ? RED : BLUE, Color.WHITE, 99);
+        onOff.setTextSize(16);
+        onOff.setOnClickListener(v -> {
+            int cur = lights.indexOf(r);
+            if (cur < 0) return;
+            toggleLight(cur, () -> {
+                refreshCard.run();
+                onOff.setText(r.optBoolean("on") ? "Turn off" : "Turn on");
+                onOff.setBackground(round(r.optBoolean("on") ? RED : BLUE, 99));
+            });
+        });
+        panel.addView(onOff, lp(-1, dp(54), 0));
+        LinearLayout briRow = row(); briRow.setGravity(Gravity.CENTER_VERTICAL);
+        briRow.addView(text("Brightness", 15, INK, false));
+        SeekBar bri = new SeekBar(this); bri.setMax(100);
+        bri.setProgress(Math.max(1, r.optInt("brightness", 100)));
+        tintSeek(bri, BLUE, BLUE);
+        bri.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+        briRow.addView(bri);
+        TextView briPct = text(bri.getProgress() + "%", 14, SUB, false);
+        briPct.setMinWidth(dp(46)); briPct.setGravity(Gravity.END);
+        briRow.addView(briPct);
+        panel.addView(briRow, lp(-1, -2, 10));
+        bri.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar sb, int p, boolean fromUser) {
+                if (fromUser) briPct.setText(Math.max(1, p) + "%");
+            }
+            public void onStartTrackingTouch(SeekBar sb) {
+                if (sb.getParent() != null)
+                    sb.getParent().requestDisallowInterceptTouchEvent(true);
+            }
+            public void onStopTrackingTouch(SeekBar sb) {
+                int pct = Math.max(1, sb.getProgress());
+                smartSend(r, "brightness", pct, 0, 0, err -> {
+                    if (err == null) {
+                        try { r.put("brightness", pct); r.put("on", true); }
+                        catch (Exception ignored) {}
+                        persistLights(); refreshCard.run();
+                        onOff.setText("Turn off");
+                        onOff.setBackground(round(RED, 99));
+                    } else toast("Couldn't reach light: " + err);
+                });
+            }
+        });
+        panel.addView(text("Color", 14, SUB, true), lp(-1, -2, 12));
+        LinearLayout presetRow = row(); presetRow.setGravity(Gravity.CENTER);
+        int[][] presets = {{255,60,60},{255,140,0},{255,210,60},{60,220,90},
+                {40,160,255},{140,80,255},{255,80,180},{255,255,255}};
+        for (int[] pr : presets) {
+            Button sw = btn("", Color.rgb(pr[0], pr[1], pr[2]), Color.WHITE, 99);
+            LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(0, dp(44), 1);
+            sp.leftMargin = dp(6); sp.rightMargin = dp(6); sw.setLayoutParams(sp);
+            sw.setContentDescription("Preset color");
+            final int[] pc = pr;
+            sw.setOnClickListener(v -> smartSend(r, "color", pc[0], pc[1], pc[2],
+                    err -> {
+                        if (err == null) {
+                            try { r.put("r", pc[0]); r.put("g", pc[1]);
+                                  r.put("b", pc[2]); r.put("kelvin", 0);
+                                  r.put("on", true); }
+                            catch (Exception ignored) {}
+                            persistLights(); refreshCard.run();
+                            onOff.setText("Turn off");
+                            onOff.setBackground(round(RED, 99));
+                        } else toast("Couldn't reach light: " + err);
+                    }));
+            presetRow.addView(sw);
+        }
+        panel.addView(presetRow, lp(-1, -2, 8));
+        openFullBtn(panel, r, true);
+        return panel;
+    }
+    void addDeviceCards(LinearLayout l, List<Integer> indices, boolean filtered) {
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL); unclip(list);
+        l.addView(list);
+        List<View> cards = new ArrayList<>();
+        int pos = 0;
+        for (int idx : indices) {
+            View card = deviceCard(idx, list, cards, filtered ? indices : null);
+            list.addView(card, lp(-1, -2, 12));
+            enterItem(card, pos++);
+        }
+    }
+    View lightCard(int idx, LinearLayout container, List<View> cards,
+                   List<Integer> visible) {
+        JSONObject r = lights.get(idx);
+        boolean expandable = visible != null; // room view only; All unchanged
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(round(CARD, 22)); card.setPadding(dp(18), dp(16), dp(18), dp(16));
+        LinearLayout head = row(); head.setGravity(Gravity.CENTER_VERTICAL);
+        card.addView(head);
+        int tint = Color.rgb(r.optInt("r", 255), r.optInt("g", 180), r.optInt("b", 90));
+        IconView icon = new IconView(this, "light",
+                r.optBoolean("on") ? tint : SUB, TINT, 16, null);
+        icon.setLayoutParams(new LinearLayout.LayoutParams(dp(54), dp(54)));
+        icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        head.addView(icon);
+        LinearLayout mid = new LinearLayout(this); mid.setOrientation(LinearLayout.VERTICAL);
+        mid.setPadding(dp(14), 0, 0, 0);
+        mid.addView(fitTitle(r.optString("name"), 18, INK));
+        TextView sub = text(lightSubtitle(r), 14, SUB, false);
+        mid.addView(sub);
+        mid.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+        head.addView(mid);
+        final LinearLayout lightPanel = expandable
+                ? roomLightPanel(r, sub, icon, tint) : null;
+        if (expandable) head.addView(expandChevron(lightKey(r), r.optString("name"), lightPanel));
+        PowerButton power = new PowerButton(this);
+        power.setLayoutParams(new LinearLayout.LayoutParams(dp(58), dp(58)));
+        power.setContentDescription("Power — " + r.optString("name"));
+        // Update this card in place — rebuilding home jumps scroll to top.
+        power.setOnClickListener(v -> {
+            int cur = lights.indexOf(r);
+            if (cur < 0) return;
+            toggleLight(cur, () -> {
+                sub.setText(lightSubtitle(r));
+                icon.setFgColor(r.optBoolean("on") ? tint : SUB);
+            });
+        });
+        head.addView(power);
+        if (expandable) card.addView(lightPanel);
+        card.setContentDescription(r.optString("name")
+                + ". Hold and drag to reorder. Long-press for rename, rooms, move and delete options.");
+        View.OnClickListener openLight = v -> {
+            int cur = lights.indexOf(r);
+            if (cur >= 0) showLight(cur);
+        };
+        card.setOnClickListener(openLight);
+        if (expandable) { icon.setOnClickListener(openLight); mid.setOnClickListener(openLight); }
+        int pos = cards.size();
+        cards.add(card);
+        if (visible == null) {
+            attachDragReorder(card, container, cards, lights, idx,
+                    this::persistLights,
+                    () -> lightOptions(lights.indexOf(r), keepingScroll(this::showHome)));
+        } else {
+            attachDragReorder(card, container, cards, lights, pos,
+                    this::persistLights,
+                    () -> lightOptions(lights.indexOf(r), keepingScroll(this::showHome)),
+                    (from, to) -> reorderVisibleLights(visible, from, to));
+        }
+        return card;
+    }
+    void addLightCards(LinearLayout l, List<Integer> indices, boolean filtered) {
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL); unclip(list);
+        l.addView(list);
+        List<View> cards = new ArrayList<>();
+        int pos = 0;
+        for (int idx : indices) {
+            View card = lightCard(idx, list, cards, filtered ? indices : null);
+            list.addView(card, lp(-1, -2, 12));
+            enterItem(card, pos++);
+        }
+    }
+
+    void showHome() {
+        backAction = null;
+        ensureMemberIds();
+        LinearLayout l = root();
+        l.addView(homeHeader());
+        boolean irReady = hasIr() || findDongle() != null;
+        int smartTvCount = 0;
+        for (JSONObject r : saved) if ("Smart TV".equals(r.optString("type"))) smartTvCount++;
+        TextView sub = text(hasIr() ? "● IR blaster ready  •  " + db.size() + " remotes in database"
+                : findDongle() != null ? "● USB IR dongle ready  •  " + db.size() + " remotes in database"
+                : smartTvCount > 0 ? "● Smart TV control ready (no IR blaster needed)"
+                : "○ No IR blaster — Smart TVs & lights still work", 14,
+                (irReady || smartTvCount > 0) ? GREEN : RED, false);
+        l.addView(sub, lp(-1, -2, 6));
+        if (!saved.isEmpty() || !lights.isEmpty() || !rooms.isEmpty())
+            l.addView(roomSelector());
+        if (!hasIr()) {
+            LinearLayout warn = new LinearLayout(this); warn.setOrientation(LinearLayout.VERTICAL);
+            warn.setBackground(round(CARD, 24)); warn.setPadding(dp(22), dp(22), dp(22), dp(22));
+            warn.addView(text("No IR blaster detected", 19, INK, true));
+            warn.addView(text("This device has no built-in IR blaster (common on Samsung/Pixel) — "
+                    + "no problem. Add a Smart TV (Roku, LG webOS, Fire TV, Android TV, Samsung) "
+                    + "or smart lights and control them over Wi-Fi, no blaster needed. For IR "
+                    + "devices, plug in a supported USB-C IR dongle — Tiqiaa/ZaZaRemote "
+                    + "(10C4:8468) or ElkSmart/Ocrustar. See Settings → IR output.",
+                    15, SUB, false), lp(-1, -2, 8));
+            LinearLayout warnBtns = row();
+            Button addTv = btn("Add Smart TV", BLUE, onAccent(), 99);
+            addTv.setOnClickListener(v -> showSmartTvSetup());
+            warnBtns.addView(addTv, new LinearLayout.LayoutParams(0, dp(52), 1));
+            Button addLight = btn("Smart lights", CHIP, INK, 99);
+            LinearLayout.LayoutParams alb = new LinearLayout.LayoutParams(0, dp(52), 1);
+            alb.leftMargin = dp(10); addLight.setLayoutParams(alb);
+            addLight.setOnClickListener(v -> showSmartBrandPicker());
+            warnBtns.addView(addLight);
+            warn.addView(warnBtns, lp(-1, -2, 16));
+            l.addView(warn, lp(-1, -2, 20));
+        }
+        JSONObject room = selectedRoom();
+        if (saved.isEmpty() && lights.isEmpty()) {
+            LinearLayout card = new LinearLayout(this); card.setOrientation(LinearLayout.VERTICAL);
+            card.setBackground(round(CARD, 24)); card.setPadding(dp(22), dp(26), dp(22), dp(26));
+            card.addView(text("No devices yet", 19, INK, true));
+            card.addView(text("Add a Smart TV over Wi-Fi (Roku, LG, Fire TV, Android TV, Samsung — "
+                    + "no IR blaster needed), smart lights, or anything with an IR remote "
+                    + "(TV, soundbar, AC, fan). IR code sets are tested with you before saving.",
+                    15, SUB, false), lp(-1, -2, 8));
+            Button firstTv = btn("Add Smart TV — no blaster needed", BLUE, onAccent(), 99);
+            firstTv.setOnClickListener(v -> showSmartTvSetup());
+            card.addView(firstTv, lp(-1, dp(52), 16));
+            LinearLayout firstRow = row();
+            Button firstLight = btn("Smart lights", CHIP, INK, 99);
+            firstLight.setOnClickListener(v -> showSmartBrandPicker());
+            firstRow.addView(firstLight, new LinearLayout.LayoutParams(0, dp(50), 1));
+            Button firstIr = btn("IR device", CHIP, INK, 99);
+            LinearLayout.LayoutParams fib = new LinearLayout.LayoutParams(0, dp(50), 1);
+            fib.leftMargin = dp(10); firstIr.setLayoutParams(fib);
+            firstIr.setOnClickListener(v -> showTypes());
+            firstRow.addView(firstIr);
+            card.addView(firstRow, lp(-1, -2, 10));
+            l.addView(card, lp(-1, -2, 20));
+        } else if (room == null) {
+            if (!saved.isEmpty()) {
+                l.addView(text("My devices", 17, INK, true), lp(-1, -2, 22));
+                l.addView(text("Hold and drag a device to reorder • hold and release for rename/rooms/delete", 13, SUB, false), lp(-1, -2, 4));
+                addDeviceCards(l, allIndices(saved.size()), false);
+            }
+            addSmartLightsSection(l);
+        } else {
+            // Selected room only: just this room's devices/lights below.
+            // (All chip shows everything.)
+            List<Integer> rDevs = roomDeviceIndices(room);
+            List<Integer> rLights = roomLightIndices(room);
+            LinearLayout roomHead = row(); roomHead.setGravity(Gravity.CENTER_VERTICAL);
+            TextView roomTitle = fitTitle(room.optString("name"), 20, INK);
+            roomTitle.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+            roomHead.addView(roomTitle);
+            Button powerAll = btn("Power…", RED, Color.WHITE, 99);
+            powerAll.setTextSize(14);
+            powerAll.setLayoutParams(new LinearLayout.LayoutParams(dp(104), dp(46)));
+            powerAll.setContentDescription("Power " + room.optString("name"));
+            powerAll.setOnClickListener(v -> confirmRoomPower(room));
+            roomHead.addView(powerAll);
+            Button edit = btn("Edit", CHIP, INK, 99);
+            edit.setTextSize(14);
+            LinearLayout.LayoutParams ep = new LinearLayout.LayoutParams(dp(76), dp(46));
+            ep.leftMargin = dp(8); edit.setLayoutParams(ep);
+            edit.setOnClickListener(v -> showRoomEditor(rooms.indexOf(room), null));
+            roomHead.addView(edit);
+            l.addView(roomHead, lp(-1, -2, 22));
+            l.addView(text("Only this room\u2019s devices, controls under each \u2022 chevron collapses \u2022 hold and drag to reorder",
+                    13, SUB, false), lp(-1, -2, 4));
+            if (rDevs.isEmpty() && rLights.isEmpty()) {
+                LinearLayout empty = new LinearLayout(this);
+                empty.setOrientation(LinearLayout.VERTICAL);
+                empty.setBackground(round(CARD, 24));
+                empty.setPadding(dp(22), dp(22), dp(22), dp(22));
+                empty.addView(text("Nothing in " + room.optString("name") + " yet", 17, INK, true));
+                empty.addView(text("Add this room's TV, soundbar, fan or lights so "
+                        + "they're right here when you sit down.", 14, SUB, false), lp(-1, -2, 8));
+                Button addToRoom = btn("Add devices to this room", BLUE, onAccent(), 99);
+                addToRoom.setOnClickListener(v -> showRoomEditor(rooms.indexOf(room), null));
+                empty.addView(addToRoom, lp(-1, dp(52), 16));
+                l.addView(empty, lp(-1, -2, 12));
+            } else {
+                if (!rDevs.isEmpty()) addDeviceCards(l, rDevs, true);
+                if (!rLights.isEmpty()) addLightCards(l, rLights, true);
+            }
+        }
+        Button add = btn("+  Add device", BLUE, onAccent(), 99); add.setTextSize(18);
+        add.setOnClickListener(v -> showTypes());
+        l.addView(add, lp(-1, dp(58), 26));
+        Button help = btn("How it works", CHIP, INK, 99);
+        help.setOnClickListener(v -> showHelp());
+        l.addView(help, lp(-1, dp(50), 12));
+        setContentView(scroll(l));
+    }
+    // ---------- Settings ----------
+    LinearLayout settingCard(LinearLayout parent, String title) {
+        parent.addView(text(title, 15, SUB, true), lp(-1, -2, 24));
+        LinearLayout card = new LinearLayout(this); card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(round(CARD, 24)); card.setPadding(dp(18), dp(16), dp(18), dp(16));
+        parent.addView(card, lp(-1, -2, 10));
+        return card;
+    }
+    void segmented(LinearLayout card, String[] labels, String[] values, String current, String key) {
+        // Max 3 per row: 4-5 options wrap to two rows instead of cramming
+        // (labels clipped/overlapped at large font scales in one row).
+        int perRow = labels.length <= 3 ? labels.length : (labels.length + 1) / 2;
+        for (int start = 0; start < labels.length; start += perRow) {
+            LinearLayout r = row(); r.setBackground(round(CHIP, 99));
+            r.setPadding(dp(4), dp(4), dp(4), dp(4));
+            int end = Math.min(labels.length, start + perRow);
+            for (int i = start; i < end; i++) {
+                final String val = values[i]; boolean sel = val.equals(current);
+                Button b = btn(labels[i], sel ? BLUE : Color.TRANSPARENT, sel ? onAccent() : INK, 99);
+                b.setTextSize(15);
+                b.setPadding(dp(4), dp(8), dp(4), dp(8));
+                LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(0, dp(48), 1);
+                if (i > start) bp.leftMargin = dp(4);
+                b.setLayoutParams(bp);
+                b.setOnClickListener(v -> setSetting(key, val));
+                if (sel) accentRefreshers.add(() -> {
+                    b.setBackground(round(BLUE, 99)); b.setTextColor(onAccent());
+                });
+                r.addView(b);
+            }
+            // pad short last row so buttons keep the same width as row 1
+            for (int i = end - start; i < perRow; i++) {
+                View spacer = new View(this);
+                LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(0, dp(48), 1);
+                sp.leftMargin = dp(4); spacer.setLayoutParams(sp); r.addView(spacer);
+            }
+            if (start > 0) card.addView(r, lp(-1, -2, 8)); else card.addView(r);
+        }
+    }
+    void toggleRow(LinearLayout card, String label, String sub, boolean on, String key) {
+        LinearLayout r = row(); r.setGravity(Gravity.CENTER_VERTICAL); r.setPadding(0, dp(8), 0, dp(8));
+        LinearLayout mid = new LinearLayout(this); mid.setOrientation(LinearLayout.VERTICAL);
+        mid.addView(text(label, 17, INK, false));
+        mid.addView(text(sub, 13, SUB, false));
+        mid.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1)); r.addView(mid);
+        Button sw = btn(on ? "●  " : "  ●", on ? GREEN : CHIP, Color.WHITE, 99);
+        sw.setTextSize(14); sw.setLayoutParams(new LinearLayout.LayoutParams(dp(64), dp(38)));
+        sw.setContentDescription(label + (on ? " on" : " off"));
+        sw.setOnClickListener(v -> { prefs.edit().putBoolean(key, !on).apply(); applySettings(); rebuildKeepingScroll(this::showSettings); });
+        r.addView(sw); card.addView(r);
+    }
+    /** Persist + apply accent everywhere, refreshing live settings views in place. */
+    void applyAccent(int color) {
+        prefs.edit().putInt("accent", color | 0xFF000000).apply();
+        applySettings();
+        for (Runnable r : new ArrayList<>(accentRefreshers)) r.run();
+    }
+    /** Pin a widget from inside the app (API 26+); setup opens after the
+     *  launcher confirms placement. Falls back to instructions. */
+    void requestPinWidget(Class<?> provider) {
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 26) {
+                android.appwidget.AppWidgetManager mgr =
+                        android.appwidget.AppWidgetManager.getInstance(this);
+                if (mgr.isRequestPinAppWidgetSupported()) {
+                    // Success callback opens the device picker directly
+                    // (configuration_optional widgets may not get a
+                    // launcher-launched setup screen). Mutable so the
+                    // system can fill in EXTRA_APPWIDGET_ID.
+                    String kind = WidgetProtocol.kindFromProviderClass(
+                            provider.getName());
+                    Intent cb = new Intent(this, WidgetPinReceiver.class);
+                    cb.setAction(WidgetPinReceiver.ACTION_PINNED);
+                    cb.putExtra("widget_kind", kind);
+                    PendingIntent callback = PendingIntent.getBroadcast(this,
+                            WidgetProtocol.configRequestCode(0)
+                                    + kind.hashCode(), cb,
+                            PendingIntent.FLAG_UPDATE_CURRENT
+                                    | (Build.VERSION.SDK_INT >= 31
+                                            ? PendingIntent.FLAG_MUTABLE : 0));
+                    boolean sent = mgr.requestPinAppWidget(
+                            new android.content.ComponentName(this, provider),
+                            null, callback);
+                    toast(sent ? "Confirm on your home screen to place the widget"
+                               : "Launcher didn't accept — long-press home screen → Widgets → Couch Commander");
+                    return;
+                }
+            }
+        } catch (Exception ignored) {}
+        toast("Long-press your home screen → Widgets → Couch Commander");
+    }
+    void showSettings() {
+        accentRefreshers.clear();
+        backAction = this::showHome;
+        LinearLayout l = root();
+        l.addView(header("Settings", this::showHome));
+        LinearLayout theme = settingCard(l, "APPEARANCE");
+        theme.addView(text("Theme", 17, INK, false));
+        theme.addView(text("OLED is true black — saves battery on OLED screens. System matches your phone.", 13, SUB, false), lp(-1, -2, 4));
+        LinearLayout segWrap = new LinearLayout(this); segWrap.setOrientation(LinearLayout.VERTICAL);
+        theme.addView(segWrap, lp(-1, -2, 14));
+        segmented(segWrap, new String[]{"Light", "Dark", "OLED", "System"},
+                new String[]{"light", "dark", "oled", "system"}, prefs.getString("theme", "light"), "theme");
+        theme.addView(text("Accent color", 17, INK, false), lp(-1, -2, 20));
+        theme.addView(text("Drag anywhere on the wheel — the color applies when you lift your finger", 13, SUB, false), lp(-1, -2, 4));
+        // --- RGB color wheel + brightness + live preview ---
+        final ColorWheelView wheel = new ColorWheelView(this);
+        wheel.setColor(BLUE);
+        wheel.setContentDescription("RGB accent color wheel");
+        LinearLayout.LayoutParams wheelP = new LinearLayout.LayoutParams(dp(288), dp(288));
+        wheelP.gravity = Gravity.CENTER_HORIZONTAL; wheelP.topMargin = dp(14);
+        theme.addView(wheel, wheelP);
+        // brightness: label + percent on their own row, full-width slider
+        // below (the old single row crammed label/slider/percent together
+        // and the thumb/track tints vanished against the card).
+        LinearLayout brightLabelRow = row(); brightLabelRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView brightLabel = text("Brightness", 15, INK, false);
+        brightLabel.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+        brightLabelRow.addView(brightLabel);
+        final TextView brightPct = text(Math.round(wheel.brightness() * 100) + "%", 15, INK, true);
+        brightPct.setMinWidth(dp(52)); brightPct.setGravity(Gravity.END);
+        brightPct.setSingleLine(true);
+        brightLabelRow.addView(brightPct);
+        theme.addView(brightLabelRow, lp(-1, -2, 12));
+        final SeekBar bright = new SeekBar(this);
+        bright.setMax(1000);
+        bright.setProgress(Math.round(wheel.brightness() * 1000));
+        bright.setPadding(dp(6), dp(10), dp(6), dp(10));
+        // Big thumb in the accent color with a white ring — always visible.
+        final GradientDrawable brightThumb = new GradientDrawable();
+        brightThumb.setShape(GradientDrawable.OVAL);
+        brightThumb.setColor(BLUE);
+        brightThumb.setStroke(dp(3), Color.WHITE);
+        brightThumb.setSize(dp(28), dp(28));
+        bright.setThumb(brightThumb);
+        if (Build.VERSION.SDK_INT >= 21) {
+            bright.setSplitTrack(false);
+            bright.setProgressBackgroundTintList(ColorStateList.valueOf(
+                    darkMode ? 0xFF3A3A3A : 0xFFD8D8D8));
+        }
+        tintSeek(bright, BLUE, 0);
+        // Don't let the settings ScrollView steal the slider drag.
+        bright.setOnTouchListener((v, e) -> {
+            if (v.getParent() != null)
+                v.getParent().requestDisallowInterceptTouchEvent(
+                        e.getActionMasked() != MotionEvent.ACTION_UP
+                        && e.getActionMasked() != MotionEvent.ACTION_CANCEL);
+            return false;
+        });
+        theme.addView(bright, lp(-1, -2, 2));
+        // live preview: sample button + hex/RGB readout on separate lines;
+        // the accent-link sample gets its OWN row below so nothing can
+        // collide at large font scales (it used to overlap the RGB text).
+        LinearLayout previewRow = row(); previewRow.setGravity(Gravity.CENTER_VERTICAL);
+        final Button sample = btn("OK", BLUE, onAccent(), 99); sample.setTextSize(17);
+        sample.setLayoutParams(new LinearLayout.LayoutParams(dp(88), dp(52)));
+        sample.setContentDescription("Accent preview");
+        previewRow.addView(sample);
+        LinearLayout readout = new LinearLayout(this); readout.setOrientation(LinearLayout.VERTICAL);
+        readout.setPadding(dp(16), 0, 0, 0);
+        final TextView hexText = text(hexOf(BLUE), 19, INK, true);
+        hexText.setSingleLine(true);
+        final TextView rgbText = text("", 14, SUB, false);
+        rgbText.setSingleLine(true);
+        readout.addView(hexText);
+        readout.addView(rgbText, lp(-1, -2, 3));
+        readout.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+        previewRow.addView(readout);
+        theme.addView(previewRow, lp(-1, -2, 14));
+        LinearLayout linkRow = row(); linkRow.setGravity(Gravity.CENTER_VERTICAL);
+        final TextView linkSample = text("Accent link", 15, accentInk(), true);
+        linkSample.setSingleLine(true);
+        linkSample.setPaintFlags(linkSample.getPaintFlags() | Paint.UNDERLINE_TEXT_FLAG);
+        linkRow.addView(linkSample);
+        TextView linkNote = text("  — links & highlights", 13, SUB, false);
+        linkNote.setSingleLine(true);
+        linkRow.addView(linkNote);
+        theme.addView(linkRow, lp(-1, -2, 10));
+        Runnable refreshPreview = () -> {
+            sample.setBackground(round(BLUE, 99)); sample.setTextColor(onAccent());
+            hexText.setText(hexOf(BLUE));
+            rgbText.setText("R " + Color.red(BLUE) + "   G " + Color.green(BLUE) + "   B " + Color.blue(BLUE));
+            linkSample.setTextColor(accentInk());
+            brightThumb.setColor(BLUE);
+            tintSeek(bright, BLUE, 0);
+            // Keep slider + percent in sync with the wheel (quick picks,
+            // reset, cancel). setProgress here is not fromUser, so the
+            // change listener ignores it — no feedback loop.
+            bright.setProgress(Math.round(wheel.brightness() * 1000));
+            brightPct.setText(Math.round(wheel.brightness() * 100) + "%");
+        };
+        accentRefreshers.add(refreshPreview);
+        refreshPreview.run();
+        // Dragging only previews (sample/hex/link/slider tint). Persisting +
+        // re-applying settings on every move event is what made the wheel
+        // feel laggy; the color commits app-wide when the finger lifts.
+        Compat.IntCallback previewAccent = color -> {
+            BLUE = color | 0xFF000000;
+            refreshPreview.run();
+        };
+        wheel.setListener(new ColorWheelView.Listener() {
+            public void onPreview(int color) { previewAccent.accept(color); }
+            public void onCommit(int color) {
+                brightPct.setText(Math.round(wheel.brightness() * 100) + "%");
+                applyAccent(color);
+            }
+            public void onCancel(int color) { previewAccent.accept(color); }
+        });
+        bright.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
+                if (!fromUser) return;
+                wheel.setBrightness(progress / 1000f);
+                brightPct.setText(Math.round(progress / 10f) + "%");
+                previewAccent.accept(wheel.getColor());
+            }
+            public void onStartTrackingTouch(SeekBar sb) {}
+            public void onStopTrackingTouch(SeekBar sb) {
+                wheel.markCommitted();
+                applyAccent(wheel.getColor());
+            }
+        });
+        // preset quick picks (ring shows when current color matches exactly)
+        theme.addView(text("Quick picks", 14, SUB, true), lp(-1, -2, 18));
+        // Weighted cells so all 6 quick picks always fit the card width
+        // (fixed 48dp + margins overflowed and cut the last swatch off).
+        LinearLayout swatches = row(); swatches.setGravity(Gravity.CENTER_VERTICAL);
+        for (int i = 0; i < ACCENTS.length; i++) {
+            final int col = ACCENTS[i];
+            Button sw = btn("", col, Color.WHITE, 99);
+            sw.setTextSize(18);
+            sw.setLayoutParams(new LinearLayout.LayoutParams(dp(46), dp(46)));
+            LinearLayout cell = new LinearLayout(this);
+            cell.setGravity(Gravity.CENTER);
+            cell.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+            cell.addView(sw);
+            sw.setContentDescription(ACCENT_NAMES[i] + " accent");
+            Runnable ring = () -> {
+                GradientDrawable g = round(col, 99);
+                if (col == BLUE) g.setStroke(dp(3), INK);
+                sw.setBackground(g);
+            };
+            accentRefreshers.add(ring); ring.run();
+            sw.setOnClickListener(v -> {
+                wheel.setColor(col);
+                bright.setProgress(Math.round(wheel.brightness() * 1000));
+                brightPct.setText(Math.round(wheel.brightness() * 100) + "%");
+                applyAccent(col);
+            });
+            swatches.addView(cell);
+        }
+        theme.addView(swatches, lp(-1, -2, 12));
+        Button resetBlue = btn("Reset to default blue", Color.TRANSPARENT, accentInk(), 99);
+        accentRefreshers.add(() -> resetBlue.setTextColor(accentInk()));
+        resetBlue.setOnClickListener(v -> {
+            wheel.setColor(ACCENTS[0]);
+            bright.setProgress(Math.round(wheel.brightness() * 1000));
+            brightPct.setText(Math.round(wheel.brightness() * 100) + "%");
+            applyAccent(ACCENTS[0]);
+            toast("Accent reset to default blue");
+        });
+        theme.addView(resetBlue, lp(-1, dp(48), 8));
+        LinearLayout layout = settingCard(l, "LAYOUT");
+        layout.addView(text("Button size", 17, INK, false));
+        layout.addView(text("Compact fits more, Large is easier to tap", 13, SUB, false), lp(-1, -2, 4));
+        LinearLayout densWrap = new LinearLayout(this); densWrap.setOrientation(LinearLayout.VERTICAL);
+        layout.addView(densWrap, lp(-1, -2, 14));
+        segmented(densWrap, new String[]{"Compact", "Comfortable", "Large"},
+                new String[]{"compact", "comfortable", "large"}, prefs.getString("density", "comfortable"), "density");
+        LinearLayout feedback = settingCard(l, "FEEDBACK");
+        toggleRow(feedback, "Haptic feedback", "Vibrate briefly when a code is sent", haptics, "haptics");
+        toggleRow(feedback, "Button sound", "Click sound when a code is sent", pressSound, "sound");
+        toggleRow(feedback, "Animations", "Screen transitions and subtle motion. Off = instant, and your phone's reduced-motion setting is always respected", animations, "animations");
+        LinearLayout irOut = settingCard(l, "IR OUTPUT");
+        irOut.addView(text("Send IR through", 17, INK, false));
+        irOut.addView(text("Auto uses the built-in blaster, then a USB dongle. "
+                + "Audio modes drive a 3.5mm/USB-audio IR LED adapter — set media volume to max.",
+                13, SUB, false), lp(-1, -2, 4));
+        LinearLayout irWrap = new LinearLayout(this); irWrap.setOrientation(LinearLayout.VERTICAL);
+        irOut.addView(irWrap, lp(-1, -2, 14));
+        segmented(irWrap, new String[]{"Auto", "Built-in", "USB", "Audio 1", "Audio 2"},
+                new String[]{"auto", "builtin", "usb", "audio1", "audio2"},
+                prefs.getString("ir_output", "auto"), "ir_output");
+        irOut.addView(text(dongleStatus(), 14, SUB, false), lp(-1, -2, 14));
+        Button dongleBtn = btn("Grant USB permission / re-check", CHIP, INK, 99);
+        dongleBtn.setOnClickListener(v -> { requestDonglePermission(); rebuildKeepingScroll(this::showSettings); });
+        irOut.addView(dongleBtn, lp(-1, dp(50), 10));
+        // Backup / restore
+        LinearLayout backup = settingCard(l, "BACKUP");
+        backup.addView(text("Export or import your saved devices, smart lights, rooms, "
+                + "custom themes and settings as a JSON file. API keys and pairing "
+                + "tokens are never exported — re-pair lights/TVs after importing "
+                + "on a new phone.", 13, SUB, false));
+        Button exportBtn = btn("Export backup", BLUE, onAccent(), 99);
+        exportBtn.setOnClickListener(v -> exportBackup());
+        backup.addView(exportBtn, lp(-1, dp(52), 14));
+        Button importBtn = btn("Import backup", CHIP, INK, 99);
+        importBtn.setOnClickListener(v -> importBackup());
+        backup.addView(importBtn, lp(-1, dp(52), 10));
+        // Advanced diagnostics: hidden by default (release polish) — dongle
+        // VID/PID details, ADB fingerprint/handshake log live in here.
+        LinearLayout adv = settingCard(l, "ADVANCED");
+        boolean showDiag = prefs.getBoolean("show_diagnostics", false);
+        Button diagToggle = btn(showDiag ? "Hide diagnostics" : "Advanced diagnostics",
+                CHIP, INK, 99);
+        diagToggle.setOnClickListener(v -> {
+            prefs.edit().putBoolean("show_diagnostics", !showDiag).apply();
+            rebuildKeepingScroll(this::showSettings);
+        });
+        adv.addView(diagToggle, lp(-1, dp(52), 4));
+        LinearLayout adbCard = adv;
+        if (showDiag) {
+        adbCard.addView(text("Supported dongles: Tiqiaa / ZaZaRemote / Tview USB-C IR "
+                + "(VID 10C4 or 045E, PID 8468) and ElkSmart / Ocrustar D552/D226 (VID 045C). "
+                + "Other dongles are locked to their vendor apps and won't work here. "
+                + "Phone must support USB host/OTG.", 13, SUB, false), lp(-1, -2, 14));
+        adbCard.addView(text("Android TV / Fire TV (ADB)", 17, INK, true), lp(-1, -2, 18));
+        adbCard.addView(text("ADB key fingerprint (MD5)", 17, INK, false));
+        adbCard.addView(text(adbFingerprintForSettings(), 14, SUB, false), lp(-1, -2, 4));
+        adbCard.addView(text("This is the same fingerprint the TV shows in its "
+                + "\u201cAllow USB debugging?\u201d prompt \u2014 they should match exactly, "
+                + "and it should never change between launches. If the TV prompt shows a "
+                + "different fingerprint each time, the stored key is being regenerated.",
+                13, SUB, false), lp(-1, -2, 6));
+        adbCard.addView(text("Last TV connection", 17, INK, false), lp(-1, -2, 16));
+        adbCard.addView(text(prefs.getString("adb_last_auth",
+                "No Android TV / Fire TV connection yet"), 14, SUB, false), lp(-1, -2, 4));
+        String authSteps = prefs.getString("adb_auth_steps", "");
+        if (!authSteps.isEmpty()) {
+            adbCard.addView(text("Last handshake steps", 17, INK, false), lp(-1, -2, 16));
+            adbCard.addView(text(authSteps, 13, SUB, false), lp(-1, -2, 4));
+        }
+        Button resetAdb = btn("Reset ADB identity", CHIP, RED, 99);
+        resetAdb.setOnClickListener(v -> {
+            AlertDialog dialog = themedDialog().setTitle("Reset ADB identity?")
+                .setMessage("Couch Commander will forget its ADB key. The next Android TV / "
+                    + "Fire TV launch will ask \u201cAllow USB debugging?\u201d once more. "
+                    + "Only do this if the fingerprint above keeps changing.")
+                .setPositiveButton("Reset", (d, w) -> {
+                    prefs.edit().remove("adb_priv").remove("adb_pub").remove("adb_keypair")
+                        .remove("adb_auth_steps")
+                        .putString("adb_last_auth", "ADB identity reset \u2014 next TV launch will prompt once")
+                        .commit();
+                    adbKeyCache = null;
+                    adbCloseCached();
+                    toast("ADB identity reset");
+                    rebuildKeepingScroll(this::showSettings);
+                }).setNegativeButton("Cancel", null).create();
+            dialog.setOnShowListener(d -> { styleOledDialog(dialog); styleDialogButtons(dialog, true); });
+            dialog.show();
+        });
+        adbCard.addView(resetAdb, lp(-1, dp(50), 14));
+        } // end diagnostics
+        // Home-screen widgets: pin from inside the app (bypasses launcher
+        // picker quirks). Zero battery use: widgets never poll.
+        LinearLayout widgetsCard = settingCard(l, "HOME SCREEN WIDGETS");
+        widgetsCard.addView(text("Add a widget without hunting through the launcher: "
+                + "tap one, confirm on your home screen, then pick the device/room. "
+                + "Widgets never poll or run in the background — they only act when tapped.",
+                13, SUB, false));
+        Button pinDevice = btn("Add device widget", BLUE, onAccent(), 99);
+        pinDevice.setOnClickListener(v -> requestPinWidget(DeviceWidgetProvider.class));
+        widgetsCard.addView(pinDevice, lp(-1, dp(52), 14));
+        Button pinRoom = btn("Add room widget", CHIP, INK, 99);
+        pinRoom.setOnClickListener(v -> requestPinWidget(RoomWidgetProvider.class));
+        widgetsCard.addView(pinRoom, lp(-1, dp(52), 10));
+        Button pinFav = btn("Add favorites widget", CHIP, INK, 99);
+        pinFav.setOnClickListener(v -> requestPinWidget(FavoritesWidgetProvider.class));
+        widgetsCard.addView(pinFav, lp(-1, dp(52), 10));
+        // Updates from GitHub releases (UpdateProtocol.REPO_SLUG).
+        LinearLayout updates = settingCard(l, "UPDATES");
+        updates.addView(text("Current version: " + currentVersionName(), 17, INK, false));
+        updates.addView(text("New versions are published as GitHub releases ("
+                + UpdateProtocol.REPO_SLUG + "). Downloading an update "
+                + "installs it over this copy — your devices and settings stay.",
+                13, SUB, false), lp(-1, -2, 4));
+        toggleRow(updates, "Check automatically",
+                "Once per launch, about 40 seconds after opening",
+                prefs.getBoolean("update_auto", true), "update_auto");
+        updateLastCheckedView = text(lastCheckedText(), 14, SUB, false);
+        updates.addView(updateLastCheckedView, lp(-1, -2, 10));
+        updateCheckButton = btn(updateCheckRunning
+                ? "Checking\u2026" : "Check for updates", BLUE, onAccent(), 99);
+        updateCheckButton.setEnabled(!updateCheckRunning);
+        updateCheckButton.setMinHeight(dp(52));
+        updateCheckButton.setOnClickListener(v -> checkForUpdates(true));
+        updates.addView(updateCheckButton, lp(-1, -2, 14));
+        LinearLayout about = settingCard(l, "ABOUT");
+        about.addView(text("Couch Commander - Universal Remote "
+                + currentVersionName(), 17, INK, false));
+        about.addView(text(db.size() + " remotes in built-in database  •  " + saved.size() + " saved devices  •  " + lights.size() + " smart lights", 13, SUB, false), lp(-1, -2, 4));
+        Button reset = btn("Reset appearance to defaults", CHIP, RED, 99);
+        reset.setOnClickListener(v -> {
+            prefs.edit().remove("theme").remove("accent").remove("density").remove("animations").apply();
+            applySettings(); rebuildKeepingScroll(this::showSettings); toast("Appearance reset");
+        });
+        l.addView(reset, lp(-1, dp(52), 26));
+        setContentView(scroll(l));
+    }
+    // ---------- updates (GitHub releases) ----------
+    String currentVersionName() {
+        try {
+            String v = getPackageManager()
+                    .getPackageInfo(getPackageName(), 0).versionName;
+            if (v != null && !v.isEmpty()) return v;
+        } catch (Exception ignored) {}
+        return "7.1";
+    }
+    String lastCheckedText() {
+        long at = prefs.getLong("update_last_checked", 0);
+        if (at <= 0) return "Last checked: never";
+        Date d = new Date(at);
+        return "Last checked: "
+                + android.text.format.DateFormat.getDateFormat(this).format(d)
+                + ", " + android.text.format.DateFormat.getTimeFormat(this).format(d);
+    }
+    boolean activityGone() {
+        return isFinishing()
+                || (Build.VERSION.SDK_INT >= 17 && isDestroyed());
+    }
+    /** Once per launch, ~40s in, only if the toggle is on (checked
+     *  again when the delay fires, in case it was turned off). */
+    void scheduleAutoUpdateCheck() {
+        if (autoUpdateScheduled) return;
+        autoUpdateScheduled = true;
+        ui.postDelayed(() -> {
+            if (!activityGone() && prefs.getBoolean("update_auto", true))
+                checkForUpdates(false);
+        }, UpdateProtocol.AUTO_CHECK_DELAY_MS);
+    }
+    void checkForUpdates(final boolean manual) {
+        if (updateCheckRunning) {
+            if (manual) toast("Already checking for updates\u2026");
+            return;
+        }
+        updateCheckRunning = true;
+        refreshUpdateSettingsRow();
+        final AlertDialog[] progress = new AlertDialog[1];
+        if (manual && !activityGone()) {
+            progress[0] = themedDialog().setTitle("Check for updates")
+                    .setMessage("Asking GitHub for the latest release\u2026")
+                    .setNegativeButton("Cancel", null).create();
+            progress[0].setOnShowListener(d -> {
+                styleOledDialog(progress[0]);
+                styleDialogButtons(progress[0], false);
+            });
+            progress[0].show();
+        }
+        bg(() -> {
+            JSONObject release = null;
+            String error = null;
+            HttpURLConnection conn = null;
+            try {
+                conn = (HttpURLConnection) new URL(
+                        UpdateProtocol.LATEST_RELEASE_URL).openConnection();
+                Compat.enableTls12(conn); // TLS 1.2 on API 19
+                conn.setConnectTimeout(10000);
+                conn.setReadTimeout(15000);
+                conn.setRequestProperty("User-Agent",
+                        "CouchCommander/" + currentVersionName() + " (Android)");
+                conn.setRequestProperty("Accept", "application/vnd.github+json");
+                conn.setRequestProperty("X-GitHub-Api-Version", "2022-11-28");
+                int code = conn.getResponseCode();
+                if (code == 404) {
+                    // Repo/release not published yet: a completed check,
+                    // not a crash. Auto stays quiet, manual explains.
+                    error = "No update release found on GitHub yet \u2014 "
+                            + "nothing to install.";
+                } else if (code == 403 || code == 429) {
+                    error = "GitHub rate-limited the update check \u2014 "
+                            + "try again in a bit.";
+                } else if (code < 200 || code >= 300) {
+                    error = "GitHub answered HTTP " + code
+                            + " \u2014 couldn't check for updates.";
+                } else {
+                    InputStream in = conn.getInputStream();
+                    ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                    byte[] buf = new byte[8192]; int n;
+                    while ((n = in.read(buf)) > 0) {
+                        bos.write(buf, 0, n);
+                        if (bos.size() > 1024 * 1024) break; // sanity cap
+                    }
+                    in.close();
+                    release = new JSONObject(
+                            new String(bos.toByteArray(), StandardCharsets.UTF_8));
+                }
+            } catch (Exception e) {
+                error = "Couldn't check for updates \u2014 "
+                        + "check your connection and try again.";
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+            final JSONObject rel = release;
+            final String err = error;
+            onUi(() -> {
+                updateCheckRunning = false;
+                // Any completed check (found / up to date / failed)
+                // counts as "last checked".
+                prefs.edit().putLong("update_last_checked",
+                        System.currentTimeMillis()).apply();
+                refreshUpdateSettingsRow();
+                if (progress[0] != null) progress[0].dismiss();
+                if (activityGone()) return;
+                if (err != null) {
+                    if (manual) Toast.makeText(this, err,
+                            Toast.LENGTH_LONG).show();
+                    return; // auto-check failures are silent
+                }
+                String tag = rel.optString("tag_name", "");
+                String latest = UpdateProtocol.normalizeVersion(tag);
+                if (!UpdateProtocol.isNewer(tag, currentVersionName())) {
+                    if (manual) Toast.makeText(this,
+                            "You're up to date \u2014 Couch Commander "
+                            + currentVersionName() + " is the latest version.",
+                            Toast.LENGTH_LONG).show();
+                    return; // auto: quiet when up to date
+                }
+                showUpdateAvailable(rel, latest);
+            });
+        });
+    }
+    void refreshUpdateSettingsRow() {
+        if (updateLastCheckedView != null)
+            updateLastCheckedView.setText(lastCheckedText());
+        if (updateCheckButton != null) {
+            updateCheckButton.setEnabled(!updateCheckRunning);
+            updateCheckButton.setText(updateCheckRunning
+                    ? "Checking\u2026" : "Check for updates");
+        }
+    }
+    void showUpdateAvailable(final JSONObject rel, final String latest) {
+        if (activityGone()) return;
+        final String htmlUrl = safeGithubUrl(rel.optString("html_url", ""));
+        JSONArray assets = rel.optJSONArray("assets");
+        String[] names = new String[assets == null ? 0 : assets.length()];
+        for (int i = 0; i < names.length; i++)
+            names[i] = assets.optJSONObject(i) == null ? ""
+                    : assets.optJSONObject(i).optString("name", "");
+        int apkIdx = UpdateProtocol.pickApkIndex(names);
+        final JSONObject apkAsset = apkIdx >= 0
+                ? assets.optJSONObject(apkIdx) : null;
+        final String apkUrl = apkAsset == null ? ""
+                : apkAsset.optString("browser_download_url", "");
+        final long apkSize = apkAsset == null ? 0
+                : apkAsset.optLong("size", 0);
+        String notes = UpdateProtocol.truncateNotes(
+                rel.optString("body", ""), 700);
+        String msg = "You're on " + currentVersionName()
+                + ". Version " + latest + " is available."
+                + (notes.isEmpty() ? "" : "\n\n" + notes);
+        AlertDialog.Builder b = themedDialog()
+                .setTitle("Update available \u2014 v" + latest)
+                .setMessage(msg)
+                .setNegativeButton("Later", null);
+        if (apkAsset != null && apkUrl.startsWith("https://")) {
+            b.setPositiveButton("Download & install",
+                    (d, w) -> downloadUpdate(apkUrl, latest, apkSize, htmlUrl));
+            b.setNeutralButton("View release",
+                    (d, w) -> openBrowser(htmlUrl));
+        } else {
+            // No APK attached to the release: hand off to the browser.
+            b.setPositiveButton("View release",
+                    (d, w) -> openBrowser(htmlUrl));
+        }
+        AlertDialog dialog = b.create();
+        dialog.setOnShowListener(d -> {
+            styleOledDialog(dialog);
+            styleDialogButtons(dialog, false);
+            Button neutral = dialog.getButton(DialogInterface.BUTTON_NEUTRAL);
+            if (neutral != null) neutral.setTextColor(SUB);
+        });
+        dialog.show();
+    }
+    String safeGithubUrl(String url) {
+        return url != null && url.startsWith("https://github.com/")
+                ? url : UpdateProtocol.RELEASES_PAGE_URL;
+    }
+    void openBrowser(String url) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (Exception e) {
+            Toast.makeText(this, "No browser available to open " + url,
+                    Toast.LENGTH_LONG).show();
+        }
+    }
+    void downloadUpdate(final String apkUrl, final String version,
+            final long expectedSize, final String htmlUrl) {
+        updateDownloadCancelled = false;
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(22), dp(10), dp(22), dp(4));
+        final TextView status = text("Starting download\u2026", 15, SUB, false);
+        box.addView(status);
+        final ProgressBar bar = new ProgressBar(this, null,
+                android.R.attr.progressBarStyleHorizontal);
+        bar.setMax(100);
+        if (Build.VERSION.SDK_INT >= 21)
+            bar.setProgressTintList(ColorStateList.valueOf(accentInk()));
+        box.addView(bar, lp(-1, -2, 14));
+        AlertDialog dialog = themedDialog()
+                .setTitle("Downloading v" + version)
+                .setView(box)
+                .setNegativeButton("Cancel", (d, w) -> {
+                    updateDownloadCancelled = true;
+                    HttpURLConnection c = updateDownloadConn;
+                    if (c != null) c.disconnect();
+                }).create();
+        dialog.setCancelable(false);
+        dialog.setOnShowListener(d -> {
+            styleOledDialog(dialog); styleDialogButtons(dialog, false);
+        });
+        dialog.show();
+        bg(() -> {
+            File out = null;
+            String error = null;
+            HttpURLConnection conn = null;
+            try {
+                File dir = new File(getCacheDir(), "updates");
+                if (!dir.isDirectory() && !dir.mkdirs()) {
+                    dir = new File(getFilesDir(), "updates");
+                    if (!dir.isDirectory() && !dir.mkdirs())
+                        throw new Exception("no storage for the download");
+                }
+                out = new File(dir, UpdateProtocol.apkFileName(version));
+                conn = (HttpURLConnection) new URL(apkUrl).openConnection();
+                updateDownloadConn = conn;
+                Compat.enableTls12(conn);
+                conn.setConnectTimeout(15000);
+                conn.setReadTimeout(30000);
+                conn.setRequestProperty("User-Agent",
+                        "CouchCommander/" + currentVersionName() + " (Android)");
+                conn.setRequestProperty("Accept", "application/octet-stream");
+                int code = conn.getResponseCode();
+                if (code < 200 || code >= 300)
+                    throw new Exception("download answered HTTP " + code);
+                long total = conn.getContentLength();
+                if (total <= 0) total = expectedSize;
+                InputStream in = conn.getInputStream();
+                FileOutputStream fos = new FileOutputStream(out);
+                byte[] buf = new byte[16384];
+                long done = 0; int n, lastPct = -1;
+                while ((n = in.read(buf)) > 0) {
+                    if (updateDownloadCancelled)
+                        throw new Exception("cancelled");
+                    fos.write(buf, 0, n);
+                    done += n;
+                    final int pct = total > 0
+                            ? (int) Math.min(100, done * 100 / total) : -1;
+                    if (pct != lastPct) {
+                        lastPct = pct;
+                        final long doneNow = done, totalNow = total;
+                        onUi(() -> {
+                            if (pct >= 0) bar.setProgress(pct);
+                            status.setText(pct >= 0
+                                    ? pct + "%  \u2022  " + mb(doneNow)
+                                            + " of " + mb(totalNow)
+                                    : mb(doneNow) + " downloaded");
+                        });
+                    }
+                }
+                fos.close(); in.close();
+                if (out.length() <= 0)
+                    throw new Exception("downloaded file is empty");
+                if (expectedSize > 0 && out.length() != expectedSize)
+                    throw new Exception("download looks incomplete ("
+                            + out.length() + " of " + expectedSize + " bytes)");
+            } catch (Exception e) {
+                error = e.getMessage() == null ? "download failed"
+                        : e.getMessage();
+                if (out != null && !"cancelled".equals(error)) out.delete();
+            } finally {
+                updateDownloadConn = null;
+                if (conn != null) conn.disconnect();
+            }
+            final File apk = out;
+            final String err = error;
+            onUi(() -> {
+                dialog.dismiss();
+                if (activityGone() || "cancelled".equals(err)) return;
+                if (err != null) {
+                    AlertDialog fail = themedDialog()
+                        .setTitle("Download failed")
+                        .setMessage("Couldn't download the update: " + err)
+                        .setPositiveButton("Retry", (d, w) ->
+                                downloadUpdate(apkUrl, version,
+                                        expectedSize, htmlUrl))
+                        .setNeutralButton("View release",
+                                (d, w) -> openBrowser(htmlUrl))
+                        .setNegativeButton("Cancel", null).create();
+                    fail.setOnShowListener(d -> {
+                        styleOledDialog(fail);
+                        styleDialogButtons(fail, false);
+                        Button neutral = fail.getButton(
+                                DialogInterface.BUTTON_NEUTRAL);
+                        if (neutral != null) neutral.setTextColor(SUB);
+                    });
+                    fail.show();
+                    return;
+                }
+                installApk(apk);
+            });
+        });
+    }
+    static String mb(long bytes) {
+        return String.format(Locale.US, "%.1f MB", bytes / 1048576.0);
+    }
+    void installApk(final File apk) {
+        if (apk == null || !apk.isFile()) {
+            toast("Update file is missing \u2014 download it again");
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 26
+                && !getPackageManager().canRequestPackageInstalls()) {
+            // Per-app unknown-sources toggle (API 26+): explain, send
+            // the user to the exact settings screen, and offer the
+            // install again on return (see onResume).
+            pendingInstallPath = apk.getAbsolutePath();
+            pendingInstallAt = System.currentTimeMillis();
+            AlertDialog dialog = themedDialog()
+                .setTitle("Allow installs from Couch Commander?")
+                .setMessage("Android needs your OK before Couch Commander "
+                    + "can install its own update. On the next screen, "
+                    + "turn on \u201cAllow from this source\u201d, then come "
+                    + "back \u2014 the update is already downloaded.")
+                .setPositiveButton("Open settings",
+                        (d, w) -> openUnknownSourcesSettings())
+                .setNegativeButton("Later", (d, w) ->
+                        pendingInstallPath = null)
+                .create();
+            dialog.setOnShowListener(d -> {
+                styleOledDialog(dialog); styleDialogButtons(dialog, false);
+            });
+            dialog.show();
+            return;
+        }
+        try {
+            Uri uri = UpdateFileProvider.uriForFile(apk);
+            Intent i = new Intent(Intent.ACTION_VIEW);
+            i.setDataAndType(uri, UpdateFileProvider.APK_MIME);
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    | Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+        } catch (Exception e) {
+            Toast.makeText(this, "Couldn't open the installer: "
+                    + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+    void openUnknownSourcesSettings() {
+        if (Build.VERSION.SDK_INT >= 26) {
+            try {
+                Intent i = new Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:" + getPackageName()));
+                startActivity(i);
+                return;
+            } catch (Exception ignored) {}
+        }
+        try {
+            startActivity(new Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:" + getPackageName())));
+        } catch (Exception e) {
+            Toast.makeText(this, "Open Settings \u2192 Apps \u2192 "
+                    + "Couch Commander \u2192 Install unknown apps",
+                    Toast.LENGTH_LONG).show();
+        }
+    }
+    // ---------- backup export / import (SAF, no storage permission) ----------
+    static final int REQ_EXPORT = 7101, REQ_IMPORT = 7102;
+    String backupJson() {
+        try {
+            JSONObject root = new JSONObject();
+            root.put("couchCommanderBackup", 1);
+            root.put("appVersion", currentVersionName());
+            root.put("exportedAt", System.currentTimeMillis());
+            JSONArray sv = new JSONArray(); for (JSONObject r : saved) sv.put(r);
+            root.put("saved", sv);
+            JSONArray li = new JSONArray(); for (JSONObject r : lights) li.put(r);
+            root.put("lights", li);
+            JSONArray rm = new JSONArray(); for (JSONObject r : rooms) rm.put(r);
+            root.put("rooms", rm);
+            root.put("custom_themes",
+                    new JSONArray(prefs.getString("custom_themes", "[]")));
+            JSONObject set = new JSONObject();
+            set.put("theme", prefs.getString("theme", "light"));
+            set.put("accent", prefs.getInt("accent", ACCENTS[0]));
+            set.put("density", prefs.getString("density", "comfortable"));
+            set.put("haptics", prefs.getBoolean("haptics", true));
+            set.put("sound", prefs.getBoolean("sound", false));
+            set.put("animations", prefs.getBoolean("animations", true));
+            set.put("ir_output", prefs.getString("ir_output", "auto"));
+            root.put("settings", set);
+            // strip tokens/keys (Hue/Nanoleaf light tokens etc.) — never export secrets
+            return BackupProtocol.stripSecrets(root.toString(2));
+        } catch (Exception e) { return null; }
+    }
+    void exportBackup() {
+        Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("application/json");
+        i.putExtra(Intent.EXTRA_TITLE, "couch-commander-backup.json");
+        try { startActivityForResult(i, REQ_EXPORT); }
+        catch (Exception e) { toast("No file app available to save the backup"); }
+    }
+    void importBackup() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("*/*");
+        try { startActivityForResult(i, REQ_IMPORT); }
+        catch (Exception e) { toast("No file app available to pick a backup"); }
+    }
+    @Override protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (res != RESULT_OK || data == null || data.getData() == null) return;
+        android.net.Uri uri = data.getData();
+        if (req == REQ_EXPORT) {
+            String json = backupJson();
+            if (json == null) { toast("Backup failed"); return; }
+            bg(() -> {
+                try (OutputStream out = getContentResolver().openOutputStream(uri)) {
+                    out.write(json.getBytes(StandardCharsets.UTF_8));
+                    onUi(() -> toast("Backup exported — " + saved.size()
+                            + " devices, " + lights.size() + " lights"));
+                } catch (Exception e) {
+                    onUi(() -> toast("Export failed: " + e.getMessage()));
+                }
+            });
+        } else if (req == REQ_IMPORT) {
+            bg(() -> {
+                try (InputStream in = getContentResolver().openInputStream(uri)) {
+                    ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                    byte[] chunk = new byte[65536]; int n;
+                    while ((n = in.read(chunk)) > 0) bos.write(chunk, 0, n);
+                    String json = new String(bos.toByteArray(), StandardCharsets.UTF_8);
+                    if (!BackupProtocol.isBackup(json)) {
+                        onUi(() -> toast("That file isn't a Couch Commander backup"));
+                        return;
+                    }
+                    JSONObject root = new JSONObject(json);
+                    onUi(() -> confirmImport(root));
+                } catch (Exception e) {
+                    onUi(() -> toast("Import failed: " + e.getMessage()));
+                }
+            });
+        }
+    }
+    void confirmImport(JSONObject root) {
+        int devCount = root.optJSONArray("saved") != null
+                ? root.optJSONArray("saved").length() : 0;
+        int lightCount = root.optJSONArray("lights") != null
+                ? root.optJSONArray("lights").length() : 0;
+        int roomCount = root.optJSONArray("rooms") != null
+                ? root.optJSONArray("rooms").length() : 0;
+        AlertDialog dialog = themedDialog().setTitle("Import backup?")
+            .setMessage("Backup contains " + devCount + " devices, " + lightCount
+                + " smart lights and " + roomCount + " rooms, plus themes and settings.\n\n"
+                + "Replace everything, or merge with what's already here?")
+            .setPositiveButton("Replace all", (d, w) -> applyImport(root, false))
+            .setNeutralButton("Merge", (d, w) -> applyImport(root, true))
+            .setNegativeButton("Cancel", null).create();
+        dialog.setOnShowListener(d -> { styleOledDialog(dialog);
+            styleDialogButtons(dialog, false); });
+        dialog.show();
+    }
+    void applyImport(JSONObject root, boolean merge) {
+        try {
+            JSONArray sv = root.optJSONArray("saved");
+            JSONArray li = root.optJSONArray("lights");
+            JSONArray rm = root.optJSONArray("rooms");
+            if (!merge) { saved.clear(); lights.clear(); rooms.clear(); selectedRoomId = ""; }
+            // Backup member key -> actual member key after dedupe/id fixes,
+            // so imported rooms point at the right devices either way.
+            Map<String, String> remap = new HashMap<>();
+            java.util.Set<String> usedIds = new java.util.HashSet<>();
+            for (JSONObject r : saved) usedIds.add(devKey(r));
+            for (JSONObject r : lights) usedIds.add(lightKey(r));
+            Map<String, JSONObject> devByDedupe = new HashMap<>();
+            for (JSONObject r : saved) devByDedupe.put(BackupProtocol.dedupeKey(
+                    r.optString("name"), r.optString("brand"), r.optString("type")), r);
+            int addedDev = 0;
+            if (sv != null) for (int i = 0; i < sv.length(); i++) {
+                JSONObject r = sv.optJSONObject(i); if (r == null) continue;
+                String k = BackupProtocol.dedupeKey(r.optString("name"),
+                        r.optString("brand"), r.optString("type"));
+                String backupKey = RoomsProtocol.memberKey("dev", r.optString("ccId"));
+                if (merge && devByDedupe.containsKey(k)) {
+                    remap.put(backupKey, devKey(devByDedupe.get(k)));
+                    continue;
+                }
+                if (r.optString("ccId").isEmpty() || usedIds.contains(devKey(r)))
+                    r.put("ccId", java.util.UUID.randomUUID().toString());
+                usedIds.add(devKey(r));
+                remap.put(backupKey, devKey(r));
+                saved.add(r); devByDedupe.put(k, r); addedDev++;
+            }
+            Map<String, JSONObject> lightByDedupe = new HashMap<>();
+            for (JSONObject r : lights) lightByDedupe.put(BackupProtocol.dedupeKey(
+                    r.optString("name"), r.optString("brand"), r.optString("ip")), r);
+            int addedLights = 0;
+            if (li != null) for (int i = 0; i < li.length(); i++) {
+                JSONObject r = li.optJSONObject(i); if (r == null) continue;
+                r.remove("token"); // secrets never imported; re-pair if needed
+                String k = BackupProtocol.dedupeKey(r.optString("name"),
+                        r.optString("brand"), r.optString("ip"));
+                String backupKey = RoomsProtocol.memberKey("light", r.optString("ccId"));
+                if (merge && lightByDedupe.containsKey(k)) {
+                    remap.put(backupKey, lightKey(lightByDedupe.get(k)));
+                    continue;
+                }
+                if (r.optString("ccId").isEmpty() || usedIds.contains(lightKey(r)))
+                    r.put("ccId", java.util.UUID.randomUUID().toString());
+                usedIds.add(lightKey(r));
+                remap.put(backupKey, lightKey(r));
+                lights.add(r); lightByDedupe.put(k, r); addedLights++;
+            }
+            int addedRooms = 0;
+            if (rm != null) for (int i = 0; i < rm.length(); i++) {
+                JSONObject r = rm.optJSONObject(i); if (r == null) continue;
+                String name = RoomsProtocol.cleanName(r.optString("name"));
+                if (name.isEmpty()) continue;
+                List<String> members = new ArrayList<>();
+                JSONArray mem = r.optJSONArray("members");
+                if (mem != null) for (int j = 0; j < mem.length(); j++) {
+                    String mk = mem.optString(j);
+                    members.add(remap.containsKey(mk) ? remap.get(mk) : mk);
+                }
+                members = RoomsProtocol.pruneMembers(members, existingMemberKeys());
+                JSONObject target = null;
+                if (merge) for (JSONObject e : rooms)
+                    if (e.optString("name").equalsIgnoreCase(name)) { target = e; break; }
+                if (target != null) {
+                    List<String> merged = roomMembers(target);
+                    for (String m : members) if (!merged.contains(m)) merged.add(m);
+                    setRoomMembers(target, merged);
+                } else {
+                    JSONObject room = new JSONObject();
+                    String id = r.optString("id");
+                    if (id.isEmpty() || roomById(id) != null)
+                        id = java.util.UUID.randomUUID().toString();
+                    room.put("id", id);
+                    room.put("name", name);
+                    room.put("icon", RoomsProtocol.validIcon(r.optString("icon")));
+                    setRoomMembers(room, members);
+                    rooms.add(room); addedRooms++;
+                }
+            }
+            JSONArray themes = root.optJSONArray("custom_themes");
+            if (themes != null) {
+                if (merge) {
+                    JSONArray cur = new JSONArray(
+                            prefs.getString("custom_themes", "[]"));
+                    for (int i = 0; i < themes.length(); i++) cur.put(themes.opt(i));
+                    prefs.edit().putString("custom_themes", cur.toString()).apply();
+                } else prefs.edit().putString("custom_themes",
+                        themes.toString()).apply();
+            }
+            JSONObject set = root.optJSONObject("settings");
+            if (set != null) {
+                SharedPreferences.Editor e = prefs.edit();
+                if (set.has("theme")) e.putString("theme", set.optString("theme"));
+                if (set.has("accent")) e.putInt("accent", set.optInt("accent"));
+                if (set.has("density")) e.putString("density", set.optString("density"));
+                if (set.has("haptics")) e.putBoolean("haptics", set.optBoolean("haptics"));
+                if (set.has("sound")) e.putBoolean("sound", set.optBoolean("sound"));
+                if (set.has("animations")) e.putBoolean("animations", set.optBoolean("animations", true));
+                if (set.has("ir_output")) e.putString("ir_output", set.optString("ir_output"));
+                e.apply();
+            }
+            persistSaved(); persistLights(); persistRooms(); applySettings();
+            toast("Imported " + addedDev + " devices, " + addedLights
+                    + " lights, " + addedRooms + " rooms");
+            showHome();
+        } catch (Exception e) { toast("Import failed: " + e.getMessage()); }
+    }
+    /** Dialog builder that follows the in-app light/dark/OLED choice. */
+    AlertDialog.Builder themedDialog() {
+        int theme;
+        if (animEnabled()) {
+            // Same stock dialog look + fade/scale window animation.
+            theme = getResources().getIdentifier(
+                    darkMode ? "CcDialogDark" : "CcDialogLight",
+                    "style", getPackageName());
+            if (theme != 0) return new AlertDialog.Builder(this, theme);
+        }
+        if (Build.VERSION.SDK_INT >= 21)
+            theme = darkMode ? android.R.style.Theme_Material_Dialog_Alert
+                    : android.R.style.Theme_Material_Light_Dialog_Alert;
+        else
+            theme = darkMode ? android.R.style.Theme_DeviceDefault_Dialog_Alert
+                    : android.R.style.Theme_DeviceDefault_Light_Dialog_Alert;
+        return new AlertDialog.Builder(this, theme);
+    }
+    /** In OLED mode, force the dialog surface to true black with a hairline
+     *  edge and white/grey text (the stock Material dark dialog is grey). */
+    void styleOledDialog(AlertDialog d) {
+        if (d.getWindow() != null) {
+            int animStyle = animEnabled() ? getResources().getIdentifier(
+                    "DialogAnim", "style", getPackageName()) : 0;
+            d.getWindow().setWindowAnimations(animStyle);
+        }
+        if (!oledMode || d.getWindow() == null) return;
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(0xFF000000); bg.setCornerRadius(dp(24));
+        bg.setStroke(Math.max(1, dpRaw(1)), 0xFF2A2A2A);
+        d.getWindow().setBackgroundDrawable(bg);
+        int titleId = getResources().getIdentifier("alertTitle", "id", "android");
+        View title = titleId != 0 ? d.findViewById(titleId) : null;
+        if (title instanceof TextView) ((TextView) title).setTextColor(INK);
+        TextView msg = d.findViewById(android.R.id.message);
+        if (msg != null) msg.setTextColor(SUB);
+    }
+    void styleDialogButtons(AlertDialog d, boolean destructivePositive) {
+        Button pos = d.getButton(DialogInterface.BUTTON_POSITIVE);
+        Button neg = d.getButton(DialogInterface.BUTTON_NEGATIVE);
+        if (pos != null) pos.setTextColor(destructivePositive ? RED : accentInk());
+        if (neg != null) neg.setTextColor(SUB);
+    }
+    /** Long-press / pad options for a saved device. afterChange refreshes the
+     *  screen the user came from (home list or the pad header). */
+    void deviceOptions(int idx, Runnable afterChange) {
+        if (idx < 0 || idx >= saved.size()) return;
+        JSONObject r = saved.get(idx);
+        String[] labels = {"Rename", "Rooms…", "Move up", "Move down", "Delete"};
+        ArrayAdapter<String> options = new ArrayAdapter<String>(this,
+                android.R.layout.simple_list_item_1, labels) {
+            @Override public View getView(int pos, View convert, ViewGroup parent) {
+                TextView row = (TextView) super.getView(pos, convert, parent);
+                row.setTextColor(pos == 4 ? RED : INK);
+                row.setTextSize(17);
+                return row;
+            }
+        };
+        AlertDialog dialog = themedDialog().setTitle(r.optString("name"))
+            .setAdapter(options, (d, w) -> {
+                if (w == 0) renameDevice(idx, afterChange);
+                else if (w == 1) assignToRooms(devKey(r), r.optString("name"));
+                else if (w == 2 || w == 3) {
+                    if (!moveInView(saved, idx, w == 2 ? -1 : 1, false))
+                        toast(w == 2 ? "Already at the top" : "Already at the bottom");
+                    else { persistSaved(); toast("Moved " + r.optString("name")); }
+                    if (afterChange != null) afterChange.run();
+                }
+                else confirmDeleteDevice(idx);
+            }).create();
+        dialog.setOnShowListener(d -> styleOledDialog(dialog));
+        dialog.show();
+    }
+    void renameDevice(int idx, Runnable afterChange) {
+        if (idx < 0 || idx >= saved.size()) return;
+        JSONObject r = saved.get(idx);
+        LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(22), dp(14), dp(22), dp(4));
+        EditText et = new EditText(this); styleInput(et);
+        et.setText(r.optString("name"));
+        et.setHint("Device name");
+        et.setSingleLine(true);
+        et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
+        et.setTextSize(17);
+        et.setBackground(round(CHIP, 14));
+        et.setPadding(dp(16), dp(14), dp(16), dp(14));
+        et.setSelectAllOnFocus(true);
+        box.addView(et, new LinearLayout.LayoutParams(-1, -2));
+        TextView error = text("Name can't be empty", 13, RED, false);
+        error.setVisibility(View.GONE);
+        box.addView(error, lp(-1, -2, 8));
+        AlertDialog dialog = themedDialog().setTitle("Rename device").setView(box)
+            .setPositiveButton("Save", null)
+            .setNegativeButton("Cancel", null)
+            .create();
+        dialog.setOnShowListener(d -> {
+            styleOledDialog(dialog);
+            styleDialogButtons(dialog, false);
+            Button save = dialog.getButton(DialogInterface.BUTTON_POSITIVE);
+            Runnable validate = () -> {
+                boolean empty = et.getText().toString().trim().isEmpty();
+                save.setEnabled(!empty);
+                save.setAlpha(empty ? 0.4f : 1f);
+                error.setVisibility(empty ? View.VISIBLE : View.GONE);
+            };
+            et.addTextChangedListener(new TextWatcher() {
+                public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+                public void onTextChanged(CharSequence s, int a, int b, int c) { validate.run(); }
+                public void afterTextChanged(Editable s) {}
+            });
+            validate.run();
+            save.setOnClickListener(v -> {
+                String name = et.getText().toString().trim();
+                if (name.isEmpty()) { validate.run(); return; } // keep dialog open
+                try { r.put("name", name); } catch (Exception ignored) {}
+                persistSaved();
+                dialog.dismiss();
+                toast("Renamed to " + name);
+                if (afterChange != null) afterChange.run();
+            });
+            et.requestFocus();
+            if (dialog.getWindow() != null)
+                dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
+        });
+        dialog.show();
+    }
+    void confirmDeleteDevice(int idx) {
+        if (idx < 0 || idx >= saved.size()) return;
+        JSONObject r = saved.get(idx);
+        String name = r.optString("name");
+        AlertDialog dialog = themedDialog().setTitle("Delete device?")
+            .setMessage("Remove \"" + name + "\" from My devices? You can add it again later.")
+            .setPositiveButton("Delete", (d, w) -> {
+                if (idx < saved.size() && saved.get(idx) == r) {
+                    saved.remove(idx); persistSaved(); pruneRoomMembers(); toast("Deleted " + name);
+                }
+                rebuildKeepingScroll(this::showHome);
+            })
+            .setNegativeButton("Cancel", null)
+            .create();
+        dialog.setOnShowListener(d -> { styleOledDialog(dialog); styleDialogButtons(dialog, true); });
+        dialog.show();
+    }
+    void showHelp() {
+        backAction = this::showHome;
+        LinearLayout l = root(); l.addView(header("How it works", this::showHome));
+        String body = "Smart TVs (no IR blaster needed): Add device → Smart TVs → pick Roku, "
+            + "LG webOS, Fire TV, Android/Google TV or Samsung, find it on your Wi-Fi and pair. "
+            + "You get a full network remote — D-pad, volume, channels, playback, keyboard — plus "
+            + "streaming launch/search. This works on any Android, blaster or not.\n\n"
+            + "IR devices: 1. Add device → pick the type (TV, soundbar, AC, fan, anything IR).\n\n"
+            + "2. Search the brand. Codes come from a built-in database of " + db.size()
+            + " remotes, plus online search for more.\n\n"
+            + "3. Test wizard: point the top of your phone at the device. We send Power, "
+            + "then volume/temp, mute and input from each code set and ask if it responded. "
+            + "Nothing is saved until you confirm the name at the end.\n\n"
+            + "Note: phones can send IR but can't receive it, so the phone can't learn by "
+            + "pointing your old remote at it — that's why we search the database and test instead.\n\n"
+            + "Rooms: tap Add room at the top of the home screen, name it anything "
+            + "(Living Room, Kitchen, Game Room — your call), pick an icon and tick "
+            + "the devices/lights in it. Tap a room chip to see only that room's "
+            + "devices; tap All to see the full list. Hold a room chip "
+            + "to edit, reorder or delete it, or hold a device and choose Rooms to "
+            + "assign it (a device can be in more than one room). Power… in a room "
+            + "turns its lights/Smart TVs on or off and toggles its IR devices — "
+            + "nothing sends until you confirm.\n\n"
+            + "Reordering: press and hold a device or light on the home screen until "
+            + "it lifts, then drag it up or down and let go — the new order saves "
+            + "itself. Hold and release without dragging for rename/delete options "
+            + "(or tap the pencil next to a name inside its remote).\n\n"
+            + "Smart lights: Add device → Smart light connects Govee lights over your "
+            + "Wi-Fi (enable LAN Control for each light in the Govee Home app first), or "
+            + "via your Govee developer API key for cloud control. They live on the home "
+            + "screen next to your IR remotes.\n\n"
+            + "No built-in blaster (Samsung/Pixel)? Plug in a supported USB-C IR dongle "
+            + "(Tiqiaa/ZaZaRemote 10C4:8468 or ElkSmart/Ocrustar) — Settings → IR output.\n\n"
+            + "Streaming: Smart TV pads (and IR TV pads via Link smart TV) launch Netflix, Disney+, "
+            + "Hulu and more, or search a show/movie and play it on that TV.\n\n"
+            + "Smart TV power-on uses Wake-on-LAN where the TV supports it (enable Wake on LAN / "
+            + "network standby in TV settings; wired Ethernet wakes most reliably).\n\n"
+            + "Widgets: Settings \u2192 Home screen widgets adds a device, room or "
+            + "favorites widget straight from the app (or long-press your home screen "
+            + "\u2192 Widgets \u2192 Couch Commander). Pick the device/room and quick buttons; "
+            + "long-press a placed widget to change it. Widgets never poll — zero "
+            + "background battery use.\n\n"
+            + "Air conditioners send long state codes (temp + mode + fan in one blast), so AC "
+            + "buttons work best with the exact model match.";
+        TextView t = text(body, 16, INK, false); t.setLineSpacing(dp(4), 1f);
+        l.addView(t, lp(-1, -2, 18));
+        setContentView(scroll(l));
+    }
+
+    // ---------- Add: device types ----------
+    void showTypes() {
+        backAction = this::showHome;
+        LinearLayout l = root(); l.addView(header("Add device", this::showHome));
+        l.addView(text("What are you controlling?", 15, SUB, false), lp(-1, -2, 4));
+        // Fit all types on one screen: tile height adapts to display height
+        // and row count, capped so tiles stay compact on tall phones.
+        float hDp = getResources().getDisplayMetrics().heightPixels
+                / getResources().getDisplayMetrics().density;
+        int rows = (TYPES.length + 2) / 3;
+        int reserve = (int) (150 * densityScale); // header + subtitle + root padding + gaps
+        int cellH = Math.max(78, Math.min(112, (int) ((hDp - reserve) / rows)));
+        int iconSize = Math.max(34, Math.min(44, (int) (cellH * 0.40f)));
+        LinearLayout grid = null;
+        for (int i = 0; i < TYPES.length; i++) {
+            if (i % 3 == 0) {
+                grid = row();
+                LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-1, dpRaw(cellH));
+                rp.topMargin = dpRaw(i == 0 ? 10 : 4);
+                l.addView(grid, rp);
+            }
+            final String type = TYPES[i];
+            String label = type.equals("AC") ? "Air conditioner"
+                    : type.equals("Smart TV") ? "Smart TVs\nno blaster needed" : type;
+            // No card background: icon + label sit directly on the page,
+            // separated by spacing, with only a ripple while pressed.
+            LinearLayout cell = new LinearLayout(this); cell.setOrientation(LinearLayout.VERTICAL);
+            cell.setGravity(Gravity.CENTER); cell.setBackground(pressRipple());
+            cell.setPadding(dpRaw(4), dpRaw(6), dpRaw(4), dpRaw(6));
+            cell.setClickable(true); cell.setFocusable(true);
+            cell.setContentDescription(label);
+            IconView icon = new IconView(this, typeKind(type), accentInk(), Color.TRANSPARENT, 0, null);
+            icon.setClickable(false); icon.setFocusable(false); // whole tile takes the tap
+            icon.setLayoutParams(new LinearLayout.LayoutParams(dpRaw(iconSize), dpRaw(iconSize)));
+            cell.addView(icon);
+            TextView name = text(label, 14, INK, false);
+            name.setTextSize(14); // fixed size so the grid always fits one screen
+            name.setGravity(Gravity.CENTER);
+            name.setMaxLines(2); name.setIncludeFontPadding(false);
+            name.setLineSpacing(0, 1.05f);
+            // Fixed two-line label area keeps icons aligned across every row.
+            LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(-1, dpRaw(34));
+            np.topMargin = dpRaw(6);
+            cell.addView(name, np);
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -1, 1);
+            if (i % 3 > 0) p.leftMargin = dpRaw(8);
+            cell.setLayoutParams(p);
+            cell.setOnClickListener(v -> {
+                if (type.equals("Smart TV")) showSmartTvSetup();
+                else if (type.equals("Smart light")) showSmartBrandPicker();
+                else showBrandSearch(type);
+            });
+            grid.addView(cell);
+            // Pad the final row with an invisible spacer so Speaker/Other stay
+            // exactly the same size as every other tile instead of stretching.
+            if (i == TYPES.length - 1 && TYPES.length % 3 != 0) {
+                for (int s = TYPES.length % 3; s < 3; s++) {
+                    View spacer = new View(this);
+                    LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(0, -1, 1);
+                    sp.leftMargin = dpRaw(8);
+                    spacer.setLayoutParams(sp);
+                    grid.addView(spacer);
+                }
+            }
+        }
+        setContentView(scroll(l));
+    }
+
+    // ---------- Add: brand search ----------
+    void showBrandSearch(String type) {
+        backAction = this::showTypes;
+        LinearLayout l = root(); l.addView(header(type.equals("AC") ? "Air conditioner" : type, this::showTypes));
+        EditText search = new EditText(this); styleInput(search);
+        search.setHint("Search brand, e.g. Hisense"); search.setTextSize(17);
+        search.setBackground(round(CARD, 99)); search.setPadding(dp(20), dp(14), dp(20), dp(14));
+        l.addView(search, lp(-1, -2, 16));
+        LinearLayout results = new LinearLayout(this); results.setOrientation(LinearLayout.VERTICAL);
+        l.addView(results);
+        Runnable refresh = () -> {
+            results.removeAllViews();
+            String q = search.getText().toString().trim().toLowerCase(Locale.US);
+            List<JSONObject> matches = new ArrayList<>();
+            for (JSONObject r : db) {
+                if (!type.equals("Other") && !r.optString("type").equals(type)) continue;
+                if (q.isEmpty() || r.optString("brand").toLowerCase(Locale.US).contains(q)
+                        || r.optString("model").toLowerCase(Locale.US).contains(q)) matches.add(r);
+            }
+            Collections.sort(matches, (a, b) -> a.optString("brand").toLowerCase(Locale.US)
+                .compareTo(b.optString("brand").toLowerCase(Locale.US)));
+            results.addView(text(matches.size() + " code sets" + (q.isEmpty() ? "" : " for “" + q + "”"), 14, SUB, false), lp(-1, -2, 14));
+            // Group hint: test all sets for a brand in wizard
+            if (!q.isEmpty() && !matches.isEmpty()) {
+                Button testAll = btn("Test all " + matches.size() + " matching code sets", BLUE, onAccent(), 99);
+                testAll.setOnClickListener(v -> startWizard(type, matches, 0));
+                results.addView(testAll, lp(-1, dp(54), 10));
+            }
+            int shown = 0;
+            for (JSONObject r : matches) {
+                if (++shown > 60) { results.addView(text("…keep typing to narrow down", 14, SUB, false), lp(-1, -2, 10)); break; }
+                LinearLayout card = row(); card.setGravity(Gravity.CENTER_VERTICAL);
+                card.setBackground(round(CARD, 20)); card.setPadding(dp(18), dp(14), dp(14), dp(14));
+                LinearLayout mid = new LinearLayout(this); mid.setOrientation(LinearLayout.VERTICAL);
+                mid.addView(text(r.optString("brand"), 17, INK, true));
+                mid.addView(text(r.optString("model") + "  •  " + r.optJSONObject("buttons").length() + " buttons", 13, SUB, false));
+                mid.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+                card.addView(mid);
+                Button test = btn("Test", BLUE, onAccent(), 99);
+                List<JSONObject> single = new ArrayList<>(Collections.singletonList(r));
+                // wizard can continue into other sets of same brand if this fails
+                for (JSONObject o : matches) if (o != r && o.optString("brand").equalsIgnoreCase(r.optString("brand"))) single.add(o);
+                test.setOnClickListener(v -> startWizard(type, single, 0));
+                card.addView(test);
+                results.addView(card, lp(-1, -2, 10));
+            }
+            if (!q.isEmpty()) {
+                Button harmony = btn("Harmony archive: search “" + q + "” models (278k devices)", BLUE, onAccent(), 99);
+                harmony.setOnClickListener(v -> onlineHarmony(type, q, results));
+                results.addView(harmony, lp(-1, dp(56), 10));
+                Button online = btn("Search online database for “" + q + "”", CHIP, accentInk(), 99);
+                online.setOnClickListener(v -> onlineSearch(type, q, results));
+                results.addView(online, lp(-1, dp(52), 16));
+            }
+        };
+        search.addTextChangedListener(new TextWatcher() {
+            public void afterTextChanged(Editable e) { refresh.run(); }
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            public void onTextChanged(CharSequence s, int a, int b, int c) {}
+        });
+        refresh.run();
+        setContentView(scroll(l));
+    }
+
+    // Online: Flipper-IRDB on GitHub (contents API + raw .ir files)
+    void onlineSearch(String type, String brandQuery, LinearLayout results) {
+        toast("Searching online…");
+        new Thread(() -> {
+            List<JSONObject> found = new ArrayList<>();
+            String cat = Compat.getOrDefault(ONLINE_CAT, type, "TVs");
+            try {
+                String brand = Character.toUpperCase(brandQuery.charAt(0)) + brandQuery.substring(1);
+                String api = "https://api.github.com/repos/Lucaslhm/Flipper-IRDB/contents/"
+                        + URLEncoder.encode(cat, "UTF-8") + "/" + URLEncoder.encode(brand, "UTF-8");
+                JSONArray listing = new JSONArray(httpGet(api));
+                for (int i = 0; i < listing.length() && found.size() < 25; i++) {
+                    JSONObject f = listing.getJSONObject(i);
+                    if (!f.optString("name").endsWith(".ir")) continue;
+                    String raw = httpGet(f.optString("download_url"));
+                    JSONObject remote = parseIrFile(raw, brand, f.optString("name").replace(".ir", "").replace("_", " "), type);
+                    if (remote != null) found.add(remote);
+                }
+            } catch (Exception ignored) {}
+            runOnUiThread(() -> {
+                if (found.isEmpty()) { toast("No online results — check spelling or connection"); return; }
+                results.addView(text("Online: " + found.size() + " code sets", 15, INK, true), lp(-1, -2, 18));
+                Button testAll = btn("Test online code sets", BLUE, onAccent(), 99);
+                testAll.setOnClickListener(v -> startWizard(type, found, 0));
+                results.addView(testAll, lp(-1, dp(54), 10));
+                for (JSONObject r : found)
+                    results.addView(text("• " + r.optString("model"), 15, INK, false), lp(-1, -2, 8));
+            });
+        }).start();
+    }
+    // Online: Logitech Harmony IR archive (CC0, ~278k devices / 7,908 manufacturers)
+    // github.com/pickysysadmin/logitech-harmony-ir-archive via jsDelivr CDN
+    static final String HARMONY = "https://cdn.jsdelivr.net/gh/pickysysadmin/logitech-harmony-ir-archive@main/";
+    JSONArray harmonyIndex = null;
+    void onlineHarmony(String type, String brandQuery, LinearLayout results) {
+        toast("Searching Harmony archive…");
+        new Thread(() -> {
+            try {
+                if (harmonyIndex == null) harmonyIndex = new JSONArray(httpGet(HARMONY + "index.json"));
+                String q = brandQuery.trim().toLowerCase(Locale.US);
+                JSONObject best = null; int bestScore = -1;
+                for (int i = 0; i < harmonyIndex.length(); i++) {
+                    JSONObject m = harmonyIndex.getJSONObject(i);
+                    String n = m.optString("n").toLowerCase(Locale.US);
+                    int score = n.equals(q) ? 1000000 + m.optInt("c")
+                            : n.startsWith(q) ? 500000 + m.optInt("c")
+                            : n.contains(q) ? m.optInt("c") : -1;
+                    if (score > bestScore) { bestScore = score; best = m; }
+                }
+                if (best == null || bestScore < 0) {
+                    runOnUiThread(() -> toast("Brand not in Harmony archive"));
+                    return;
+                }
+                final String brand = best.optString("n"), slug = best.optString("s");
+                JSONArray models = new JSONArray(httpGet(HARMONY + "devices/"
+                        + URLEncoder.encode(slug, "UTF-8").replace("+", "%20") + "/index.json"));
+                runOnUiThread(() -> showHarmonyModels(type, brand, slug, models, results));
+            } catch (Exception e) {
+                runOnUiThread(() -> toast("Harmony search failed — check connection"));
+            }
+        }).start();
+    }
+    void showHarmonyModels(String type, String brand, String slug, JSONArray models, LinearLayout results) {
+        results.addView(text("Harmony archive: " + brand + " — " + models.length()
+                + " models. Type your model, tap it to test its exact codes.", 15, INK, true), lp(-1, -2, 18));
+        EditText filter = new EditText(this); styleInput(filter);
+        filter.setHint("Filter model, e.g. UN55"); filter.setTextSize(16);
+        filter.setBackground(round(CARD, 99)); filter.setPadding(dp(20), dp(12), dp(20), dp(12));
+        results.addView(filter, lp(-1, -2, 12));
+        LinearLayout list = new LinearLayout(this); list.setOrientation(LinearLayout.VERTICAL);
+        results.addView(list);
+        Runnable refresh = () -> {
+            list.removeAllViews();
+            String q = filter.getText().toString().trim().toLowerCase(Locale.US);
+            int shown = 0;
+            for (int i = 0; i < models.length() && shown < 60; i++) {
+                JSONObject m = models.optJSONObject(i); if (m == null) continue;
+                String model = m.optString("m").trim();
+                if (!q.isEmpty() && !model.toLowerCase(Locale.US).contains(q)) continue;
+                shown++;
+                Button b = btn(brand + " " + model, CARD, INK, 20);
+                b.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+                b.setPadding(dp(18), dp(12), dp(18), dp(12));
+                String file = m.optString("f");
+                b.setOnClickListener(v -> loadHarmonyDevice(type, brand, slug, model, file));
+                list.addView(b, lp(-1, -2, 8));
+            }
+            if (shown == 0) list.addView(text("No models match — clear the filter", 14, SUB, false), lp(-1, -2, 10));
+            else if (models.length() > shown && q.isEmpty())
+                list.addView(text("Showing first " + shown + " — filter by model to narrow down", 14, SUB, false), lp(-1, -2, 10));
+        };
+        filter.addTextChangedListener(new TextWatcher() {
+            public void afterTextChanged(Editable e) { refresh.run(); }
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            public void onTextChanged(CharSequence s, int a, int b, int c) {}
+        });
+        refresh.run();
+    }
+    void loadHarmonyDevice(String type, String brand, String slug, String model, String file) {
+        toast("Loading " + brand + " " + model + " codes…");
+        new Thread(() -> {
+            try {
+                JSONObject dev = new JSONObject(httpGet(HARMONY + "devices/"
+                        + URLEncoder.encode(slug, "UTF-8").replace("+", "%20") + "/"
+                        + URLEncoder.encode(file, "UTF-8").replace("+", "%20")));
+                String codeset = dev.optString("codeset");
+                if (codeset.isEmpty()) { runOnUiThread(() -> toast("No IR codes for that model")); return; }
+                JSONObject cs = new JSONObject(httpGet(HARMONY + codeset));
+                JSONArray cmds = cs.optJSONArray("commands");
+                JSONObject buttons = new JSONObject();
+                if (cmds != null) for (int i = 0; i < cmds.length(); i++) {
+                    JSONObject c = cmds.getJSONObject(i);
+                    String name = c.optString("name"), pronto = c.optString("pronto");
+                    if (name.isEmpty() || pronto.isEmpty() || buttons.has(name)) continue;
+                    JSONArray raw = prontoToRaw(pronto);
+                    if (raw != null) buttons.put(name, raw);
+                }
+                if (buttons.length() < 2) { runOnUiThread(() -> toast("No usable IR codes for that model")); return; }
+                JSONObject remote = new JSONObject();
+                remote.put("brand", brand); remote.put("model", model);
+                remote.put("type", type); remote.put("buttons", buttons);
+                runOnUiThread(() -> startWizard(type, new ArrayList<>(Collections.singletonList(remote)), 0));
+            } catch (Exception e) {
+                runOnUiThread(() -> toast("Could not load that model — check connection"));
+            }
+        }).start();
+    }
+    /** Pronto Hex (0000 format) -> ["RAW", carrierHz, [mark,space,...] microseconds]. */
+    JSONArray prontoToRaw(String pronto) {
+        try {
+            String[] parts = pronto.trim().split("\\s+");
+            int[] w = new int[parts.length];
+            for (int i = 0; i < parts.length; i++) w[i] = Integer.parseInt(parts[i], 16);
+            if (w.length < 4 || w[0] != 0 || w[1] == 0) return null;
+            double unitUs = w[1] * 0.241246;
+            int carrier = (int) Math.round(4145146.0 / w[1]);
+            int introPairs = w[2], repeatPairs = w[3];
+            int totalPairs = Math.min(introPairs + repeatPairs, (w.length - 4) / 2);
+            if (totalPairs <= 0) return null;
+            JSONArray data = new JSONArray();
+            long sum = 0;
+            for (int i = 0; i < totalPairs * 2; i++) {
+                int us = Math.max(1, (int) Math.round(w[4 + i] * unitUs));
+                data.put(us); sum += us;
+            }
+            if (sum > 1900000) return null;
+            JSONArray out = new JSONArray();
+            out.put("RAW"); out.put(carrier); out.put(data);
+            return out;
+        } catch (Exception e) { return null; }
+    }
+    String httpGet(String url) throws Exception {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        Compat.enableTls12(c);
+        c.setConnectTimeout(10000); c.setReadTimeout(15000);
+        c.setRequestProperty("User-Agent", "CouchCommanderIRRemote");
+        BufferedReader br = new BufferedReader(new InputStreamReader(c.getInputStream(), StandardCharsets.UTF_8));
+        StringBuilder sb = new StringBuilder(); String line;
+        while ((line = br.readLine()) != null) sb.append(line).append("\n");
+        return sb.toString();
+    }
+    JSONObject parseIrFile(String content, String brand, String model, String type) {
+        try {
+            JSONObject buttons = new JSONObject(); Map<String, String> cur = new LinkedHashMap<>();
+            List<Map<String, String>> entries = new ArrayList<>();
+            for (String line : content.split("\n")) {
+                line = line.trim();
+                if (line.equals("#")) { if (!cur.isEmpty()) entries.add(cur); cur = new LinkedHashMap<>(); }
+                else if (line.contains(": ")) { int i = line.indexOf(": "); cur.put(line.substring(0, i).trim(), line.substring(i + 2).trim()); }
+            }
+            if (!cur.isEmpty()) entries.add(cur);
+            for (Map<String, String> e : entries) {
+                String name = e.get("name"); if (name == null) continue;
+                if ("parsed".equals(e.get("type"))) {
+                    long addr = 0, cmd = 0; String[] ap = Compat.getOrDefault(e, "address", "0").split(" ");
+                    String[] cp = Compat.getOrDefault(e, "command", "0").split(" ");
+                    for (int i = 0; i < ap.length; i++) addr |= (long) Integer.parseInt(ap[i], 16) << (8 * i);
+                    for (int i = 0; i < cp.length; i++) cmd |= (long) Integer.parseInt(cp[i], 16) << (8 * i);
+                    buttons.put(name, new JSONArray(Arrays.asList(e.get("protocol"), addr, cmd)));
+                } else if ("raw".equals(e.get("type")) && e.containsKey("data")) {
+                    JSONArray data = new JSONArray();
+                    for (String d : e.get("data").split(" ")) data.put(Integer.parseInt(d));
+                    buttons.put(name, new JSONArray(Arrays.asList("RAW",
+                            Integer.parseInt(Compat.getOrDefault(e, "frequency", "38000")), data)));
+                }
+            }
+            if (buttons.length() < 3) return null;
+            JSONObject r = new JSONObject();
+            r.put("brand", brand); r.put("model", model); r.put("type", type); r.put("buttons", buttons);
+            return r;
+        } catch (Exception e) { return null; }
+    }
+
+    // ---------- Test wizard ----------
+    String[] wizardSteps(String type) {
+        if (type.equals("AC")) return new String[]{"Power", "Temp+", "Temp-", "Mode", "Fan Speed"};
+        if (type.equals("Fan")) return new String[]{"Power", "Speed", "Oscillate", "Timer"};
+        if (type.equals("Light")) return new String[]{"Power", "Vol+", "Vol-"};
+        return new String[]{"Power", "Vol+", "Vol-", "Mute", "Input"};
+    }
+    void startWizard(String type, List<JSONObject> candidates, int index) {
+        List<JSONObject> testable = new ArrayList<>();
+        for (JSONObject r : candidates) if (hasFunction(r, "Power")) testable.add(r);
+        if (testable.isEmpty()) testable = candidates;
+        if (testable.isEmpty()) { toast("No code sets to test"); return; }
+        String[] steps = wizardSteps(type);
+        boolean[][] hasFn = new boolean[testable.size()][steps.length];
+        for (int i = 0; i < testable.size(); i++)
+            for (int j = 0; j < steps.length; j++) hasFn[i][j] = hasFunction(testable.get(i), steps[j]);
+        WizardLogic logic = new WizardLogic(hasFn);
+        wizardHistory.clear();
+        showWizardStep(type, testable, logic, logic.start(Math.min(index, testable.size() - 1)), false);
+    }
+    final java.util.Deque<WizardLogic.State> wizardHistory = new java.util.ArrayDeque<>();
+    void showWizardStep(String type, List<JSONObject> cands, WizardLogic logic, WizardLogic.State st) {
+        showWizardStep(type, cands, logic, st, true);
+    }
+    void showWizardStep(String type, List<JSONObject> cands, WizardLogic logic, WizardLogic.State st, boolean record) {
+        backAction = () -> {
+            if (!wizardHistory.isEmpty()) showWizardStep(type, cands, logic, wizardHistory.pop(), false);
+            else showBrandSearch(type);
+        };
+        if (st.action == WizardLogic.Action.CONFIRM_SAVE) { confirmSave(type, cands.get(st.candidate)); return; }
+        if (st.action == WizardLogic.Action.END_NO_MORE) { showWizardEnd(type, cands, logic, st); return; }
+        JSONObject remote = cands.get(st.candidate);
+        String[] steps = wizardSteps(type);
+        String fn = steps[st.step];
+        LinearLayout l = root();
+        l.addView(header("Test remote", () -> showBrandSearch(type)));
+        l.addView(text(remote.optString("brand") + "  •  " + remote.optString("model"), 15, SUB, false), lp(-1, -2, 6));
+        l.addView(text("Code set " + (st.candidate + 1) + " of " + cands.size(), 14, accentInk(), true), lp(-1, -2, 4));
+        LinearLayout chips = row();
+        for (int i = 0; i < steps.length; i++) {
+            TextView c = text(steps[i], 13, i == st.step ? onAccent() : (i < st.step ? GREEN : SUB), i == st.step);
+            c.setGravity(Gravity.CENTER);
+            c.setBackground(round(i == st.step ? BLUE : CHIP, 99));
+            c.setPadding(dp(10), dp(7), dp(10), dp(7));
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
+            p.rightMargin = dp(8); c.setLayoutParams(p); chips.addView(c);
+        }
+        l.addView(chips, lp(-1, -2, 18));
+        LinearLayout card = new LinearLayout(this); card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(Gravity.CENTER); card.setBackground(round(CARD, 28));
+        card.setPadding(dp(24), dp(34), dp(24), dp(34));
+        IconView big = new IconView(this, fn.equals("Power") ? "power" : fn.equals("Mute") ? "mute"
+                : fn.endsWith("+") ? "up" : fn.endsWith("-") ? "down" : "dot",
+                fn.equals("Power") ? RED : accentInk(), Color.TRANSPARENT, 0, null);
+        big.setLayoutParams(new LinearLayout.LayoutParams(dp(84), dp(84)));
+        card.addView(big);
+        TextView sending = text(st.sent ? "Sent " + fn : "Ready to send " + fn, 24, INK, true);
+        sending.setGravity(Gravity.CENTER);
+        card.addView(sending, lp(-1, -2, 12));
+        TextView hint = text(st.sent
+                ? "Did the " + type.toLowerCase(Locale.US) + " respond?"
+                : "Point the top of your phone at the " + type.toLowerCase(Locale.US)
+                        + ", then press Send " + fn + ".", 16, SUB, false);
+        hint.setGravity(Gravity.CENTER); card.addView(hint, lp(-1, -2, 8));
+        l.addView(card, lp(-1, -2, 20));
+        if (!st.sent) {
+            Button send = btn("Send " + fn, BLUE, onAccent(), 99); send.setTextSize(20);
+            send.setOnClickListener(v -> { send(remote, fn); wizardHistory.push(st); showWizardStep(type, cands, logic, logic.onSend(st)); });
+            l.addView(send, lp(-1, dp(64), 14));
+        } else {
+            LinearLayout yn = row();
+            Button yes = btn("YES", GREEN, Color.WHITE, 99); yes.setTextSize(20);
+            yes.setLayoutParams(new LinearLayout.LayoutParams(0, dp(64), 1));
+            yes.setOnClickListener(v -> { wizardHistory.push(st); showWizardStep(type, cands, logic, logic.onYes(st)); });
+            Button no = btn("NO", CARD, RED, 99); no.setTextSize(20);
+            LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(0, dp(64), 1); np.leftMargin = dp(14);
+            no.setLayoutParams(np);
+            no.setOnClickListener(v -> { wizardHistory.push(st); showWizardStep(type, cands, logic, logic.onNo(st)); });
+            yn.addView(yes); yn.addView(no);
+            l.addView(yn, lp(-1, -2, 22));
+            Button again = btn("Send again", CHIP, INK, 99);
+            again.setOnClickListener(v -> send(remote, fn));
+            l.addView(again, lp(-1, dp(54), 14));
+        }
+        if (st.candidate + 1 < cands.size()) {
+            Button next = btn("Next code set", Color.TRANSPARENT, accentInk(), 99);
+            next.setOnClickListener(v -> { wizardHistory.push(st); showWizardStep(type, cands, logic, logic.onNextCandidate(st)); });
+            l.addView(next, lp(-1, dp(50), 6));
+        }
+        setContentView(scroll(l));
+        // Deliberately no auto-send here: transmit only on Send press.
+    }
+    void showWizardEnd(String type, List<JSONObject> cands, WizardLogic logic, WizardLogic.State st) {
+        backAction = () -> showBrandSearch(type);
+        String[] steps = wizardSteps(type);
+        String fn = st.step < steps.length ? steps[st.step] : "that function";
+        LinearLayout l = root();
+        l.addView(header("Test remote", () -> showBrandSearch(type)));
+        LinearLayout card = new LinearLayout(this); card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(Gravity.CENTER); card.setBackground(round(CARD, 28));
+        card.setPadding(dp(24), dp(34), dp(24), dp(34));
+        IconView big = new IconView(this, "cross", RED, Color.TRANSPARENT, 0, null);
+        big.setLayoutParams(new LinearLayout.LayoutParams(dp(72), dp(72))); card.addView(big);
+        TextView t = text("No more code sets", 24, INK, true); t.setGravity(Gravity.CENTER);
+        card.addView(t, lp(-1, -2, 12));
+        TextView hint = text("None of the " + cands.size() + " code sets tested responded to " + fn
+                + ". Try the online database, a different brand spelling, or start over.", 16, SUB, false);
+        hint.setGravity(Gravity.CENTER); card.addView(hint, lp(-1, -2, 8));
+        l.addView(card, lp(-1, -2, 20));
+        Button online = btn("Search online database", BLUE, onAccent(), 99); online.setTextSize(17);
+        online.setOnClickListener(v -> showBrandSearch(type));
+        l.addView(online, lp(-1, dp(58), 12));
+        Button over = btn("Start over", CHIP, INK, 99);
+        over.setOnClickListener(v -> { wizardHistory.clear(); showWizardStep(type, cands, logic, logic.start(0), false); });
+        l.addView(over, lp(-1, dp(54), 12));
+        if (st.step > 0) {
+            Button keep = btn("Save last code set anyway", Color.TRANSPARENT, accentInk(), 99);
+            keep.setOnClickListener(v -> confirmSave(type, cands.get(st.candidate)));
+            l.addView(keep, lp(-1, dp(50), 6));
+        }
+        setContentView(scroll(l));
+    }
+    void confirmSave(String type, JSONObject remote) {
+        backAction = this::showHome;
+        LinearLayout l = root(); l.addView(header("It works!", this::showHome));
+        l.addView(text("This code set responded. Name your device:", 16, SUB, false), lp(-1, -2, 10));
+        EditText name = new EditText(this); styleInput(name);
+        name.setText(remote.optString("brand") + " " + (type.equals("AC") ? "Air conditioner" : type));
+        name.setTextSize(18); name.setBackground(round(CARD, 20));
+        name.setPadding(dp(18), dp(16), dp(18), dp(16));
+        l.addView(name, lp(-1, -2, 16));
+        Button save = btn("Save device", BLUE, onAccent(), 99); save.setTextSize(18);
+        save.setOnClickListener(v -> {
+            try {
+                JSONObject r = new JSONObject(remote.toString());
+                r.put("name", name.getText().toString().trim().isEmpty()
+                        ? remote.optString("brand") + " " + type : name.getText().toString().trim());
+                r.put("type", type);
+                saved.add(r); persistSaved();
+                toast("Saved " + r.optString("name"));
+                showPad(saved.size() - 1);
+            } catch (Exception e) { toast("Save failed"); }
+        });
+        l.addView(save, lp(-1, dp(58), 22));
+        setContentView(scroll(l));
+    }
+
+    // ---------- Remote pad ----------
+    Button padBtn(JSONObject r, String fn, String label, int bg, int fg) {
+        Button b = btn(label, bg, fg, 99); b.setTextSize(16);
+        b.setOnClickListener(v -> send(r, fn));
+        return b;
+    }
+    LinearLayout rocker(JSONObject r, String upFn, String downFn, String label) {
+        LinearLayout col = new LinearLayout(this); col.setOrientation(LinearLayout.VERTICAL);
+        col.setGravity(Gravity.CENTER); col.setBackground(round(CARD, 99));
+        col.setPadding(dp(6), dp(8), dp(6), dp(8));
+        IconView up = new IconView(this, "up", INK, Color.TRANSPARENT, 99, null);
+        up.iconScale = 0.20f;
+        up.setOnClickListener(v -> send(r, upFn));
+        TextView lab = text(label, 13, SUB, true); lab.setGravity(Gravity.CENTER);
+        IconView down = new IconView(this, "down", INK, Color.TRANSPARENT, 99, null);
+        down.iconScale = 0.20f;
+        down.setOnClickListener(v -> send(r, downFn));
+        col.addView(up, new LinearLayout.LayoutParams(dp(76), dp(50)));
+        col.addView(lab);
+        col.addView(down, new LinearLayout.LayoutParams(dp(76), dp(50)));
+        return col;
+    }
+    void showPad(int idx) {
+        JSONObject r0 = saved.get(idx);
+        if ("Smart TV".equals(r0.optString("type"))) { showSmartTvPad(idx); return; }
+        backAction = this::showHome;
+        JSONObject r = saved.get(idx);
+        String type = r.optString("type");
+        LinearLayout l = root();
+        LinearLayout padHead = row(); padHead.setGravity(Gravity.CENTER_VERTICAL);
+        IconView padBack = new IconView(this, "back", INK, Color.TRANSPARENT, 99, null);
+        padBack.setLayoutParams(new LinearLayout.LayoutParams(dp(48), dp(48)));
+        padBack.setContentDescription("Back");
+        padBack.setOnClickListener(v -> { pendingNavDir = AnimProtocol.DIR_BACK; showHome(); });
+        padHead.addView(padBack);
+        TextView padTitle = fitTitle(r.optString("name"), 26, INK);
+        padTitle.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+        padTitle.setContentDescription("Rename " + r.optString("name"));
+        padTitle.setOnClickListener(v -> renameDevice(idx, keepingScroll(() -> showPad(idx))));
+        padHead.addView(padTitle);
+        IconView pencil = new IconView(this, "pencil", accentInk(), Color.TRANSPARENT, 99, null);
+        pencil.iconScale = 0.27f;
+        pencil.setLayoutParams(new LinearLayout.LayoutParams(dp(52), dp(52)));
+        pencil.setContentDescription("Rename device");
+        pencil.setOnClickListener(v -> renameDevice(idx, keepingScroll(() -> showPad(idx))));
+        padHead.addView(pencil);
+        l.addView(padHead);
+        l.addView(text(type + "  •  " + r.optString("brand") + " " + r.optString("model"), 14, SUB, false), lp(-1, -2, 4));
+        // top row power / input / mute
+        LinearLayout top = row();
+        IconView power = iconPadBtn(r, "Power", "power", "Power", RED, Color.WHITE);
+        power.setLayoutParams(new LinearLayout.LayoutParams(0, dp(56), 1)); top.addView(power);
+        if (hasFunction(r, "Input")) {
+            Button input = padBtn(r, "Input", "Input", CARD, INK);
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(56), 1); p.leftMargin = dp(12);
+            input.setLayoutParams(p); top.addView(input);
+        }
+        if (hasFunction(r, "Mute")) {
+            IconView mute = iconPadBtn(r, "Mute", "mute", "Mute", CARD, INK);
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(56), 1); p.leftMargin = dp(12);
+            mute.setLayoutParams(p); top.addView(mute);
+        }
+        l.addView(top, lp(-1, -2, 20));
+
+        if (type.equals("AC")) {
+            LinearLayout card = new LinearLayout(this); card.setOrientation(LinearLayout.VERTICAL);
+            card.setGravity(Gravity.CENTER); card.setBackground(round(CARD, 28));
+            card.setPadding(dp(20), dp(24), dp(20), dp(24));
+            final TextView temp = text(acTempF + "°F", 56, INK, true); temp.setGravity(Gravity.CENTER);
+            card.addView(temp);
+            LinearLayout tr = row(); tr.setGravity(Gravity.CENTER);
+            Button minus = btn("-", CHIP, INK, 99); minus.setTextSize(26);
+            minus.setLayoutParams(new LinearLayout.LayoutParams(dp(72), dp(72)));
+            minus.setOnClickListener(v -> { acTempF = Math.max(60, acTempF - 1); temp.setText(acTempF + "°F"); sendAcTemp(r, "Temp-"); });
+            Button plus = btn("+", BLUE, onAccent(), 99); plus.setTextSize(26);
+            LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(dp(72), dp(72)); pp.leftMargin = dp(24);
+            plus.setLayoutParams(pp);
+            plus.setOnClickListener(v -> { acTempF = Math.min(86, acTempF + 1); temp.setText(acTempF + "°F"); sendAcTemp(r, "Temp+"); });
+            tr.addView(minus); tr.addView(plus); card.addView(tr, lp(-2, -2, 14));
+            l.addView(card, lp(-1, -2, 18));
+            addChipRow(l, r, new String[]{"Mode", "Fan Speed", "Swing", "Timer"});
+        } else if (type.equals("Fan")) {
+            // Center the sparse fan controls vertically (spacers take the
+            // slack; scroll() stretches root to viewport height) and surface
+            // every extra fan function the code set actually has.
+            View fanSpacerTop = new View(this);
+            l.addView(fanSpacerTop, new LinearLayout.LayoutParams(-1, 0, 1));
+            IconView fanIcon = new IconView(this, "fan", accentInk(), TINT, 99, null);
+            LinearLayout.LayoutParams fip = new LinearLayout.LayoutParams(dp(96), dp(96));
+            fip.gravity = Gravity.CENTER_HORIZONTAL; l.addView(fanIcon, fip);
+            addChipRow(l, r, new String[]{"Speed", "Oscillate", "Timer", "Mode"});
+            addChipRow(l, r, new String[]{"Light", "Breeze", "Sleep", "Natural"});
+            addChipRow(l, r, new String[]{"Rotate", "Swing", "Direction", "Ion"});
+            LinearLayout rock = row(); rock.setGravity(Gravity.CENTER);
+            rock.addView(rocker(r, "Speed", "Speed", "SPEED"));
+            l.addView(rock, lp(-1, -2, 20));
+            View fanSpacerBottom = new View(this);
+            l.addView(fanSpacerBottom, new LinearLayout.LayoutParams(-1, 0, 1));
+        } else {
+            // volume rocker (+ channel for TV/cable)
+            LinearLayout rocks = row(); rocks.setGravity(Gravity.CENTER);
+            rocks.addView(rocker(r, "Vol+", "Vol-", "VOL"));
+            if (type.equals("TV") || type.equals("Cable Box") || type.equals("Streaming")) {
+                LinearLayout ch = rocker(r, "Ch+", "Ch-", "CH");
+                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2); p.leftMargin = dp(36);
+                ch.setLayoutParams(p); rocks.addView(ch);
+            }
+            l.addView(rocks, lp(-1, -2, 20));
+            // D-pad — all four directions + OK exactly the same size.
+            // NOTE: pass the fixed-size params to addView; adding with wrap-content
+            // params afterwards overwrites them and the custom View collapses.
+            LinearLayout dpad = new LinearLayout(this); dpad.setOrientation(LinearLayout.VERTICAL);
+            dpad.setGravity(Gravity.CENTER_HORIZONTAL);
+            IconView up = iconPadBtn(r, "Up", "up", null, CARD, INK);
+            up.iconScale = 0.21f;
+            LinearLayout.LayoutParams upp = new LinearLayout.LayoutParams(dp(84), dp(56));
+            upp.gravity = Gravity.CENTER_HORIZONTAL;
+            dpad.addView(up, upp);
+            LinearLayout mid = row(); mid.setGravity(Gravity.CENTER);
+            IconView left = iconPadBtn(r, "Left", "left", null, CARD, INK);
+            left.iconScale = 0.21f;
+            mid.addView(left, new LinearLayout.LayoutParams(dp(84), dp(56)));
+            Button ok = padBtn(r, "OK", "OK", BLUE, onAccent());
+            LinearLayout.LayoutParams okp = new LinearLayout.LayoutParams(dp(84), dp(56));
+            okp.leftMargin = dp(10); okp.rightMargin = dp(10); mid.addView(ok, okp);
+            IconView right = iconPadBtn(r, "Right", "right", null, CARD, INK);
+            right.iconScale = 0.21f;
+            mid.addView(right, new LinearLayout.LayoutParams(dp(84), dp(56)));
+            LinearLayout.LayoutParams midp = new LinearLayout.LayoutParams(-2, -2);
+            midp.topMargin = dp(10); midp.gravity = Gravity.CENTER_HORIZONTAL;
+            dpad.addView(mid, midp);
+            IconView down = iconPadBtn(r, "Down", "down", null, CARD, INK);
+            down.iconScale = 0.21f;
+            LinearLayout.LayoutParams downp = new LinearLayout.LayoutParams(dp(84), dp(56));
+            downp.topMargin = dp(10); downp.gravity = Gravity.CENTER_HORIZONTAL;
+            dpad.addView(down, downp);
+            l.addView(dpad, lp(-1, -2, 22));
+            addChipRow(l, r, new String[]{"Back", "Home", "Menu", "Info", "Guide"});
+            addChipRow(l, r, new String[]{"Prev", "Play", "Pause", "Next", "Stop"});
+            if (type.equals("Soundbar") || type.equals("Receiver") || type.equals("Speaker")) {
+                IconView eq = new IconView(this, "sliders", accentInk(), CHIP, 99, "EQ — Bass & Treble");
+                eq.setOnClickListener(v -> showEq(idx));
+                l.addView(eq, lp(-1, dp(56), 18));
+            }
+            if (type.equals("TV") || type.equals("Cable Box")) addNumberPad(l, r);
+        }
+        if (type.equals("TV") || type.equals("Streaming")) addStreamingSection(l, idx, r);
+        Button all = btn("All buttons", Color.TRANSPARENT, accentInk(), 99);
+        all.setOnClickListener(v -> showAllButtons(idx));
+        l.addView(all, lp(-1, dp(50), 18));
+        setContentView(scroll(l));
+    }
+    void sendAcTemp(JSONObject r, String fn) {
+        // AC state codes: try exact temp button names first
+        JSONObject btns = r.optJSONObject("buttons");
+        int c = Math.round((acTempF - 32) * 5f / 9f);
+        String[] tries = {"Temp_" + c + "c", "Temp " + c, acTempF + "f", "Temp_" + acTempF,
+                "Mode_cool_" + c, "Cool_" + c};
+        for (String t : tries) {
+            Iterator<String> it = btns.keys();
+            while (it.hasNext()) { String k = it.next(); if (norm(k).equals(norm(t))) { sendCode(btns.optJSONArray(k)); return; } }
+        }
+        send(r, fn);
+    }
+    void addChipRow(LinearLayout l, JSONObject r, String[] fns) {
+        LinearLayout row = row(); int added = 0;
+        for (String fn : fns) {
+            if (!hasFunction(r, fn)) continue;
+            Button b = padBtn(r, fn, fn, CARD, INK); b.setTextSize(14);
+            b.setPadding(dp(2), dp(6), dp(2), dp(6));
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(54), 1);
+            if (added > 0) p.leftMargin = dp(8);
+            b.setLayoutParams(p); row.addView(b); added++;
+        }
+        if (added > 0) l.addView(row, lp(-1, -2, 14));
+    }
+    void addNumberPad(LinearLayout l, JSONObject r) {
+        String[][] nums = {{"1", "2", "3"}, {"4", "5", "6"}, {"7", "8", "9"}, {"-", "0", "Enter"}};
+        for (String[] rowNums : nums) {
+            LinearLayout row = row();
+            for (int i = 0; i < 3; i++) {
+                final String n = rowNums[i];
+                Button b = btn(n, CARD, INK, 99); b.setTextSize(19);
+                b.setOnClickListener(v -> {
+                    JSONArray code = findButton(r, n.equals("Enter") ? "OK" : n);
+                    if (code != null) sendCode(code); else toast("No " + n + " code");
+                });
+                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(56), 1);
+                if (i > 0) p.leftMargin = dp(12);
+                b.setLayoutParams(p); row.addView(b);
+            }
+            l.addView(row, lp(-1, -2, 12));
+        }
+    }
+    void showEq(int idx) {
+        backAction = () -> showPad(idx);
+        JSONObject r = saved.get(idx);
+        LinearLayout l = root(); l.addView(header("EQ", () -> showPad(idx)));
+        l.addView(text("Bass & treble for " + r.optString("name"), 15, SUB, false), lp(-1, -2, 6));
+        eqStepper(l, r, "Bass", "Bass+", "Bass-");
+        eqStepper(l, r, "Treble", "Treble+", "Treble-");
+        l.addView(text("Presets", 17, INK, true), lp(-1, -2, 24));
+        String[] presetFns = {"EQ", "Movie", "Music", "Night", "Voice", "Game"};
+        boolean hasPresets = false;
+        for (String fn : presetFns) if (hasFunction(r, fn)) hasPresets = true;
+        boolean hasSteppers = hasFunction(r, "Bass+") || hasFunction(r, "Bass-")
+                || hasFunction(r, "Treble+") || hasFunction(r, "Treble-");
+        addChipRow(l, r, presetFns);
+        if (!hasPresets && hasSteppers)
+            l.addView(text("This code set has Bass/Treble steppers (above) but no "
+                    + "one-tap presets like Movie/Music/Night — use the + / − buttons "
+                    + "to dial it in.", 15, SUB, false), lp(-1, -2, 16));
+        else if (!hasPresets && !hasSteppers)
+            l.addView(text("This code set doesn't include bass/treble or preset buttons. "
+                    + "Try “All buttons” — some sets name them differently.", 15, SUB, false), lp(-1, -2, 16));
+        setContentView(scroll(l));
+    }
+    void eqStepper(LinearLayout l, JSONObject r, String label, String upFn, String downFn) {
+        LinearLayout card = row(); card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setBackground(round(CARD, 24)); card.setPadding(dp(20), dp(16), dp(16), dp(16));
+        TextView lab = text(label, 19, INK, true);
+        lab.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1)); card.addView(lab);
+        Button minus = btn("-", CHIP, INK, 99); minus.setTextSize(24);
+        minus.setLayoutParams(new LinearLayout.LayoutParams(dp(60), dp(60)));
+        if (!hasFunction(r, downFn)) minus.setAlpha(0.35f);
+        minus.setOnClickListener(v -> { if (hasFunction(r, downFn)) send(r, downFn);
+            else toast("No " + label + " − code in this set"); }); card.addView(minus);
+        Button plus = btn("+", BLUE, onAccent(), 99); plus.setTextSize(24);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(60), dp(60)); p.leftMargin = dp(14);
+        plus.setLayoutParams(p);
+        if (!hasFunction(r, upFn)) plus.setAlpha(0.35f);
+        plus.setOnClickListener(v -> { if (hasFunction(r, upFn)) send(r, upFn);
+            else toast("No " + label + " + code in this set"); }); card.addView(plus);
+        l.addView(card, lp(-1, -2, 16));
+    }
+    void showAllButtons(int idx) {
+        backAction = () -> showPad(idx);
+        JSONObject r = saved.get(idx);
+        LinearLayout l = root(); l.addView(header("All buttons", () -> showPad(idx)));
+        JSONObject btns = r.optJSONObject("buttons");
+        List<String> names = new ArrayList<>();
+        Iterator<String> it = btns.keys(); while (it.hasNext()) names.add(it.next());
+        Collections.sort(names, String.CASE_INSENSITIVE_ORDER);
+        LinearLayout grid = null;
+        for (int i = 0; i < names.size(); i++) {
+            if (i % 3 == 0) { grid = row(); l.addView(grid, lp(-1, -2, 10)); }
+            final String name = names.get(i);
+            Button b = btn(name.replace("_", " "), CARD, INK, 18); b.setTextSize(14);
+            b.setOnClickListener(v -> sendCode(btns.optJSONArray(name)));
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(54), 1);
+            if (i % 3 > 0) p.leftMargin = dp(10);
+            b.setLayoutParams(p); grid.addView(b);
+        }
+        setContentView(scroll(l));
+    }
+
+    // ================= Smart lights (Govee/Hue/WiZ/LIFX/Yeelight/Nanoleaf/Razer) =================
+    // Unified saved-light model (JSON): brand, name, ip, sku, deviceId,
+    // token (Hue username / Nanoleaf auth_token), hueId, on, brightness, r,g,b, kelvin.
+    // Providers dispatch in smartSend()/smartFetchState(); protocol payloads
+    // live in GoveeProtocol / SmartLightProtocol (unit-tested).
+    static final String[] LIGHT_BRANDS = {"Govee", "Philips Hue", "WiZ", "LIFX",
+            "Yeelight", "Nanoleaf", "Razer Chroma"};
+
+    void loadLights() {
+        lights.clear();
+        try {
+            JSONArray arr = new JSONArray(prefs.getString("lights", "[]"));
+            for (int i = 0; i < arr.length(); i++) lights.add(arr.getJSONObject(i));
+        } catch (Exception ignored) {}
+    }
+    void persistLights() {
+        JSONArray arr = new JSONArray();
+        for (JSONObject r : lights) arr.put(r);
+        prefs.edit().putString("lights", arr.toString()).apply();
+        CcWidgets.refreshAll(this);
+    }
+    /** Add or merge a light (same brand + deviceId, else brand+ip+hueId). */
+    JSONObject addLight(JSONObject cand) {
+        for (JSONObject e : lights) {
+            if (!e.optString("brand").equals(cand.optString("brand"))) continue;
+            boolean sameId = !cand.optString("deviceId").isEmpty()
+                    && cand.optString("deviceId").equals(e.optString("deviceId"));
+            boolean sameAddr = !cand.optString("ip").isEmpty()
+                    && cand.optString("ip").equals(e.optString("ip"))
+                    && cand.optString("hueId").equals(e.optString("hueId"));
+            if (sameId || sameAddr) {
+                Iterator<String> it = cand.keys();
+                while (it.hasNext()) { String k = it.next();
+                    if (k.equals("segCount") && cand.optInt(k, 0) == 0) continue;
+                    if (k.equals("cloudSegCount") && cand.optInt(k, 0) == 0) continue;
+                    if (!cand.optString(k).isEmpty() && !k.equals("name")
+                            && !k.equals("segColors") && !k.equals("on"))
+                        try { e.put(k, cand.get(k)); } catch (Exception ignored) {} }
+                persistLights(); return e;
+            }
+        }
+        lights.add(cand); persistLights(); return cand;
+    }
+    static JSONObject newLight(String brand, String name, String ip, String sku, String deviceId) {
+        JSONObject o = new JSONObject();
+        try {
+            o.put("brand", brand); o.put("name", name); o.put("ip", ip);
+            o.put("sku", sku); o.put("deviceId", deviceId);
+            o.put("on", false); o.put("brightness", 100);
+            o.put("r", 255); o.put("g", 180); o.put("b", 90); o.put("kelvin", 0);
+        } catch (Exception ignored) {}
+        return o;
+    }
+    String lightSubtitle(JSONObject r) {
+        StringBuilder sb = new StringBuilder(r.optString("brand"));
+        if (!r.optString("sku").isEmpty()) sb.append("  •  ").append(r.optString("sku"));
+        sb.append(r.optString("ip").isEmpty() ? "  •  Cloud" : "  •  Wi-Fi");
+        sb.append(r.optBoolean("on") ? "  •  On" : "  •  Off");
+        return sb.toString();
+    }
+
+    void addSmartLightsSection(LinearLayout l) {
+        if (lights.isEmpty()) return;
+        l.addView(text("Smart lights", 17, INK, true), lp(-1, -2, 24));
+        l.addView(text("Hold and drag a light to reorder \u2022 hold and release for rename/rooms/delete", 13, SUB, false), lp(-1, -2, 4));
+        addLightCards(l, allIndices(lights.size()), false);
+    }
+    void toggleLight(int idx, Runnable refresh) {
+        JSONObject r = lights.get(idx);
+        boolean target = !r.optBoolean("on");
+        smartSend(r, "power", target ? 1 : 0, 0, 0, err -> {
+            if (err == null) {
+                try { r.put("on", target); } catch (Exception ignored) {}
+                persistLights();
+                toast(r.optString("name") + (target ? " on" : " off"));
+            } else toast("Couldn't reach " + r.optString("name") + ": " + err);
+            if (refresh != null) refresh.run();
+        });
+    }
+    void lightOptions(int idx, Runnable after) {
+        JSONObject r = lights.get(idx);
+        String[] labels = {"Rename", "Rooms…", "Move up", "Move down", "Delete"};
+        ArrayAdapter<String> options = new ArrayAdapter<String>(this,
+                android.R.layout.simple_list_item_1, labels) {
+            @Override public View getView(int pos, View convert, ViewGroup parent) {
+                TextView row = (TextView) super.getView(pos, convert, parent);
+                row.setTextColor(pos == 4 ? RED : INK); row.setTextSize(17); return row;
+            }
+        };
+        AlertDialog dialog = themedDialog().setTitle(r.optString("name"))
+            .setAdapter(options, (d, w) -> {
+                if (w == 0) renameLight(idx, after);
+                else if (w == 1) assignToRooms(lightKey(r), r.optString("name"));
+                else if (w == 2 || w == 3) {
+                    if (!moveInView(lights, idx, w == 2 ? -1 : 1, true))
+                        toast(w == 2 ? "Already at the top" : "Already at the bottom");
+                    else { persistLights(); toast("Moved " + r.optString("name")); }
+                    if (after != null) after.run();
+                }
+                else confirmDeleteLight(idx);
+            }).create();
+        dialog.setOnShowListener(d -> styleOledDialog(dialog));
+        dialog.show();
+    }
+    void renameLight(int idx, Runnable after) {
+        JSONObject r = lights.get(idx);
+        LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(22), dp(14), dp(22), dp(4));
+        EditText et = new EditText(this); styleInput(et);
+        et.setText(r.optString("name")); et.setHint("Light name"); et.setSingleLine(true);
+        et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
+        et.setTextSize(17); et.setBackground(round(CHIP, 14));
+        et.setPadding(dp(16), dp(14), dp(16), dp(14)); et.setSelectAllOnFocus(true);
+        box.addView(et, new LinearLayout.LayoutParams(-1, -2));
+        AlertDialog dialog = themedDialog().setTitle("Rename light").setView(box)
+            .setPositiveButton("Save", null).setNegativeButton("Cancel", null).create();
+        dialog.setOnShowListener(d -> {
+            styleOledDialog(dialog); styleDialogButtons(dialog, false);
+            Button save = dialog.getButton(DialogInterface.BUTTON_POSITIVE);
+            save.setOnClickListener(v -> {
+                String name = et.getText().toString().trim();
+                if (name.isEmpty()) { toast("Name can't be empty"); return; }
+                try { r.put("name", name); } catch (Exception ignored) {}
+                persistLights(); dialog.dismiss(); toast("Renamed to " + name);
+                if (after != null) after.run();
+            });
+            et.requestFocus();
+            if (dialog.getWindow() != null)
+                dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
+        });
+        dialog.show();
+    }
+    void confirmDeleteLight(int idx) {
+        JSONObject r = lights.get(idx); String name = r.optString("name");
+        AlertDialog dialog = themedDialog().setTitle("Delete light?")
+            .setMessage("Remove \"" + name + "\" from Smart lights? You can add it again later.")
+            .setPositiveButton("Delete", (d, w) -> {
+                if (idx < lights.size() && lights.get(idx) == r) {
+                    lights.remove(idx); persistLights(); pruneRoomMembers(); toast("Deleted " + name);
+                }
+                rebuildKeepingScroll(this::showHome);
+            }).setNegativeButton("Cancel", null).create();
+        dialog.setOnShowListener(d -> { styleOledDialog(dialog); styleDialogButtons(dialog, true); });
+        dialog.show();
+    }
+
+    // ---------- secret storage (Govee API key, ADB identity): AndroidKeyStore AES-GCM ----------
+    // BUG FIXED v4.7: generateKey() on an existing alias REPLACES the key in
+    // AndroidKeyStore, so every storeSecret() call destroyed all previously
+    // stored secrets. Storing adb_pub orphaned adb_priv -> load failed ->
+    // a fresh ADB RSA identity was generated per connection -> Fire TV asked
+    // "Allow USB debugging?" on every launch despite "always allow".
+    // Now: get-or-create — only generate when the alias is truly absent.
+    synchronized javax.crypto.SecretKey secretKey() throws Exception {
+        if (android.os.Build.VERSION.SDK_INT < 23)
+            throw new Exception("AndroidKeyStore AES needs API 23");
+        java.security.KeyStore ks = java.security.KeyStore.getInstance("AndroidKeyStore");
+        ks.load(null);
+        if (ks.containsAlias("cc_secret")) {
+            javax.crypto.SecretKey existing =
+                    (javax.crypto.SecretKey) ks.getKey("cc_secret", null);
+            if (existing != null) return existing;
+        }
+        javax.crypto.KeyGenerator kg = javax.crypto.KeyGenerator.getInstance(
+                android.security.keystore.KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
+        kg.init(new android.security.keystore.KeyGenParameterSpec.Builder("cc_secret",
+                android.security.keystore.KeyProperties.PURPOSE_ENCRYPT
+                | android.security.keystore.KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE)
+                .build());
+        return kg.generateKey();
+    }
+    void storeSecret(String prefKey, String value) {
+        // AndroidKeyStore AES-GCM needs API 23; before that secrets live
+        // in private prefs only (still app-private, just not encrypted).
+        if (Build.VERSION.SDK_INT < 23) {
+            prefs.edit().putString(prefKey, "plain:" + value).commit();
+            return;
+        }
+        try {
+            javax.crypto.Cipher c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+            c.init(javax.crypto.Cipher.ENCRYPT_MODE, secretKey());
+            byte[] iv = c.getIV();
+            byte[] ct = c.doFinal(value.getBytes(StandardCharsets.UTF_8));
+            // commit(), not apply(): the ADB identity must survive an immediate kill
+            prefs.edit().putString(prefKey, "v1:" + Base64.encodeToString(iv, Base64.NO_WRAP)
+                    + ":" + Base64.encodeToString(ct, Base64.NO_WRAP)).commit();
+        } catch (Exception e) {
+            prefs.edit().putString(prefKey, "plain:" + value).commit(); // last-resort fallback
+        }
+    }
+    String loadSecret(String prefKey) {
+        String stored = prefs.getString(prefKey, "");
+        if (stored.startsWith("plain:")) return stored.substring(6);
+        if (!stored.startsWith("v1:") || Build.VERSION.SDK_INT < 23) return "";
+        try {
+            String[] parts = stored.split(":");
+            java.security.KeyStore ks = java.security.KeyStore.getInstance("AndroidKeyStore");
+            ks.load(null);
+            javax.crypto.SecretKey key = (javax.crypto.SecretKey) ks.getKey("cc_secret", null);
+            javax.crypto.Cipher c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+            c.init(javax.crypto.Cipher.DECRYPT_MODE, key,
+                    new javax.crypto.spec.GCMParameterSpec(128, Base64.decode(parts[1], Base64.NO_WRAP)));
+            return new String(c.doFinal(Base64.decode(parts[2], Base64.NO_WRAP)), StandardCharsets.UTF_8);
+        } catch (Exception e) { return ""; }
+    }
+
+    // ---------- low-level networking ----------
+    static final class HttpRes { int code; String body = ""; }
+    HttpRes http(String method, String url, String body, Map<String, String> headers) throws Exception {
+        HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+        Compat.enableTls12(conn);
+        conn.setRequestMethod(method);
+        conn.setConnectTimeout(6000); conn.setReadTimeout(8000);
+        conn.setRequestProperty("Content-Type", "application/json");
+        if (headers != null) for (Map.Entry<String, String> e : headers.entrySet())
+            conn.setRequestProperty(e.getKey(), e.getValue());
+        if (body != null) {
+            conn.setDoOutput(true);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(body.getBytes(StandardCharsets.UTF_8));
+            }
+        }
+        HttpRes res = new HttpRes();
+        res.code = conn.getResponseCode();
+        InputStream in = res.code >= 400 ? conn.getErrorStream() : conn.getInputStream();
+        if (in != null) {
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192]; int n;
+            while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+            in.close();
+            res.body = new String(bos.toByteArray(), StandardCharsets.UTF_8);
+        }
+        conn.disconnect();
+        return res;
+    }
+    void udpSend(String ip, int port, byte[] data) throws Exception {
+        try (DatagramSocket sock = new DatagramSocket()) {
+            sock.setBroadcast(true);
+            sock.send(new DatagramPacket(data, data.length, InetAddress.getByName(ip), port));
+        }
+    }
+    WifiManager.MulticastLock multicastLock() {
+        try {
+            WifiManager wm = (WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
+            if (wm == null) return null;
+            WifiManager.MulticastLock lock = wm.createMulticastLock("couchcommander");
+            lock.setReferenceCounted(false); lock.acquire(); return lock;
+        } catch (Exception e) { return null; }
+    }
+    void bg(Runnable r) { Executors.newSingleThreadExecutor().execute(r); }
+    void onUi(Runnable r) { ui.post(r); }
+
+
+    // ---------- provider dispatch ----------
+    // action: power(v1=0/1) brightness(v1=pct) color(v1=r,v2=g,v3=b) kelvin(v1=K)
+    // callback receives null on success or a short error string. UI thread.
+    void smartSend(JSONObject r, String action, int v1, int v2, int v3,
+                   Compat.StrCallback cb) {
+        int bri = Math.max(1, r.optInt("brightness", 100));
+        bg(() -> {
+            String err = null;
+            try { smartSendBlocking(r, action, v1, v2, v3, bri); }
+            catch (Exception e) { err = e.getMessage() == null ? "unreachable" : e.getMessage(); }
+            final String fe = err;
+            onUi(() -> { if (cb != null) cb.accept(fe); });
+        });
+    }
+    void smartSendBlocking(JSONObject r, String action, int v1, int v2, int v3, int bri) throws Exception {
+        String brand = r.optString("brand"), ip = r.optString("ip");
+        switch (brand) {
+            case "Govee": goveeSend(r, action, v1, v2, v3); break;
+            case "WiZ": {
+                String msg = action.equals("power") ? SmartLightProtocol.wizPower(v1 == 1)
+                        : action.equals("brightness") ? SmartLightProtocol.wizBrightness(v1)
+                        : action.equals("color") ? SmartLightProtocol.wizColor(v1, v2, v3, bri)
+                        : SmartLightProtocol.wizKelvin(v1, bri);
+                udpSend(ip, SmartLightProtocol.WIZ_PORT, msg.getBytes(StandardCharsets.UTF_8));
+                break; }
+            case "Yeelight": {
+                String msg = action.equals("power") ? SmartLightProtocol.yeelightPower(v1 == 1)
+                        : action.equals("brightness") ? SmartLightProtocol.yeelightBrightness(v1)
+                        : action.equals("color") ? SmartLightProtocol.yeelightColor(v1, v2, v3)
+                        : SmartLightProtocol.yeelightKelvin(v1);
+                yeelightTcp(ip, msg, false);
+                break; }
+            case "Philips Hue": {
+                String body = action.equals("power") ? SmartLightProtocol.huePower(v1 == 1)
+                        : action.equals("brightness") ? SmartLightProtocol.hueBrightness(v1)
+                        : action.equals("color") ? SmartLightProtocol.hueColor(v1, v2, v3, bri)
+                        : SmartLightProtocol.hueKelvin(v1, bri);
+                HttpRes res = http("PUT", "http://" + ip + "/api/" + r.optString("token")
+                        + "/lights/" + r.optString("hueId") + "/state", body, null);
+                if (res.code >= 400 || res.body.contains("\"error\""))
+                    throw new Exception("Hue bridge rejected command");
+                break; }
+            case "Nanoleaf": {
+                String body = action.equals("power") ? SmartLightProtocol.nanoleafPower(v1 == 1)
+                        : action.equals("brightness") ? SmartLightProtocol.nanoleafBrightness(v1)
+                        : action.equals("color") ? SmartLightProtocol.nanoleafColor(v1, v2, v3)
+                        : SmartLightProtocol.nanoleafKelvin(v1);
+                HttpRes res = http("PUT", "http://" + ip + ":" + SmartLightProtocol.NANOLEAF_PORT
+                        + "/api/v1/" + r.optString("token") + "/state", body, null);
+                if (res.code >= 400) throw new Exception("Nanoleaf rejected command (" + res.code + ")");
+                break; }
+            case "LIFX": {
+                byte[] target = SmartLightProtocol.hexToBytes(r.optString("deviceId"));
+                byte[] pkt = action.equals("power") ? SmartLightProtocol.lifxPower(target, v1 == 1)
+                        : action.equals("brightness") ? SmartLightProtocol.lifxBrightness(target, v1,
+                                r.optInt("r", 255), r.optInt("g", 255), r.optInt("b", 255))
+                        : action.equals("color") ? SmartLightProtocol.lifxColor(target, v1, v2, v3, bri)
+                        : SmartLightProtocol.lifxKelvin(target, v1, bri);
+                udpSend(ip, SmartLightProtocol.LIFX_PORT, pkt);
+                break; }
+            case "Razer Chroma": razerSend(r, action, v1, v2, v3, bri); break;
+            default: throw new Exception("unknown brand");
+        }
+    }
+    String yeelightTcp(String ip, String msg, boolean readReply) throws Exception {
+        try (java.net.Socket sock = new java.net.Socket()) {
+            sock.connect(new InetSocketAddress(ip, SmartLightProtocol.YEELIGHT_PORT), 5000);
+            sock.setSoTimeout(5000);
+            OutputStream os = sock.getOutputStream();
+            os.write(msg.getBytes(StandardCharsets.UTF_8)); os.flush();
+            if (!readReply) return "";
+            BufferedReader br = new BufferedReader(new InputStreamReader(
+                    sock.getInputStream(), StandardCharsets.UTF_8));
+            String line = br.readLine();
+            return line == null ? "" : line;
+        }
+    }
+    // Govee: LAN first when we have an IP, else cloud with API key.
+    void goveeSend(JSONObject r, String action, int v1, int v2, int v3) throws Exception {
+        String ip = r.optString("ip");
+        if (!ip.isEmpty()) {
+            if (GoveeProtocol.knownLanSegments(r.optString("sku")) > 0
+                    && (action.equals("color") || action.equals("kelvin")))
+                udpSend(ip, GoveeProtocol.LAN_CONTROL_PORT,
+                        GoveeProtocol.lanRazerDisable().getBytes(StandardCharsets.UTF_8));
+            String msg = action.equals("power") ? GoveeProtocol.lanTurn(v1 == 1)
+                    : action.equals("brightness") ? GoveeProtocol.lanBrightness(v1)
+                    : action.equals("color") ? GoveeProtocol.lanColor(v1, v2, v3)
+                    : GoveeProtocol.lanKelvin(v1);
+            udpSend(ip, GoveeProtocol.LAN_CONTROL_PORT, msg.getBytes(StandardCharsets.UTF_8));
+            return;
+        }
+        String key = loadSecret("govee_api_key");
+        if (key.isEmpty()) throw new Exception("no LAN IP and no Govee API key saved");
+        String sku = r.optString("sku"), dev = r.optString("deviceId");
+        String req = String.valueOf(System.currentTimeMillis());
+        String body = action.equals("power") ? GoveeProtocol.cloudPower(sku, dev, v1 == 1, req)
+                : action.equals("brightness") ? GoveeProtocol.cloudBrightness(sku, dev, v1, req)
+                : action.equals("color") ? GoveeProtocol.cloudColor(sku, dev, v1, v2, v3, req)
+                : GoveeProtocol.cloudKelvin(sku, dev, v1, req);
+        // Throttle cloud: Govee rate-limits per device; coalesce by spacing.
+        synchronized (cloudLastCmd) {
+            long wait = 650 - (System.currentTimeMillis() - Compat.getOrDefault(cloudLastCmd, dev, 0L));
+            if (wait > 0) Thread.sleep(wait);
+            cloudLastCmd.put(dev, System.currentTimeMillis());
+        }
+        Map<String, String> h = new HashMap<>(); h.put("Govee-API-Key", key);
+        HttpRes res = http("POST", GoveeProtocol.CLOUD_BASE + "/router/api/v1/device/control", body, h);
+        if (res.code == 429) throw new Exception("Govee cloud rate limit — wait a moment");
+        if (res.code >= 400) throw new Exception("Govee cloud error " + res.code);
+    }
+    // Razer: Chroma SDK REST server runs on the PC (Synapse). Session is
+    // created on demand and cached in prefs; heartbeat before each command.
+    void razerSend(JSONObject r, String action, int v1, int v2, int v3, int bri) throws Exception {
+        String pcIp = r.optString("ip");
+        String uri = prefs.getString("razer_uri_" + pcIp, "");
+        if (uri.isEmpty() || !razerHeartbeat(uri)) {
+            HttpRes res = http("POST", "http://" + pcIp + ":" + SmartLightProtocol.RAZER_PORT
+                    + "/razer/chromasdk", SmartLightProtocol.razerRegisterBody(), null);
+            uri = SmartLightProtocol.parseRazerSessionUri(res.body, pcIp);
+            if (uri.isEmpty()) throw new Exception("Chroma SDK not reachable — is Synapse running on the PC?");
+            prefs.edit().putString("razer_uri_" + pcIp, uri).apply();
+        }
+        String body;
+        if (action.equals("power") && v1 == 0) body = SmartLightProtocol.razerNone();
+        else if (action.equals("color")) body = SmartLightProtocol.razerStatic(v1, v2, v3);
+        else if (action.equals("kelvin")) {
+            int[] rgb = SmartLightProtocol.kelvinToRgb(v1);
+            body = SmartLightProtocol.razerStatic(rgb[0], rgb[1], rgb[2]);
+        } else { // power on / brightness: scale last color
+            float f = (action.equals("brightness") ? v1 : bri) / 100f;
+            body = SmartLightProtocol.razerStatic(
+                    Math.round(r.optInt("r", 255) * f), Math.round(r.optInt("g", 180) * f),
+                    Math.round(r.optInt("b", 90) * f));
+        }
+        Exception last = null;
+        for (String dev : SmartLightProtocol.RAZER_DEVICES) {
+            try {
+                HttpRes res = http("PUT", uri + "/" + dev, body, null);
+                if (res.code >= 400) last = new Exception("Chroma rejected " + dev);
+            } catch (Exception e) { last = e; }
+        }
+        if (last != null && body.contains("STATIC")) { /* some device kinds absent is normal */ }
+    }
+    boolean razerHeartbeat(String uri) {
+        try { return http("PUT", uri + "/heartbeat", "{}", null).code < 400; }
+        catch (Exception e) { return false; }
+    }
+
+    // State fetch; callback on UI thread with State (known=false if unreachable).
+    void smartFetchState(JSONObject r, Compat.StateCallback cb) {
+        bg(() -> {
+            SmartLightProtocol.State s = new SmartLightProtocol.State();
+            try { s = smartFetchStateBlocking(r); } catch (Exception ignored) {}
+            final SmartLightProtocol.State fs = s;
+            onUi(() -> cb.accept(fs));
+        });
+    }
+    SmartLightProtocol.State smartFetchStateBlocking(JSONObject r) throws Exception {
+        String brand = r.optString("brand"), ip = r.optString("ip");
+        switch (brand) {
+            case "WiZ": {
+                String resp = udpRequest(ip, SmartLightProtocol.WIZ_PORT,
+                        SmartLightProtocol.wizGetPilot().getBytes(StandardCharsets.UTF_8), 2500);
+                return SmartLightProtocol.parseWizState(resp); }
+            case "Yeelight":
+                return SmartLightProtocol.parseYeelightState(
+                        yeelightTcp(ip, SmartLightProtocol.yeelightGetProp(), true));
+            case "Philips Hue": {
+                HttpRes res = http("GET", "http://" + ip + "/api/" + r.optString("token")
+                        + "/lights/" + r.optString("hueId"), null, null);
+                return SmartLightProtocol.parseHueState(res.body); }
+            case "Nanoleaf": {
+                HttpRes res = http("GET", "http://" + ip + ":" + SmartLightProtocol.NANOLEAF_PORT
+                        + "/api/v1/" + r.optString("token") + "/state", null, null);
+                return SmartLightProtocol.parseNanoleafState(res.body); }
+            case "LIFX": {
+                byte[] resp = udpRequestBytes(ip, SmartLightProtocol.LIFX_PORT,
+                        SmartLightProtocol.lifxGetColor(
+                                SmartLightProtocol.hexToBytes(r.optString("deviceId"))), 2500);
+                return SmartLightProtocol.parseLifxState(resp); }
+            case "Govee": {
+                GoveeProtocol.LightState gs = goveeFetchState(r);
+                SmartLightProtocol.State s = new SmartLightProtocol.State();
+                s.known = gs.known; s.on = gs.on; s.brightness = gs.brightness;
+                s.r = gs.r; s.g = gs.g; s.b = gs.b; s.kelvin = gs.kelvin;
+                return s; }
+            default: return new SmartLightProtocol.State(); // Razer has no state readback
+        }
+    }
+    GoveeProtocol.LightState goveeFetchState(JSONObject r) throws Exception {
+        String ip = r.optString("ip");
+        if (!ip.isEmpty()) {
+            synchronized (goveeLock) {
+                WifiManager.MulticastLock lock = multicastLock();
+                try (DatagramSocket sock = new DatagramSocket(null)) {
+                    sock.setReuseAddress(true);
+                    sock.bind(new InetSocketAddress(GoveeProtocol.LAN_REPLY_PORT));
+                    sock.setSoTimeout(2500);
+                    byte[] q = GoveeProtocol.lanStatus().getBytes(StandardCharsets.UTF_8);
+                    sock.send(new DatagramPacket(q, q.length,
+                            InetAddress.getByName(ip), GoveeProtocol.LAN_CONTROL_PORT));
+                    byte[] buf = new byte[2048];
+                    DatagramPacket pkt = new DatagramPacket(buf, buf.length);
+                    sock.receive(pkt);
+                    return GoveeProtocol.parseStatus(new String(pkt.getData(), 0,
+                            pkt.getLength(), StandardCharsets.UTF_8));
+                } finally { if (lock != null) lock.release(); }
+            }
+        }
+        String key = loadSecret("govee_api_key");
+        if (key.isEmpty()) return new GoveeProtocol.LightState();
+        Map<String, String> h = new HashMap<>(); h.put("Govee-API-Key", key);
+        HttpRes res = http("POST", GoveeProtocol.CLOUD_BASE + "/router/api/v1/device/state",
+                GoveeProtocol.cloudStateRequest(r.optString("sku"), r.optString("deviceId"),
+                        String.valueOf(System.currentTimeMillis())), h);
+        return GoveeProtocol.parseCloudState(res.body);
+    }
+    String udpRequest(String ip, int port, byte[] data, int timeoutMs) throws Exception {
+        byte[] resp = udpRequestBytes(ip, port, data, timeoutMs);
+        return resp == null ? "" : new String(resp, StandardCharsets.UTF_8);
+    }
+    byte[] udpRequestBytes(String ip, int port, byte[] data, int timeoutMs) throws Exception {
+        try (DatagramSocket sock = new DatagramSocket()) {
+            sock.setSoTimeout(timeoutMs);
+            sock.send(new DatagramPacket(data, data.length, InetAddress.getByName(ip), port));
+            byte[] buf = new byte[4096];
+            DatagramPacket pkt = new DatagramPacket(buf, buf.length);
+            sock.receive(pkt);
+            byte[] out = new byte[pkt.getLength()];
+            System.arraycopy(pkt.getData(), 0, out, 0, pkt.getLength());
+            return out;
+        }
+    }
+
+
+    // ---------- discovery (blocking; call from bg) ----------
+    List<JSONObject> discoverGovee() throws Exception {
+        Map<String, JSONObject> found = new LinkedHashMap<>();
+        synchronized (goveeLock) {
+            WifiManager.MulticastLock lock = multicastLock();
+            try (DatagramSocket sock = new DatagramSocket(null)) {
+                sock.setReuseAddress(true); sock.setBroadcast(true);
+                sock.bind(new InetSocketAddress(GoveeProtocol.LAN_REPLY_PORT));
+                byte[] q = GoveeProtocol.lanScan().getBytes(StandardCharsets.UTF_8);
+                long deadline = System.currentTimeMillis() + 3500;
+                int sends = 0;
+                while (System.currentTimeMillis() < deadline) {
+                    if (sends < 3) {
+                        sock.send(new DatagramPacket(q, q.length,
+                                InetAddress.getByName(GoveeProtocol.LAN_MULTICAST),
+                                GoveeProtocol.LAN_SCAN_PORT));
+                        sock.send(new DatagramPacket(q, q.length,
+                                InetAddress.getByName("255.255.255.255"),
+                                GoveeProtocol.LAN_SCAN_PORT));
+                        sends++;
+                    }
+                    sock.setSoTimeout(700);
+                    try {
+                        byte[] buf = new byte[2048];
+                        DatagramPacket pkt = new DatagramPacket(buf, buf.length);
+                        sock.receive(pkt);
+                        GoveeProtocol.LanDevice d = GoveeProtocol.parseScan(
+                                new String(pkt.getData(), 0, pkt.getLength(), StandardCharsets.UTF_8),
+                                pkt.getAddress().getHostAddress());
+                        if (d != null) found.put(d.ip, newLight("Govee",
+                                "Govee " + (d.sku.isEmpty() ? "light" : d.sku), d.ip, d.sku, d.deviceId));
+                    } catch (java.net.SocketTimeoutException ignored) {}
+                }
+            } finally { if (lock != null) lock.release(); }
+        }
+        return new ArrayList<>(found.values());
+    }
+    List<JSONObject> discoverBroadcast(String brand) throws Exception {
+        Map<String, JSONObject> found = new LinkedHashMap<>();
+        WifiManager.MulticastLock lock = multicastLock();
+        try (DatagramSocket sock = new DatagramSocket()) {
+            sock.setBroadcast(true);
+            byte[] q; int port; String dest = "255.255.255.255";
+            switch (brand) {
+                case "WiZ": q = SmartLightProtocol.wizGetPilot().getBytes(StandardCharsets.UTF_8);
+                    port = SmartLightProtocol.WIZ_PORT; break;
+                case "LIFX": q = SmartLightProtocol.lifxGetService();
+                    port = SmartLightProtocol.LIFX_PORT; break;
+                default: q = SmartLightProtocol.yeelightDiscovery().getBytes(StandardCharsets.UTF_8);
+                    port = 1982; dest = "239.255.255.250"; break;
+            }
+            long deadline = System.currentTimeMillis() + 3500;
+            int sends = 0;
+            while (System.currentTimeMillis() < deadline) {
+                if (sends < 3) {
+                    sock.send(new DatagramPacket(q, q.length, InetAddress.getByName(dest), port));
+                    if (!dest.equals("255.255.255.255"))
+                        sock.send(new DatagramPacket(q, q.length,
+                                InetAddress.getByName("255.255.255.255"), port));
+                    sends++;
+                }
+                sock.setSoTimeout(700);
+                try {
+                    byte[] buf = new byte[4096];
+                    DatagramPacket pkt = new DatagramPacket(buf, buf.length);
+                    sock.receive(pkt);
+                    String ip = pkt.getAddress().getHostAddress();
+                    byte[] data = new byte[pkt.getLength()];
+                    System.arraycopy(pkt.getData(), 0, data, 0, pkt.getLength());
+                    String text = new String(data, StandardCharsets.UTF_8);
+                    if (brand.equals("WiZ") && text.contains("getPilot")) {
+                        JSONObject o = newLight("WiZ", "WiZ light", ip, "",
+                                SmartLightProtocol.wizMac(text));
+                        found.put(ip, o);
+                    } else if (brand.equals("LIFX") && SmartLightProtocol.lifxType(data) == 3) {
+                        String serial = SmartLightProtocol.bytesToHex(SmartLightProtocol.lifxTarget(data));
+                        found.put(ip, newLight("LIFX", "LIFX light", ip, "", serial));
+                    } else if (brand.equals("Yeelight")) {
+                        String[] d = SmartLightProtocol.parseYeelightDiscovery(text);
+                        if (d != null) found.put(d[0], newLight("Yeelight",
+                                d[3].isEmpty() ? "Yeelight " + d[1] : d[3], d[0], d[1], d[2]));
+                    }
+                } catch (java.net.SocketTimeoutException ignored) {}
+            }
+        } finally { if (lock != null) lock.release(); }
+        // LIFX: fetch labels for nicer names.
+        if (brand.equals("LIFX")) for (JSONObject o : found.values()) {
+            try {
+                byte[] resp = udpRequestBytes(o.optString("ip"), SmartLightProtocol.LIFX_PORT,
+                        SmartLightProtocol.lifxGetColor(
+                                SmartLightProtocol.hexToBytes(o.optString("deviceId"))), 1500);
+                String label = SmartLightProtocol.lifxLabel(resp);
+                if (!label.isEmpty()) o.put("name", label);
+            } catch (Exception ignored) {}
+        }
+        return new ArrayList<>(found.values());
+    }
+
+    // ---------- Add smart light: brand picker ----------
+    void showSmartBrandPicker() {
+        backAction = this::showTypes;
+        LinearLayout l = root();
+        l.addView(header("Smart light", this::showTypes));
+        l.addView(text("Which brand? Lights live on the home screen next to your IR remotes.",
+                15, SUB, false), lp(-1, -2, 4));
+        String[][] rows = {
+            {"Govee", "Wi-Fi LAN (enable LAN Control) or cloud API key"},
+            {"Philips Hue", "Hue Bridge on your Wi-Fi, link-button pairing"},
+            {"WiZ", "Local Wi-Fi, no account needed"},
+            {"LIFX", "Local Wi-Fi, no account needed"},
+            {"Yeelight", "Local Wi-Fi (enable LAN Control)"},
+            {"Nanoleaf", "Panels/shapes, hold-power pairing"},
+            {"Razer Chroma", "Via your PC running Razer Synapse"},
+        };
+        for (String[] row : rows) {
+            LinearLayout card = row(); card.setGravity(Gravity.CENTER_VERTICAL);
+            card.setBackground(round(CARD, 22)); card.setPadding(dp(18), dp(16), dp(18), dp(16));
+            IconView icon = new IconView(this, "light", accentInk(), TINT, 16, null);
+            icon.setLayoutParams(new LinearLayout.LayoutParams(dp(54), dp(54)));
+            card.addView(icon);
+            LinearLayout mid = new LinearLayout(this); mid.setOrientation(LinearLayout.VERTICAL);
+            mid.setPadding(dp(14), 0, 0, 0);
+            mid.addView(text(row[0], 18, INK, true));
+            mid.addView(text(row[1], 14, SUB, false));
+            mid.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+            card.addView(mid);
+            final String brand = row[0];
+            card.setOnClickListener(v -> {
+                if (brand.equals("Govee")) showGoveeSetup();
+                else if (brand.equals("Philips Hue")) showHueSetup();
+                else if (brand.equals("Nanoleaf")) showNanoleafSetup();
+                else if (brand.equals("Razer Chroma")) showRazerSetup();
+                else showGenericLanSetup(brand);
+            });
+            l.addView(card, lp(-1, -2, 12));
+        }
+        setContentView(scroll(l));
+    }
+    LinearLayout setupCard(LinearLayout l, String title, String body) {
+        LinearLayout card = new LinearLayout(this); card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(round(CARD, 24)); card.setPadding(dp(20), dp(18), dp(20), dp(18));
+        card.addView(text(title, 17, INK, true));
+        if (body != null) {
+            TextView t = text(body, 15, SUB, false); t.setLineSpacing(dp(3), 1f);
+            card.addView(t, lp(-1, -2, 8));
+        }
+        l.addView(card, lp(-1, -2, 16));
+        return card;
+    }
+    EditText setupInput(String hint, boolean password) {
+        EditText et = new EditText(this); styleInput(et);
+        et.setHint(hint); et.setTextSize(16); et.setSingleLine(true);
+        et.setBackground(round(CHIP, 14)); et.setPadding(dp(16), dp(13), dp(16), dp(13));
+        if (password) et.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        return et;
+    }
+    void foundList(LinearLayout container, List<JSONObject> found, String emptyMsg) {
+        container.removeAllViews();
+        if (found.isEmpty()) {
+            container.addView(text(emptyMsg, 15, SUB, false), lp(-1, -2, 10));
+            return;
+        }
+        for (JSONObject cand : found) {
+            LinearLayout card = row(); card.setGravity(Gravity.CENTER_VERTICAL);
+            card.setBackground(round(CHIP, 18)); card.setPadding(dp(16), dp(12), dp(12), dp(12));
+            LinearLayout mid = new LinearLayout(this); mid.setOrientation(LinearLayout.VERTICAL);
+            mid.addView(text(cand.optString("name"), 16, INK, true));
+            mid.addView(text(cand.optString("brand")
+                    + (cand.optString("sku").isEmpty() ? "" : "  •  " + cand.optString("sku"))
+                    + (cand.optString("ip").isEmpty() ? "  •  Cloud" : "  •  " + cand.optString("ip")),
+                    13, SUB, false));
+            mid.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+            card.addView(mid);
+            Button add = btn("Add", BLUE, onAccent(), 99);
+            add.setLayoutParams(new LinearLayout.LayoutParams(dp(84), dp(46)));
+            add.setOnClickListener(v -> {
+                JSONObject savedLight = addLight(cand);
+                toast("Added " + savedLight.optString("name"));
+                showLight(lights.indexOf(savedLight));
+            });
+            card.addView(add);
+            container.addView(card, lp(-1, -2, 10));
+        }
+    }
+
+    void showGoveeSetup() {
+        backAction = this::showSmartBrandPicker;
+        LinearLayout l = root();
+        l.addView(header("Govee lights", this::showSmartBrandPicker));
+        LinearLayout step1 = setupCard(l, "1. Turn on LAN Control (once per light)",
+                "In the Govee Home app: open the light → settings (gear) → LAN Control → ON. "
+                + "Not every model supports it; if the option is missing, use the cloud API key below instead. "
+                + "Phone and lights must be on the same Wi-Fi.");
+        Button scan = btn("2. Scan my Wi-Fi for Govee lights", BLUE, onAccent(), 99);
+        step1.addView(scan, lp(-1, dp(54), 14));
+        LinearLayout results = new LinearLayout(this); results.setOrientation(LinearLayout.VERTICAL);
+        step1.addView(results);
+        scan.setOnClickListener(v -> {
+            scan.setEnabled(false); scan.setText("Scanning…");
+            bg(() -> {
+                List<JSONObject> found; String err = null;
+                try { found = discoverGovee(); }
+                catch (Exception e) { found = new ArrayList<>(); err = e.getMessage(); }
+                final List<JSONObject> f = found; final String fe = err;
+                onUi(() -> {
+                    scan.setEnabled(true); scan.setText("Scan again");
+                    foundList(results, f, fe != null ? "Scan failed: " + fe
+                            : "No Govee lights answered. Check LAN Control is ON for each light, "
+                            + "same Wi-Fi (not guest network), then scan again — or add by IP below.");
+                });
+            });
+        });
+        LinearLayout manual = setupCard(l, "Add by IP address",
+                "If scanning can't see a light, type its IP (Govee Home → light → settings shows it, "
+                + "or check your router).");
+        EditText ipIn = setupInput("192.168.1.50", false);
+        ipIn.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        manual.addView(ipIn, lp(-1, -2, 12));
+        Button addIp = btn("Add this IP", CHIP, INK, 99);
+        manual.addView(addIp, lp(-1, dp(50), 10));
+        addIp.setOnClickListener(v -> {
+            String ip = ipIn.getText().toString().trim();
+            if (!GoveeProtocol.isIpv4(ip)) { toast("Enter a valid IP like 192.168.1.50"); return; }
+            JSONObject o = addLight(newLight("Govee", "Govee light", ip, "", ""));
+            toast("Added — tap power to test"); showLight(lights.indexOf(o));
+        });
+        LinearLayout cloud = setupCard(l, "Cloud control (optional API key)",
+                "Works from anywhere and for models without LAN Control. In Govee Home: "
+                + "profile → Settings → Apply for API key; Govee emails the key. Paste it here — "
+                + "it's stored encrypted on this phone only and sent only to Govee. "
+                + "Note: generating a new key invalidates the old one.");
+        EditText keyIn = setupInput("Govee API key", true);
+        if (!loadSecret("govee_api_key").isEmpty()) keyIn.setHint("API key saved — paste to replace");
+        cloud.addView(keyIn, lp(-1, -2, 12));
+        Button fetch = btn("Save key & fetch my Govee devices", BLUE, onAccent(), 99);
+        cloud.addView(fetch, lp(-1, dp(54), 10));
+        LinearLayout cloudResults = new LinearLayout(this);
+        cloudResults.setOrientation(LinearLayout.VERTICAL);
+        cloud.addView(cloudResults);
+        fetch.setOnClickListener(v -> {
+            String key = keyIn.getText().toString().trim();
+            if (!key.isEmpty()) storeSecret("govee_api_key", key);
+            if (loadSecret("govee_api_key").isEmpty()) { toast("Paste your API key first"); return; }
+            fetch.setEnabled(false); fetch.setText("Fetching…");
+            bg(() -> {
+                List<JSONObject> found = new ArrayList<>(); String err = null;
+                try {
+                    Map<String, String> h = new HashMap<>();
+                    h.put("Govee-API-Key", loadSecret("govee_api_key"));
+                    HttpRes res = http("GET", GoveeProtocol.CLOUD_BASE
+                            + "/router/api/v1/user/devices", null, h);
+                    if (res.code >= 400) throw new Exception("Govee said " + res.code
+                            + " — check the key");
+                    for (GoveeProtocol.CloudDevice d : GoveeProtocol.parseCloudDevices(res.body)) {
+                        JSONObject cand = newLight("Govee",
+                                d.name.isEmpty() ? "Govee " + d.sku : d.name, "", d.sku, d.deviceId);
+                        cand.put("cloudSku", d.sku);
+                        cand.put("cloudDeviceId", d.deviceId);
+                        cand.put("cloudSegCount", d.segmentCount);
+                        cand.put("cloudGradient", d.gradient);
+                        if (d.segmentCount > 0) cand.put("segCount", d.segmentCount);
+                        found.add(cand);
+                    }
+                } catch (Exception e) { err = e.getMessage(); }
+                final String fe = err;
+                onUi(() -> {
+                    fetch.setEnabled(true); fetch.setText("Fetch my Govee devices again");
+                    foundList(cloudResults, found, fe != null ? "Fetch failed: " + fe
+                            : "No devices on that Govee account.");
+                });
+            });
+        });
+        setContentView(scroll(l));
+    }
+
+    void showGenericLanSetup(String brand) {
+        backAction = this::showSmartBrandPicker;
+        LinearLayout l = root();
+        l.addView(header(brand + " lights", this::showSmartBrandPicker));
+        String prep = brand.equals("Yeelight")
+                ? "In the Yeelight (or Mi Home) app: open the light → settings → LAN Control → ON. "
+                + "Without it the light won't answer. Phone and lights on the same Wi-Fi."
+                : "No account or setup needed — " + brand + " lights answer on your Wi-Fi. "
+                + "Phone and lights must be on the same network (not a guest network).";
+        LinearLayout card = setupCard(l, "Scan my Wi-Fi", prep);
+        Button scan = btn("Scan for " + brand + " lights", BLUE, onAccent(), 99);
+        card.addView(scan, lp(-1, dp(54), 14));
+        LinearLayout results = new LinearLayout(this); results.setOrientation(LinearLayout.VERTICAL);
+        card.addView(results);
+        scan.setOnClickListener(v -> {
+            scan.setEnabled(false); scan.setText("Scanning…");
+            bg(() -> {
+                List<JSONObject> found; String err = null;
+                try { found = discoverBroadcast(brand); }
+                catch (Exception e) { found = new ArrayList<>(); err = e.getMessage(); }
+                final List<JSONObject> f = found; final String fe = err;
+                onUi(() -> {
+                    scan.setEnabled(true); scan.setText("Scan again");
+                    foundList(results, f, fe != null ? "Scan failed: " + fe
+                            : "No " + brand + " lights answered. Same Wi-Fi? "
+                            + (brand.equals("Yeelight") ? "LAN Control ON? " : "")
+                            + "Try again or add by IP below.");
+                });
+            });
+        });
+        LinearLayout manual = setupCard(l, "Add by IP address",
+                "Type the light's IP from your router or the " + brand + " app.");
+        EditText ipIn = setupInput("192.168.1.50", false);
+        ipIn.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        manual.addView(ipIn, lp(-1, -2, 12));
+        Button addIp = btn("Add this IP", CHIP, INK, 99);
+        manual.addView(addIp, lp(-1, dp(50), 10));
+        addIp.setOnClickListener(v -> {
+            String ip = ipIn.getText().toString().trim();
+            if (!GoveeProtocol.isIpv4(ip)) { toast("Enter a valid IP like 192.168.1.50"); return; }
+            JSONObject o = addLight(newLight(brand, brand + " light", ip, "", ""));
+            toast("Added — tap power to test"); showLight(lights.indexOf(o));
+        });
+        setContentView(scroll(l));
+    }
+
+
+    void showHueSetup() {
+        backAction = this::showSmartBrandPicker;
+        LinearLayout l = root();
+        l.addView(header("Philips Hue", this::showSmartBrandPicker));
+        LinearLayout card = setupCard(l, "Pair with your Hue Bridge",
+                "1. Tap Find my Bridge (or type its IP).\n"
+                + "2. Press the round link button on top of the Bridge.\n"
+                + "3. Within 30 seconds tap Pair — your lights will list below.");
+        EditText ipIn = setupInput("Bridge IP, e.g. 192.168.1.20", false);
+        ipIn.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        String savedIp = prefs.getString("hue_bridge_ip", "");
+        if (!savedIp.isEmpty()) ipIn.setText(savedIp);
+        card.addView(ipIn, lp(-1, -2, 12));
+        Button find = btn("Find my Bridge", CHIP, INK, 99);
+        card.addView(find, lp(-1, dp(50), 10));
+        Button pair = btn("I pressed the link button — Pair", BLUE, onAccent(), 99);
+        card.addView(pair, lp(-1, dp(54), 10));
+        LinearLayout results = new LinearLayout(this); results.setOrientation(LinearLayout.VERTICAL);
+        card.addView(results);
+        find.setOnClickListener(v -> {
+            find.setEnabled(false); find.setText("Searching…");
+            bg(() -> {
+                String ip = "";
+                try {
+                    HttpRes res = http("GET", "https://discovery.meethue.com/", null, null);
+                    ip = SmartLightProtocol.str(res.body, "internalipaddress");
+                } catch (Exception ignored) {}
+                final String fip = ip;
+                onUi(() -> {
+                    find.setEnabled(true); find.setText("Find my Bridge");
+                    if (fip.isEmpty()) toast("Bridge not found online — type its IP (Hue app → Settings → Bridge)");
+                    else { ipIn.setText(fip); toast("Bridge found at " + fip); }
+                });
+            });
+        });
+        pair.setOnClickListener(v -> {
+            String ip = ipIn.getText().toString().trim();
+            if (!GoveeProtocol.isIpv4(ip)) { toast("Enter the Bridge IP first"); return; }
+            pair.setEnabled(false); pair.setText("Pairing…");
+            bg(() -> {
+                String err = null; List<JSONObject> found = new ArrayList<>();
+                try {
+                    String user = prefs.getString("hue_user_" + ip, "");
+                    if (user.isEmpty()) {
+                        HttpRes res = http("POST", "http://" + ip + "/api",
+                                SmartLightProtocol.huePairBody(), null);
+                        user = SmartLightProtocol.parseHueUsername(res.body);
+                        if (user.isEmpty()) throw new Exception(
+                                SmartLightProtocol.hueLinkButtonNeeded(res.body)
+                                ? "link button not pressed — press it, then tap Pair within 30s"
+                                : "Bridge refused pairing (" + res.code + ")");
+                        prefs.edit().putString("hue_user_" + ip, user)
+                                .putString("hue_bridge_ip", ip).apply();
+                    }
+                    HttpRes res = http("GET", "http://" + ip + "/api/" + user + "/lights", null, null);
+                    JSONObject all = new JSONObject(res.body);
+                    Iterator<String> it = all.keys();
+                    while (it.hasNext()) {
+                        String id = it.next();
+                        JSONObject light = all.getJSONObject(id);
+                        JSONObject o = newLight("Philips Hue",
+                                light.optString("name", "Hue light " + id), ip,
+                                light.optString("modelid"), "hue-" + ip + "-" + id);
+                        o.put("token", user); o.put("hueId", id);
+                        found.add(o);
+                    }
+                    Collections.sort(found, (a, b) -> a.optString("name").compareTo(b.optString("name")));
+                } catch (Exception e) { err = e.getMessage(); }
+                final String fe = err;
+                onUi(() -> {
+                    pair.setEnabled(true); pair.setText("Pair / refresh lights");
+                    foundList(results, found, fe != null ? "Pairing failed: " + fe
+                            : "Paired, but no lights on this Bridge yet.");
+                });
+            });
+        });
+        setContentView(scroll(l));
+    }
+
+    void showNanoleafSetup() {
+        backAction = this::showSmartBrandPicker;
+        LinearLayout l = root();
+        l.addView(header("Nanoleaf", this::showSmartBrandPicker));
+        LinearLayout card = setupCard(l, "Pair your Nanoleaf",
+                "Works with Wi-Fi Nanoleaf panels/shapes/lines/bulbs (not Thread-only Essentials).\n"
+                + "1. Type the controller's IP (Nanoleaf app → device settings, or your router).\n"
+                + "2. Hold the controller's power button 5–7 seconds until the LED flashes.\n"
+                + "3. Within 30 seconds tap Pair.");
+        EditText ipIn = setupInput("Controller IP, e.g. 192.168.1.60", false);
+        ipIn.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        card.addView(ipIn, lp(-1, -2, 12));
+        Button pair = btn("LED is flashing — Pair", BLUE, onAccent(), 99);
+        card.addView(pair, lp(-1, dp(54), 10));
+        pair.setOnClickListener(v -> {
+            String ip = ipIn.getText().toString().trim();
+            if (!GoveeProtocol.isIpv4(ip)) { toast("Enter the controller IP first"); return; }
+            pair.setEnabled(false); pair.setText("Pairing…");
+            bg(() -> {
+                String err = null; JSONObject cand = null;
+                try {
+                    HttpRes res = http("POST", "http://" + ip + ":"
+                            + SmartLightProtocol.NANOLEAF_PORT + "/api/v1/new", "", null);
+                    String token = SmartLightProtocol.parseNanoleafToken(res.body);
+                    if (token.isEmpty()) throw new Exception(res.code == 403
+                            ? "pairing window not open — hold power 5–7s until LED flashes, then tap Pair"
+                            : "Nanoleaf refused (" + res.code + ")");
+                    cand = newLight("Nanoleaf", "Nanoleaf", ip, "", "nanoleaf-" + ip);
+                    cand.put("token", token);
+                    // Friendly name from device info.
+                    try {
+                        HttpRes info = http("GET", "http://" + ip + ":"
+                                + SmartLightProtocol.NANOLEAF_PORT + "/api/v1/" + token, null, null);
+                        String name = SmartLightProtocol.str(info.body, "name");
+                        if (!name.isEmpty()) cand.put("name", name);
+                    } catch (Exception ignored) {}
+                } catch (Exception e) { err = e.getMessage(); }
+                final String fe = err; final JSONObject fc = cand;
+                onUi(() -> {
+                    pair.setEnabled(true); pair.setText("LED is flashing — Pair");
+                    if (fe != null) toast("Pairing failed: " + fe);
+                    else {
+                        JSONObject o = addLight(fc);
+                        toast("Paired " + o.optString("name"));
+                        showLight(lights.indexOf(o));
+                    }
+                });
+            });
+        });
+        setContentView(scroll(l));
+    }
+
+    void showRazerSetup() {
+        backAction = this::showSmartBrandPicker;
+        LinearLayout l = root();
+        l.addView(header("Razer Chroma", this::showSmartBrandPicker));
+        LinearLayout card = setupCard(l, "Razer lights go through your PC",
+                "Razer doesn't offer a phone or cloud API for its lights (Aether lamps, "
+                + "Chroma keyboards/mice/strips). The only door is the Chroma SDK REST server "
+                + "that Razer Synapse runs on your Windows PC.\n\n"
+                + "So Couch Commander talks to your PC on your Wi-Fi, and Synapse lights the gear. "
+                + "The PC must be on, Synapse running, and your Razer gear connected to it "
+                + "(Aether lamps added in Synapse via Chroma Connect).\n\n"
+                + "Heads-up: Razer's server normally only listens on the PC itself. If connecting "
+                + "fails, allow port 54235 through Windows Firewall; some setups also need a "
+                + "portproxy rule forwarding 54235 to localhost. Without that, no phone app can reach it — "
+                + "that's a Razer limitation, not a Couch Commander one.");
+        EditText ipIn = setupInput("PC IP, e.g. 192.168.1.30", false);
+        ipIn.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        card.addView(ipIn, lp(-1, -2, 12));
+        Button connect = btn("Connect to my PC's Chroma SDK", BLUE, onAccent(), 99);
+        card.addView(connect, lp(-1, dp(54), 10));
+        connect.setOnClickListener(v -> {
+            String ip = ipIn.getText().toString().trim();
+            if (!GoveeProtocol.isIpv4(ip)) { toast("Enter your PC's IP first"); return; }
+            connect.setEnabled(false); connect.setText("Connecting…");
+            bg(() -> {
+                String err = null;
+                try {
+                    HttpRes res = http("POST", "http://" + ip + ":"
+                            + SmartLightProtocol.RAZER_PORT + "/razer/chromasdk",
+                            SmartLightProtocol.razerRegisterBody(), null);
+                    String uri = SmartLightProtocol.parseRazerSessionUri(res.body, ip);
+                    if (uri.isEmpty()) throw new Exception("no Chroma session — Synapse running?");
+                    prefs.edit().putString("razer_uri_" + ip, uri).apply();
+                } catch (Exception e) {
+                    err = "Couldn't reach Chroma SDK at " + ip + ":54235. PC on? Synapse running? "
+                            + "Firewall/portproxy may be needed (see above).";
+                }
+                final String fe = err;
+                onUi(() -> {
+                    connect.setEnabled(true); connect.setText("Connect to my PC's Chroma SDK");
+                    if (fe != null) toast(fe);
+                    else {
+                        JSONObject o = addLight(newLight("Razer Chroma",
+                                "Razer Chroma (PC)", ip, "", "razer-" + ip));
+                        toast("Connected — pick a color");
+                        showLight(lights.indexOf(o));
+                    }
+                });
+            });
+        });
+        setContentView(scroll(l));
+    }
+
+
+    // ---------- segmented / multi-section color ----------
+    // Saved fields: segCount, segColors (JSONArray packed RGB), segPanelIds
+    // (Nanoleaf), hueV2Id + hueGradientPoints, cloudSegCount/cloudGradient.
+    int defaultSegCount(JSONObject r) {
+        int stored = r.optInt("segCount", 0);
+        if (stored > 0) return stored;
+        switch (r.optString("brand")) {
+            case "Govee": {
+                int known = GoveeProtocol.knownLanSegments(r.optString("sku"));
+                if (known > 0) return known;
+                int cloud = r.optInt("cloudSegCount", 0);
+                return cloud > 0 ? cloud : 15;
+            }
+            case "LIFX": return 16; // refined by zone query
+            case "Nanoleaf": {
+                JSONArray ids = r.optJSONArray("segPanelIds");
+                return ids != null && ids.length() > 0 ? ids.length() : 9;
+            }
+            case "Philips Hue": {
+                int pts = r.optInt("hueGradientPoints", 0);
+                return pts >= 2 ? pts : 5;
+            }
+            case "WiZ": return 2;
+            case "Razer Chroma": return 5;
+            default: return 0;
+        }
+    }
+    int[] loadSegColors(JSONObject r, int count) {
+        int[] colors = new int[count];
+        JSONArray arr = r.optJSONArray("segColors");
+        int base = (r.optInt("r", 255) << 16) | (r.optInt("g", 180) << 8) | r.optInt("b", 90);
+        for (int i = 0; i < count; i++)
+            colors[i] = arr != null && i < arr.length() ? arr.optInt(i, base) & 0xFFFFFF : base;
+        return colors;
+    }
+    void persistSegColors(JSONObject r, int count, int[] colors) {
+        try {
+            r.put("segCount", count);
+            JSONArray arr = new JSONArray();
+            for (int c : colors) arr.put(c & 0xFFFFFF);
+            r.put("segColors", arr);
+            r.put("on", true);
+        } catch (Exception ignored) {}
+        persistLights();
+    }
+    void persistSegCount(JSONObject r, int count, int[] colors) {
+        try {
+            r.put("segCount", count);
+            JSONArray arr = new JSONArray();
+            for (int c : colors) arr.put(c & 0xFFFFFF);
+            r.put("segColors", arr);
+        } catch (Exception ignored) {}
+        persistLights();
+    }
+    String segmentNote(JSONObject r, int count) {
+        String brand = r.optString("brand"), sku = r.optString("sku");
+        switch (brand) {
+            case "Govee":
+                if (!r.optString("ip").isEmpty() && GoveeProtocol.knownLanSegments(sku) > 0)
+                    return sku + " over Wi-Fi: " + count
+                            + " sections, sent locally (no cloud key needed). "
+                            + "Tap a section, then pick its color.";
+                if (!r.optString("ip").isEmpty())
+                    return "Sending " + count + " sections over Wi-Fi (LAN). "
+                            + "If this model ignores them, "
+                            + "add a Govee cloud API key in Add device → Smart light → Govee "
+                            + "and sections will go through the cloud instead.";
+                return count + " sections go through Govee cloud (segmentedColorRgb). "
+                        + "Cloud rate limits apply, so changes take a moment.";
+            case "LIFX": return count + " multizone strip/beam zones. Bulbs have one zone — "
+                    + "the count updates from the light when it answers.";
+            case "Nanoleaf": return count + " sections, one per panel, in layout order. "
+                    + "Panel list loads from the controller.";
+            case "Philips Hue": return count + " gradient points. Gradient lights only "
+                    + "(Play Gradient strip, Signe…). "
+                    + "Points are checked on your Bridge; regular bulbs have no sections.";
+            case "WiZ": return count + " sections. Dual-zone models only "
+                    + "(center + ring, e.g. HALO dual-zone). "
+                    + "Regular WiZ bulbs/strips are single-zone and will ignore section picks.";
+            case "Razer Chroma": return count + " ChromaLink zones via Synapse on your PC "
+                    + "(Aether lamps added through Chroma Connect map to these zones).";
+            default: return "";
+        }
+    }
+    void addSegmentSection(LinearLayout l, int idx, TextView status) {
+        JSONObject r = lights.get(idx);
+        String brand = r.optString("brand");
+        if (brand.equals("Yeelight")) {
+            setupCard(l, "Sections",
+                    "Yeelight lights are single-zone — no per-section colors. "
+                    + "Use the color wheel above for the whole light.");
+            return;
+        }
+        final int[] count = {defaultSegCount(r)};
+        LinearLayout card = setupCard(l, "Sections", segmentNote(r, count[0]));
+        final TextView noteView = (TextView) card.getChildAt(1);
+        final int[][] colors = {loadSegColors(r, count[0])};
+        final int[] selected = {0};
+        LinearLayout bar = new LinearLayout(this); bar.setOrientation(LinearLayout.VERTICAL);
+        card.addView(bar, lp(-1, -2, 14));
+        TextView selLabel = text("", 14, SUB, false);
+        card.addView(selLabel, lp(-1, -2, 8));
+        final ColorWheelView segWheel = new ColorWheelView(this);
+        segWheel.setContentDescription("Section color wheel");
+        LinearLayout.LayoutParams wp = new LinearLayout.LayoutParams(dp(224), dp(224));
+        wp.gravity = Gravity.CENTER_HORIZONTAL; wp.topMargin = dp(8);
+        card.addView(segWheel, wp);
+        LinearLayout presetRow = row(); presetRow.setGravity(Gravity.CENTER);
+        int[][] presets = {{255,60,60},{255,140,0},{255,210,60},{60,220,90},
+                {40,160,255},{140,80,255},{255,80,180},{255,255,255}};
+        card.addView(presetRow, lp(-1, -2, 12));
+        LinearLayout gradRow = row(); gradRow.setGravity(Gravity.CENTER);
+        card.addView(gradRow, lp(-1, -2, 12));
+        LinearLayout countRow = row(); countRow.setGravity(Gravity.CENTER_VERTICAL);
+        card.addView(countRow, lp(-1, -2, 12));
+
+        final Runnable[] rebuild = new Runnable[1];
+        final Runnable[] rebuildBody = new Runnable[1];
+        Compat.StrCallback applySegments = what -> {
+            themeAnimToken++; themeAnimName = "";
+            final int[] snapshot = colors[0].clone();
+            final int n = count[0];
+            segmentSend(r, snapshot, err -> {
+                if (err == null) {
+                    persistSegColors(r, n, snapshot);
+                    status.setText(lightSubtitle(r));
+                    toast(what);
+                } else toast("Sections failed: " + err);
+            });
+        };
+        rebuildBody[0] = () -> {
+            if (selected[0] >= count[0]) selected[0] = count[0] - 1;
+            if (colors[0].length != count[0]) {
+                int[] next = loadSegColors(r, count[0]);
+                System.arraycopy(colors[0], 0, next, 0, Math.min(colors[0].length, count[0]));
+                colors[0] = next;
+            }
+            noteView.setText(segmentNote(r, count[0]));
+            bar.removeAllViews();
+            // Uniform grid: at most five equal tiles per row. Pad a short
+            // final row with invisible spacers so its tiles never stretch
+            // wider than the rows above (e.g. 15 sections = 3 rows of 5).
+            int perRow = Math.min(5, count[0]);
+            for (int start = 0; start < count[0]; start += perRow) {
+                LinearLayout rowL = row();
+                for (int col = 0; col < perRow; col++) {
+                    int i = start + col;
+                    LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(0, dp(52), 1);
+                    if (col > 0) bp.leftMargin = dp(8);
+                    if (i >= count[0]) {
+                        View spacer = new View(this);
+                        spacer.setVisibility(View.INVISIBLE);
+                        spacer.setLayoutParams(bp);
+                        rowL.addView(spacer);
+                        continue;
+                    }
+                    final int seg = i;
+                    int c = colors[0][i];
+                    int tileColor = Color.rgb((c >> 16) & 255, (c >> 8) & 255, c & 255);
+                    Button b = btn("", tileColor, Color.WHITE, 14);
+                    if (seg == selected[0]) {
+                        GradientDrawable g = round(tileColor, 14);
+                        g.setStroke(dp(3), INK);
+                        b.setBackground(g);
+                    }
+                    b.setContentDescription("Section " + (i + 1) + " of " + count[0]
+                            + (seg == selected[0] ? ", selected" : ""));
+                    b.setLayoutParams(bp);
+                    b.setOnClickListener(v -> { selected[0] = seg; rebuild[0].run(); });
+                    rowL.addView(b);
+                }
+                bar.addView(rowL, lp(-1, -2, start == 0 ? 0 : 8));
+            }
+            String segName = brand.equals("WiZ")
+                    ? (selected[0] == 0 ? "Center" : "Ring")
+                    : brand.equals("Nanoleaf") ? "Panel " + (selected[0] + 1)
+                    : "Section " + (selected[0] + 1) + " of " + count[0];
+            selLabel.setText(segName + " selected — wheel/presets apply to it");
+            int sc = colors[0][selected[0]];
+            segWheel.setColor(Color.rgb((sc >> 16) & 255, (sc >> 8) & 255, sc & 255));
+            segWheel.setBrightness(1f);
+            // count adjust (manual models only)
+            countRow.removeAllViews();
+            boolean adjustable = brand.equals("Govee") || brand.equals("LIFX");
+            if (adjustable) {
+                countRow.addView(text("Sections: " + count[0], 15, INK, false));
+                Button minus = btn("-", CHIP, INK, 99);
+                Button plus = btn("+", CHIP, INK, 99);
+                LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(dp(52), dp(44));
+                mp.leftMargin = dp(14); minus.setLayoutParams(mp);
+                LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(dp(52), dp(44));
+                pp.leftMargin = dp(8); plus.setLayoutParams(pp);
+                minus.setOnClickListener(v -> {
+                    if (count[0] > 2) {
+                        count[0]--; rebuild[0].run();
+                        persistSegCount(r, count[0], colors[0]);
+                    } });
+                plus.setOnClickListener(v -> {
+                    if (count[0] < 60) {
+                        count[0]++; rebuild[0].run();
+                        persistSegCount(r, count[0], colors[0]);
+                    } });
+                countRow.addView(minus); countRow.addView(plus);
+                Button all = btn("Apply selected to all", CHIP, INK, 99);
+                LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(0, dp(44), 1);
+                ap.leftMargin = dp(12); all.setLayoutParams(ap);
+                all.setOnClickListener(v -> {
+                    Arrays.fill(colors[0], colors[0][selected[0]]);
+                    rebuild[0].run(); applySegments.accept("All sections set");
+                });
+                countRow.addView(all);
+            } else {
+                Button all = btn("Apply selected to all sections", CHIP, INK, 99);
+                all.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(44)));
+                all.setOnClickListener(v -> {
+                    Arrays.fill(colors[0], colors[0][selected[0]]);
+                    rebuild[0].run(); applySegments.accept("All sections set");
+                });
+                countRow.addView(all);
+            }
+        };
+        rebuild[0] = () -> keepScrollDuring(rebuildBody[0]);
+        segWheel.setListener(new ColorWheelView.Listener() {
+            public void onPreview(int color) {}
+            public void onCommit(int color) {
+                colors[0][selected[0]] = color & 0xFFFFFF;
+                rebuild[0].run();
+                applySegments.accept("Section " + (selected[0] + 1) + " set");
+            }
+            public void onCancel(int color) {}
+        });
+        for (int[] p : presets) {
+            Button sw = btn("", Color.rgb(p[0], p[1], p[2]), Color.WHITE, 99);
+            LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(dp(40), dp(40));
+            sp.rightMargin = dp(8); sw.setLayoutParams(sp);
+            sw.setContentDescription("Preset section color");
+            sw.setOnClickListener(v -> {
+                colors[0][selected[0]] = (p[0] << 16) | (p[1] << 8) | p[2];
+                rebuild[0].run();
+                applySegments.accept("Section " + (selected[0] + 1) + " set");
+            });
+            presetRow.addView(sw);
+        }
+        for (String name : new String[]{"Rainbow", "Sunset", "Ocean", "Fire"}) {
+            Button g = btn(name, CHIP, INK, 99); g.setTextSize(14); g.setPadding(dp(2), dp(6), dp(2), dp(6));
+            LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(0, dp(44), 1);
+            if (!name.equals("Rainbow")) gp.leftMargin = dp(8);
+            g.setLayoutParams(gp);
+            g.setOnClickListener(v -> {
+                colors[0] = SmartLightProtocol.segmentGradient(name, count[0]);
+                rebuild[0].run();
+                applySegments.accept(name + " across " + count[0] + " sections");
+            });
+            gradRow.addView(g);
+        }
+        segCountRef = count; segColorsRef = colors;
+        segRebuildRef = rebuild[0]; segApplyRef = applySegments;
+        rebuild[0].run();
+        probeSegmentInfo(r, count, colors, rebuild[0], selLabel);
+    }
+    /** Async capability probes: LIFX zones, Nanoleaf panels, Hue gradient, Govee cloud. */
+    void probeSegmentInfo(JSONObject r, int[] count, int[][] colors,
+                          Runnable rebuild, TextView selLabel) {
+        String brand = r.optString("brand");
+        bg(() -> {
+            boolean changed = false;
+            try {
+                switch (brand) {
+                    case "LIFX": {
+                        byte[] target = SmartLightProtocol.hexToBytes(r.optString("deviceId"));
+                        byte[] resp = udpRequestBytes(r.optString("ip"),
+                                SmartLightProtocol.LIFX_PORT,
+                                SmartLightProtocol.lifxExtendedGetColorZones(target), 2500);
+                        int zones = SmartLightProtocol.lifxZoneCount(resp);
+                        if (zones == 0) {
+                            resp = udpRequestBytes(r.optString("ip"),
+                                    SmartLightProtocol.LIFX_PORT,
+                                    SmartLightProtocol.lifxGetColorZones(target, 0, 0), 2500);
+                            zones = SmartLightProtocol.lifxZoneCount(resp);
+                        }
+                        if (zones > 0 && zones != count[0]) { count[0] = zones; changed = true; }
+                        break; }
+                    case "Nanoleaf": {
+                        HttpRes res = http("GET", "http://" + r.optString("ip") + ":"
+                                + SmartLightProtocol.NANOLEAF_PORT + "/api/v1/"
+                                + r.optString("token") + "/layout", null, null);
+                        List<Integer> ids = SmartLightProtocol.nanoleafPanelIds(res.body);
+                        if (!ids.isEmpty()) {
+                            JSONArray arr = new JSONArray();
+                            for (int id : ids) arr.put(id);
+                            r.put("segPanelIds", arr);
+                            if (ids.size() != count[0]) { count[0] = ids.size(); changed = true; }
+                            persistLights();
+                        }
+                        break; }
+                    case "Philips Hue": {
+                        HttpRes res = hueV2("GET", r, "/clip/v2/resource/light", null);
+                        JSONObject root = new JSONObject(res.body);
+                        JSONArray data = root.optJSONArray("data");
+                        if (data != null) for (int i = 0; i < data.length(); i++) {
+                            JSONObject light = data.getJSONObject(i);
+                            String idV1 = light.optString("id_v1");
+                            JSONObject meta = light.optJSONObject("metadata");
+                            boolean match = idV1.equals("/lights/" + r.optString("hueId"))
+                                    || (meta != null && meta.optString("name")
+                                            .equals(r.optString("name")));
+                            if (!match) continue;
+                            r.put("hueV2Id", light.optString("id"));
+                            JSONObject grad = light.optJSONObject("gradient");
+                            int pts = grad != null ? grad.optInt("points_capable", 0) : 0;
+                            r.put("hueGradientPoints", pts);
+                            if (pts >= 2 && pts != count[0]) { count[0] = pts; changed = true; }
+                            persistLights();
+                            break;
+                        }
+                        break; }
+                    case "Govee": {
+                        String key = loadSecret("govee_api_key");
+                        if (!key.isEmpty() && r.optInt("cloudSegCount", 0) == 0) {
+                            Map<String, String> h = new HashMap<>();
+                            h.put("Govee-API-Key", key);
+                            HttpRes res = http("GET", GoveeProtocol.CLOUD_BASE
+                                    + "/router/api/v1/user/devices", null, h);
+                            for (GoveeProtocol.CloudDevice d
+                                    : GoveeProtocol.parseCloudDevices(res.body)) {
+                                boolean match = d.deviceId.equalsIgnoreCase(r.optString("deviceId"))
+                                        || (d.sku.equals(r.optString("sku"))
+                                                && d.name.equals(r.optString("name")));
+                                if (!match) continue;
+                                r.put("cloudSku", d.sku);
+                                r.put("cloudDeviceId", d.deviceId);
+                                r.put("cloudSegCount", d.segmentCount);
+                                r.put("cloudGradient", d.gradient);
+                                persistLights();
+                                break;
+                            }
+                        }
+                        break; }
+                    default: break;
+                }
+            } catch (Exception ignored) {}
+            final boolean fc = changed;
+            if (fc) onUi(rebuild);
+        });
+    }
+    void segmentSend(JSONObject r, int[] colors, Compat.StrCallback cb) {
+        bg(() -> {
+            String err = null;
+            try { segmentSendBlocking(r, colors); }
+            catch (Exception e) { err = e.getMessage() == null ? "unreachable" : e.getMessage(); }
+            final String fe = err;
+            onUi(() -> cb.accept(fe));
+        });
+    }
+    void segmentSendBlocking(JSONObject r, int[] colors) throws Exception {
+        String brand = r.optString("brand"), ip = r.optString("ip");
+        int bri = Math.max(1, r.optInt("brightness", 100));
+        switch (brand) {
+            case "Govee": goveeSegmentSend(r, colors); break;
+            case "WiZ":
+                for (int i = 0; i < Math.min(2, colors.length); i++) {
+                    int c = colors[i];
+                    udpSend(ip, SmartLightProtocol.WIZ_PORT, SmartLightProtocol.wizZoneColor(
+                            i + 1, (c >> 16) & 255, (c >> 8) & 255, c & 255, bri)
+                            .getBytes(StandardCharsets.UTF_8));
+                    Thread.sleep(60);
+                }
+                break;
+            case "LIFX": {
+                byte[] target = SmartLightProtocol.hexToBytes(r.optString("deviceId"));
+                udpSend(ip, SmartLightProtocol.LIFX_PORT,
+                        SmartLightProtocol.lifxPower(target, true));
+                // Group contiguous same-color zones; buffer then apply on last.
+                int start = 0;
+                for (int i = 1; i <= colors.length; i++) {
+                    if (i == colors.length || colors[i] != colors[start]) {
+                        udpSend(ip, SmartLightProtocol.LIFX_PORT,
+                                SmartLightProtocol.lifxSetColorZones(target, start, i - 1,
+                                        colors[start], bri, i == colors.length));
+                        start = i;
+                        Thread.sleep(30);
+                    }
+                }
+                break; }
+            case "Nanoleaf": {
+                JSONArray arr = r.optJSONArray("segPanelIds");
+                if (arr == null || arr.length() == 0) {
+                    HttpRes layout = http("GET", "http://" + ip + ":"
+                            + SmartLightProtocol.NANOLEAF_PORT + "/api/v1/"
+                            + r.optString("token") + "/layout", null, null);
+                    List<Integer> ids = SmartLightProtocol.nanoleafPanelIds(layout.body);
+                    if (ids.isEmpty()) throw new Exception("no panels found — check pairing/IP");
+                    arr = new JSONArray();
+                    for (int id : ids) arr.put(id);
+                    r.put("segPanelIds", arr); persistLights();
+                }
+                List<Integer> ids = new ArrayList<>();
+                for (int i = 0; i < arr.length(); i++) ids.add(arr.optInt(i));
+                int[] full = new int[ids.size()];
+                for (int i = 0; i < full.length; i++)
+                    full[i] = colors[Math.min(i, colors.length - 1)];
+                HttpRes res = http("PUT", "http://" + ip + ":"
+                        + SmartLightProtocol.NANOLEAF_PORT + "/api/v1/"
+                        + r.optString("token") + "/effects",
+                        SmartLightProtocol.nanoleafStaticPanels(ids, full), null);
+                if (res.code >= 400) throw new Exception("Nanoleaf rejected panels (" + res.code + ")");
+                http("PUT", "http://" + ip + ":" + SmartLightProtocol.NANOLEAF_PORT
+                        + "/api/v1/" + r.optString("token") + "/state",
+                        SmartLightProtocol.nanoleafPower(true), null);
+                break; }
+            case "Philips Hue": {
+                if (r.optString("hueV2Id").isEmpty())
+                    throw new Exception("gradient check hasn't found this light on the Bridge yet — "
+                            + "reopen this screen, or it's not a gradient model");
+                if (r.optInt("hueGradientPoints", 0) < 2)
+                    throw new Exception("this Hue light has no gradient sections");
+                int pts = Math.min(colors.length, r.optInt("hueGradientPoints", colors.length));
+                int[] points = Arrays.copyOf(colors, pts);
+                HttpRes res = hueV2("PUT", r,
+                        "/clip/v2/resource/light/" + r.optString("hueV2Id"),
+                        SmartLightProtocol.hueGradientBody(points, bri));
+                if (res.code >= 400 || res.body.contains("\"errors\":[{"))
+                    throw new Exception("Hue Bridge rejected gradient (" + res.code + ")");
+                break; }
+            case "Razer Chroma": {
+                String uri = razerSession(r);
+                HttpRes res = http("PUT", uri + "/chromalink",
+                        SmartLightProtocol.razerCustom(colors), null);
+                if (res.code >= 400)
+                    throw new Exception("Chroma rejected zones — Synapse running?");
+                break; }
+            default: throw new Exception(brand + " has no section control");
+        }
+    }
+    void goveeSegmentSend(JSONObject r, int[] colors) throws Exception {
+        String ip = r.optString("ip"), sku = r.optString("sku");
+        boolean knownRazer = GoveeProtocol.knownLanSegments(sku) > 0;
+        String key = loadSecret("govee_api_key");
+        boolean cloudKnown = r.optInt("cloudSegCount", 0) > 0
+                || !r.optString("cloudDeviceId").isEmpty();
+        // Prefer LAN for known razer-streaming models (H619A) — no key needed.
+        // Cloud when no IP, or cloud capability known and LAN model unknown.
+        if (!ip.isEmpty() && (knownRazer || key.isEmpty() || !cloudKnown)) {
+            udpSend(ip, GoveeProtocol.LAN_CONTROL_PORT,
+                    GoveeProtocol.lanTurn(true).getBytes(StandardCharsets.UTF_8));
+            Thread.sleep(120);
+            if (knownRazer) {
+                udpSend(ip, GoveeProtocol.LAN_CONTROL_PORT,
+                        GoveeProtocol.lanRazerEnable().getBytes(StandardCharsets.UTF_8));
+                Thread.sleep(80);
+                // Send frame twice: UDP, no ack.
+                for (int i = 0; i < 2; i++) {
+                    udpSend(ip, GoveeProtocol.LAN_CONTROL_PORT,
+                            GoveeProtocol.lanRazerFrame(colors).getBytes(StandardCharsets.UTF_8));
+                    Thread.sleep(80);
+                }
+            } else {
+                udpSend(ip, GoveeProtocol.LAN_CONTROL_PORT,
+                        GoveeProtocol.lanPtRealSegments(colors).getBytes(StandardCharsets.UTF_8));
+            }
+            return;
+        }
+        if (key.isEmpty())
+            throw new Exception("add a Govee cloud API key (Add device → Smart light → Govee) "
+                    + "or reconnect this light over Wi-Fi");
+        String cloudSku = r.optString("cloudSku").isEmpty() ? sku : r.optString("cloudSku");
+        String cloudDev = r.optString("cloudDeviceId").isEmpty()
+                ? r.optString("deviceId") : r.optString("cloudDeviceId");
+        if (cloudSku.isEmpty() || cloudDev.isEmpty())
+            throw new Exception("cloud device not matched yet — fetch devices in Govee setup");
+        goveeCloudControl(r, GoveeProtocol.cloudPower(cloudSku, cloudDev, true,
+                String.valueOf(System.currentTimeMillis())));
+        if (r.optBoolean("cloudGradient"))
+            goveeCloudControl(r, GoveeProtocol.cloudGradientToggle(cloudSku, cloudDev, true,
+                    String.valueOf(System.currentTimeMillis())));
+        // Group segments by color; cap group size at cloud segment count if known.
+        Map<Integer, List<Integer>> byColor = new LinkedHashMap<>();
+        for (int i = 0; i < colors.length; i++) {
+            List<Integer> bucket = byColor.get(colors[i] & 0xFFFFFF);
+            if (bucket == null) { bucket = new ArrayList<>(); byColor.put(colors[i] & 0xFFFFFF, bucket); }
+            bucket.add(i);
+        }
+        for (Map.Entry<Integer, List<Integer>> e : byColor.entrySet()) {
+            List<Integer> segs = e.getValue();
+            for (int s = 0; s < segs.size(); s += 15) {
+                List<Integer> chunk = segs.subList(s, Math.min(segs.size(), s + 15));
+                int[] segArr = new int[chunk.size()];
+                for (int i = 0; i < chunk.size(); i++) segArr[i] = chunk.get(i);
+                goveeCloudControl(r, GoveeProtocol.cloudSegment(cloudSku, cloudDev, segArr,
+                        e.getKey(), String.valueOf(System.currentTimeMillis())));
+            }
+        }
+    }
+    void goveeCloudControl(JSONObject r, String body) throws Exception {
+        String key = loadSecret("govee_api_key");
+        if (key.isEmpty()) throw new Exception("no Govee API key saved");
+        String dev = r.optString("cloudDeviceId").isEmpty()
+                ? r.optString("deviceId") : r.optString("cloudDeviceId");
+        synchronized (cloudLastCmd) {
+            long wait = 1100 - (System.currentTimeMillis() - Compat.getOrDefault(cloudLastCmd, dev, 0L));
+            if (wait > 0) Thread.sleep(wait);
+            cloudLastCmd.put(dev, System.currentTimeMillis());
+        }
+        Map<String, String> h = new HashMap<>(); h.put("Govee-API-Key", key);
+        HttpRes res = http("POST", GoveeProtocol.CLOUD_BASE
+                + "/router/api/v1/device/control", body, h);
+        if (res.code == 429) throw new Exception("Govee cloud rate limit — wait a moment");
+        if (res.code >= 400) throw new Exception("Govee cloud error " + res.code);
+    }
+    String razerSession(JSONObject r) throws Exception {
+        String pcIp = r.optString("ip");
+        String uri = prefs.getString("razer_uri_" + pcIp, "");
+        if (uri.isEmpty() || !razerHeartbeat(uri)) {
+            HttpRes res = http("POST", "http://" + pcIp + ":" + SmartLightProtocol.RAZER_PORT
+                    + "/razer/chromasdk", SmartLightProtocol.razerRegisterBody(), null);
+            uri = SmartLightProtocol.parseRazerSessionUri(res.body, pcIp);
+            if (uri.isEmpty())
+                throw new Exception("Chroma SDK not reachable — is Synapse running on the PC?");
+            prefs.edit().putString("razer_uri_" + pcIp, uri).apply();
+        }
+        return uri;
+    }
+    /** Hue CLIP v2 is HTTPS with a Bridge cert (Signify CA / self-signed) for an
+     *  IP host; trust it only for this local Bridge address. */
+    HttpRes hueV2(String method, JSONObject r, String path, String body) throws Exception {
+        javax.net.ssl.TrustManager[] trustAll = {new javax.net.ssl.X509TrustManager() {
+            public void checkClientTrusted(java.security.cert.X509Certificate[] c, String a) {}
+            public void checkServerTrusted(java.security.cert.X509Certificate[] c, String a) {}
+            public java.security.cert.X509Certificate[] getAcceptedIssuers() {
+                return new java.security.cert.X509Certificate[0];
+            }
+        }};
+        javax.net.ssl.SSLContext ctx = javax.net.ssl.SSLContext.getInstance("TLS");
+        ctx.init(null, trustAll, new java.security.SecureRandom());
+        javax.net.ssl.HttpsURLConnection conn = (javax.net.ssl.HttpsURLConnection)
+                new URL("https://" + r.optString("ip") + path).openConnection();
+        conn.setSSLSocketFactory(Compat.tls12Factory(ctx.getSocketFactory()));
+        conn.setHostnameVerifier((host, session) -> host.equals(r.optString("ip")));
+        conn.setRequestMethod(method);
+        conn.setConnectTimeout(6000); conn.setReadTimeout(8000);
+        conn.setRequestProperty("Content-Type", "application/json");
+        conn.setRequestProperty("hue-application-key", r.optString("token"));
+        if (body != null) {
+            conn.setDoOutput(true);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(body.getBytes(StandardCharsets.UTF_8));
+            }
+        }
+        HttpRes res = new HttpRes();
+        res.code = conn.getResponseCode();
+        InputStream in = res.code >= 400 ? conn.getErrorStream() : conn.getInputStream();
+        if (in != null) {
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192]; int n;
+            while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+            in.close();
+            res.body = new String(bos.toByteArray(), StandardCharsets.UTF_8);
+        }
+        conn.disconnect();
+        return res;
+    }
+
+
+
+    // ---------- scenes & themes ----------
+    // Govee Share Space has no public API/feed: shared DIY effects can't be
+    // browsed outside Govee Home, and favorited ones may not appear in the
+    // developer API. Workarounds here: curated themes rendered as segment
+    // colors (LAN-fast on H619A), locally saved custom themes, shareable
+    // CC-THEME1 codes, plus real Govee cloud dynamic/DIY scenes when an
+    // API key is saved (DIY = scenes created/saved in Govee Home).
+    List<ThemeProtocol.Theme> loadCustomThemes() {
+        List<ThemeProtocol.Theme> out = new ArrayList<>();
+        try {
+            JSONArray arr = new JSONArray(prefs.getString("custom_themes", "[]"));
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.getJSONObject(i);
+                JSONArray cols = o.optJSONArray("colors");
+                if (cols == null || cols.length() == 0) continue;
+                ThemeProtocol.Theme t = new ThemeProtocol.Theme();
+                t.name = o.optString("name", "My theme");
+                t.anim = o.optString("anim", "static");
+                t.palette = new int[cols.length()];
+                for (int k = 0; k < cols.length(); k++) t.palette[k] = cols.optInt(k) & 0xFFFFFF;
+                out.add(t);
+            }
+        } catch (Exception ignored) {}
+        return out;
+    }
+    void saveCustomThemes(List<ThemeProtocol.Theme> themes) {
+        try {
+            JSONArray arr = new JSONArray();
+            for (ThemeProtocol.Theme t : themes) {
+                JSONObject o = new JSONObject();
+                o.put("name", t.name); o.put("anim", t.anim);
+                JSONArray cols = new JSONArray();
+                for (int c : t.palette) cols.put(c & 0xFFFFFF);
+                o.put("colors", cols); arr.put(o);
+            }
+            prefs.edit().putString("custom_themes", arr.toString()).apply();
+        } catch (Exception ignored) {}
+    }
+    void copyThemeCode(ThemeProtocol.Theme t) {
+        android.content.ClipboardManager cm = (android.content.ClipboardManager)
+                getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm != null) cm.setPrimaryClip(android.content.ClipData.newPlainText(
+                "Couch Commander theme", ThemeProtocol.encode(t)));
+        toast("Theme code copied — paste it to anyone with Couch Commander");
+    }
+    /** Fast frame path for animation; falls back to full segment send. */
+    void themeFrameSend(JSONObject r, int[] colors, boolean first) throws Exception {
+        String ip = r.optString("ip");
+        if (r.optString("brand").equals("Govee") && !ip.isEmpty()
+                && GoveeProtocol.knownLanSegments(r.optString("sku")) > 0) {
+            if (first) {
+                udpSend(ip, GoveeProtocol.LAN_CONTROL_PORT,
+                        GoveeProtocol.lanTurn(true).getBytes(StandardCharsets.UTF_8));
+                Thread.sleep(100);
+                udpSend(ip, GoveeProtocol.LAN_CONTROL_PORT,
+                        GoveeProtocol.lanRazerEnable().getBytes(StandardCharsets.UTF_8));
+                Thread.sleep(60);
+            }
+            udpSend(ip, GoveeProtocol.LAN_CONTROL_PORT,
+                    GoveeProtocol.lanRazerFrame(colors).getBytes(StandardCharsets.UTF_8));
+            return;
+        }
+        segmentSendBlocking(r, colors);
+    }
+    void applyTheme(JSONObject r, ThemeProtocol.Theme theme, TextView status,
+                    TextView animLabel) {
+        if (segCountRef == null || segColorsRef == null) return;
+        int count = segCountRef[0];
+        boolean animated = theme.anim != null && !theme.anim.equals("static");
+        int[] first = ThemeProtocol.frame(theme, count, 0);
+        segColorsRef[0] = first.clone();
+        if (segRebuildRef != null) segRebuildRef.run();
+        persistSegColors(r, count, first);
+        if (!animated) {
+            themeAnimToken++; themeAnimName = "";
+            if (animLabel != null) animLabel.setText("");
+            segmentSend(r, first, err -> toast(err == null
+                    ? theme.name + " applied" : "Theme failed: " + err));
+            status.setText(lightSubtitle(r));
+            return;
+        }
+        final int token = ++themeAnimToken;
+        themeAnimName = theme.name;
+        boolean cloudOnly = r.optString("brand").equals("Govee")
+                && r.optString("ip").isEmpty();
+        if (animLabel != null) animLabel.setText("Playing " + theme.name
+                + (cloudOnly ? " (cloud — slow, rate-limited)" : "")
+                + " — tap Stop, pick a color, or leave this screen to end it.");
+        toast(theme.name + " playing");
+        bg(() -> {
+            int tick = 0;
+            try {
+                while (token == themeAnimToken) {
+                    int[] frame = ThemeProtocol.frame(theme, count, tick);
+                    themeFrameSend(r, frame, tick == 0);
+                    if (tick % 4 == 0) {
+                        final int[] snap = frame.clone();
+                        onUi(() -> {
+                            if (token != themeAnimToken) return;
+                            segColorsRef[0] = snap;
+                            if (segRebuildRef != null) segRebuildRef.run();
+                        });
+                    }
+                    tick++;
+                    Thread.sleep(cloudOnly ? 1500 : 140);
+                }
+            } catch (Exception e) {
+                if (token == themeAnimToken) onUi(() ->
+                        toast("Theme stopped: " + e.getMessage()));
+            }
+        });
+    }
+    void addThemeSection(LinearLayout l, int idx, TextView status) {
+        JSONObject r = lights.get(idx);
+        String brand = r.optString("brand");
+        if (brand.equals("Yeelight")) return; // single-zone, noted in Sections
+        String note = brand.equals("Govee")
+                ? "Govee's Share Space (user-shared effects) has no public API, so it "
+                + "can't be browsed here — favorite a shared effect in Govee Home and it "
+                + "may show under \"My Govee scenes\" below. Built-in themes run right "
+                + "here over your Wi-Fi; save your own and share them as theme codes."
+                : "Built-in themes run as section colors on this light. Save your own "
+                + "and share them as theme codes.";
+        LinearLayout card = setupCard(l, "Scenes & themes", note);
+        TextView animLabel = text("", 14, SUB, false);
+        card.addView(animLabel, lp(-1, -2, 10));
+        Button stop = btn("Stop animation", CHIP, INK, 99);
+        stop.setOnClickListener(v -> {
+            themeAnimToken++; themeAnimName = ""; animLabel.setText("");
+            toast("Animation stopped — sections stay as they are");
+        });
+        card.addView(stop, lp(-1, dp(46), 4));
+
+        card.addView(text("Built-in themes (long-press to copy share code)",
+                15, INK, true), lp(-1, -2, 16));
+        List<ThemeProtocol.Theme> builtins = ThemeProtocol.builtins();
+        for (int i = 0; i < builtins.size(); i += 2) {
+            LinearLayout rowL = row();
+            for (int j = i; j < Math.min(i + 2, builtins.size()); j++) {
+                final ThemeProtocol.Theme t = builtins.get(j);
+                Button b = btn(t.name, CHIP, INK, 16);
+                LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(0, dp(52), 1);
+                if (j > i) bp.leftMargin = dp(8);
+                b.setLayoutParams(bp);
+                b.setOnClickListener(v -> applyTheme(r, t, status, animLabel));
+                b.setOnLongClickListener(v -> { copyThemeCode(t); return true; });
+                rowL.addView(b);
+            }
+            card.addView(rowL, lp(-1, -2, 8));
+        }
+
+        card.addView(text("My themes", 15, INK, true), lp(-1, -2, 16));
+        LinearLayout mine = new LinearLayout(this);
+        mine.setOrientation(LinearLayout.VERTICAL);
+        card.addView(mine, lp(-1, -2, 4));
+        final Runnable[] rebuildMine = new Runnable[1];
+        final Runnable[] rebuildMineBody = new Runnable[1];
+        rebuildMineBody[0] = () -> {
+            mine.removeAllViews();
+            List<ThemeProtocol.Theme> custom = loadCustomThemes();
+            if (custom.isEmpty()) {
+                mine.addView(text("None yet — set section colors above, then save them "
+                        + "as a theme, or import a code someone shared.",
+                        14, SUB, false), lp(-1, -2, 6));
+            }
+            for (int i = 0; i < custom.size(); i += 2) {
+                LinearLayout rowL = row();
+                for (int j = i; j < Math.min(i + 2, custom.size()); j++) {
+                    final ThemeProtocol.Theme t = custom.get(j);
+                    final int ti = j;
+                    Button b = btn(t.name, TINT, INK, 16);
+                    LinearLayout.LayoutParams bp =
+                            new LinearLayout.LayoutParams(0, dp(52), 1);
+                    if (j > i) bp.leftMargin = dp(8);
+                    b.setLayoutParams(bp);
+                    b.setOnClickListener(v -> applyTheme(r, t, status, animLabel));
+                    b.setOnLongClickListener(v -> {
+                        themedDialog().setTitle(t.name)
+                                .setItems(new String[]{"Copy share code", "Delete theme"},
+                                        (d, which) -> {
+                                            if (which == 0) copyThemeCode(t);
+                                            else {
+                                                List<ThemeProtocol.Theme> all =
+                                                        loadCustomThemes();
+                                                if (ti < all.size()) all.remove(ti);
+                                                saveCustomThemes(all);
+                                                rebuildMine[0].run();
+                                                toast("Deleted " + t.name);
+                                            }
+                                        }).show();
+                        return true;
+                    });
+                    rowL.addView(b);
+                }
+                mine.addView(rowL, lp(-1, -2, 8));
+            }
+        };
+        rebuildMine[0] = () -> keepScrollDuring(rebuildMineBody[0]);
+        rebuildMine[0].run();
+
+        LinearLayout saveRow = row();
+        Button save = btn("Save current sections as theme", CHIP, INK, 99);
+        save.setLayoutParams(new LinearLayout.LayoutParams(0, dp(50), 1));
+        save.setOnClickListener(v -> {
+            if (segColorsRef == null) return;
+            EditText nameIn = setupInput("Theme name", false);
+            String[] anims = {"static", "flow", "chase", "pulse", "twinkle", "alternate"};
+            final int[] pick = {0};
+            LinearLayout wrap = new LinearLayout(this);
+            wrap.setOrientation(LinearLayout.VERTICAL);
+            wrap.setPadding(dp(20), dp(8), dp(20), 0);
+            wrap.addView(nameIn);
+            wrap.addView(text("Animation (uses your section colors as the palette)",
+                    14, SUB, false), lp(-1, -2, 12));
+            themedDialog().setTitle("Save theme").setView(wrap)
+                    .setSingleChoiceItems(
+                            new String[]{"Static", "Flow", "Chase", "Pulse", "Twinkle",
+                                    "Alternate"}, 0, (d, which) -> pick[0] = which)
+                    .setPositiveButton("Save", (d, which) -> {
+                        ThemeProtocol.Theme t = new ThemeProtocol.Theme();
+                        String n = nameIn.getText().toString().trim();
+                        t.name = n.isEmpty() ? "My theme" : n;
+                        t.anim = anims[pick[0]];
+                        t.palette = segColorsRef[0].clone();
+                        List<ThemeProtocol.Theme> all = loadCustomThemes();
+                        all.add(t); saveCustomThemes(all);
+                        rebuildMine[0].run();
+                        toast("Saved " + t.name + " — long-press it to copy a share code");
+                    })
+                    .setNegativeButton("Cancel", null).show();
+        });
+        saveRow.addView(save);
+        Button imp = btn("Import code", CHIP, INK, 99);
+        LinearLayout.LayoutParams ip2 = new LinearLayout.LayoutParams(0, dp(50), 1);
+        ip2.leftMargin = dp(8); imp.setLayoutParams(ip2);
+        imp.setOnClickListener(v -> {
+            EditText codeIn = setupInput("Paste CC-THEME1:… code", false);
+            codeIn.setSingleLine(false);
+            LinearLayout wrap = new LinearLayout(this);
+            wrap.setOrientation(LinearLayout.VERTICAL);
+            wrap.setPadding(dp(20), dp(8), dp(20), 0);
+            wrap.addView(codeIn);
+            themedDialog().setTitle("Import theme code").setView(wrap)
+                    .setPositiveButton("Import", (d, which) -> {
+                        ThemeProtocol.Theme t = ThemeProtocol.decode(
+                                codeIn.getText().toString());
+                        if (t == null) { toast("That doesn't look like a theme code"); return; }
+                        List<ThemeProtocol.Theme> all = loadCustomThemes();
+                        all.add(t); saveCustomThemes(all);
+                        rebuildMine[0].run();
+                        toast("Imported " + t.name);
+                    })
+                    .setNegativeButton("Cancel", null).show();
+        });
+        saveRow.addView(imp);
+        card.addView(saveRow, lp(-1, -2, 12));
+
+        if (!brand.equals("Govee")) return;
+        card.addView(text("My Govee scenes (cloud)", 15, INK, true), lp(-1, -2, 18));
+        boolean hasKey = !loadSecret("govee_api_key").isEmpty();
+        TextView sceneNote = text(hasKey
+                ? "Your Govee built-in dynamic scenes + DIY scenes saved in Govee Home. "
+                + "Share Space favorites only appear if Govee exposes them as DIY."
+                : "Add a Govee cloud API key (Add device → Smart light → Govee) to load "
+                + "your Govee dynamic + DIY scenes here. Built-in themes above need no key.",
+                14, SUB, false);
+        card.addView(sceneNote, lp(-1, -2, 6));
+        LinearLayout sceneList = new LinearLayout(this);
+        sceneList.setOrientation(LinearLayout.VERTICAL);
+        Button load = btn("Load my Govee scenes", BLUE, onAccent(), 99);
+        load.setEnabled(hasKey);
+        load.setOnClickListener(v -> {
+            load.setEnabled(false); load.setText("Loading scenes…");
+            bg(() -> {
+                List<GoveeProtocol.CloudScene> scenes = new ArrayList<>();
+                String err = null;
+                try {
+                    String key = loadSecret("govee_api_key");
+                    String cloudSku = r.optString("cloudSku");
+                    String cloudDev = r.optString("cloudDeviceId");
+                    Map<String, String> h = new HashMap<>();
+                    h.put("Govee-API-Key", key);
+                    if (cloudDev.isEmpty()) {
+                        HttpRes res = http("GET", GoveeProtocol.CLOUD_BASE
+                                + "/router/api/v1/user/devices", null, h);
+                        if (res.code >= 400) throw new Exception("Govee said " + res.code);
+                        List<GoveeProtocol.CloudDevice> devs =
+                                GoveeProtocol.parseCloudDevices(res.body);
+                        GoveeProtocol.CloudDevice match = null;
+                        int skuMatches = 0;
+                        for (GoveeProtocol.CloudDevice d : devs) {
+                            if (d.deviceId.equalsIgnoreCase(r.optString("deviceId"))
+                                    || (d.sku.equals(r.optString("sku"))
+                                            && d.name.equals(r.optString("name"))))
+                                match = d;
+                            if (d.sku.equals(r.optString("sku"))) skuMatches++;
+                        }
+                        if (match == null && skuMatches == 1)
+                            for (GoveeProtocol.CloudDevice d : devs)
+                                if (d.sku.equals(r.optString("sku"))) match = d;
+                        if (match == null) throw new Exception(
+                                "couldn't match this light on your Govee account");
+                        cloudSku = match.sku; cloudDev = match.deviceId;
+                        r.put("cloudSku", cloudSku); r.put("cloudDeviceId", cloudDev);
+                        persistLights();
+                    }
+                    String req = String.valueOf(System.currentTimeMillis());
+                    HttpRes dyn = http("POST", GoveeProtocol.CLOUD_BASE
+                            + "/router/api/v1/device/scenes",
+                            GoveeProtocol.cloudScenesRequest(cloudSku, cloudDev, req), h);
+                    if (dyn.code >= 400) throw new Exception("scenes: Govee said " + dyn.code);
+                    scenes.addAll(GoveeProtocol.parseCloudScenes(dyn.body, false));
+                    HttpRes diy = http("POST", GoveeProtocol.CLOUD_BASE
+                            + "/router/api/v1/device/diy-scenes",
+                            GoveeProtocol.cloudScenesRequest(cloudSku, cloudDev, req), h);
+                    if (diy.code < 400)
+                        scenes.addAll(GoveeProtocol.parseCloudScenes(diy.body, true));
+                } catch (Exception e) { err = e.getMessage(); }
+                final String fe = err;
+                onUi(() -> {
+                    load.setEnabled(true); load.setText("Reload my Govee scenes");
+                    sceneList.removeAllViews();
+                    if (fe != null) {
+                        sceneList.addView(text("Couldn't load scenes: " + fe,
+                                14, SUB, false), lp(-1, -2, 8));
+                        return;
+                    }
+                    if (scenes.isEmpty()) {
+                        sceneList.addView(text("Govee returned no scenes for this light.",
+                                14, SUB, false), lp(-1, -2, 8));
+                        return;
+                    }
+                    String lastInstance = "";
+                    for (int i = 0; i < scenes.size(); i++) {
+                        GoveeProtocol.CloudScene sc = scenes.get(i);
+                        if (!sc.instance.equals(lastInstance)) {
+                            lastInstance = sc.instance;
+                            sceneList.addView(text(sc.instance.equals("diyScene")
+                                    ? "DIY scenes (yours, from Govee Home)"
+                                    : "Govee dynamic scenes", 14, SUB, true),
+                                    lp(-1, -2, 12));
+                        }
+                        Button b = btn(sc.name, CHIP, INK, 16);
+                        b.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+                        b.setOnClickListener(v2 -> {
+                            themeAnimToken++; themeAnimName = "";
+                            animLabel.setText("");
+                            toast("Applying " + sc.name + "…");
+                            bg(() -> {
+                                String e2 = null;
+                                try {
+                                    String cs = r.optString("cloudSku").isEmpty()
+                                            ? r.optString("sku") : r.optString("cloudSku");
+                                    String cd = r.optString("cloudDeviceId").isEmpty()
+                                            ? r.optString("deviceId")
+                                            : r.optString("cloudDeviceId");
+                                    goveeCloudControl(r, GoveeProtocol.cloudPower(cs, cd,
+                                            true, String.valueOf(
+                                                    System.currentTimeMillis())));
+                                    goveeCloudControl(r, GoveeProtocol.cloudSceneControl(
+                                            cs, cd, sc, String.valueOf(
+                                                    System.currentTimeMillis())));
+                                    r.put("on", true); persistLights();
+                                } catch (Exception ex) { e2 = ex.getMessage(); }
+                                final String fe2 = e2;
+                                onUi(() -> toast(fe2 == null
+                                        ? sc.name + " applied"
+                                        : "Scene failed: " + fe2));
+                            });
+                        });
+                        sceneList.addView(b, lp(-1, dp(50), 6));
+                    }
+                });
+            });
+        });
+        card.addView(load, lp(-1, dp(52), 10));
+        card.addView(sceneList, lp(-1, -2, 4));
+    }
+
+    // ---------- unified light control ----------
+    void showLight(int idx) {
+        if (idx < 0 || idx >= lights.size()) { showHome(); return; }
+        final int token = ++screenToken;
+        backAction = this::showHome;
+        JSONObject r = lights.get(idx);
+        LinearLayout l = root();
+        LinearLayout head = row(); head.setGravity(Gravity.CENTER_VERTICAL);
+        IconView back = new IconView(this, "back", INK, Color.TRANSPARENT, 99, null);
+        back.setLayoutParams(new LinearLayout.LayoutParams(dp(48), dp(48)));
+        back.setContentDescription("Back");
+        back.setOnClickListener(v -> { pendingNavDir = AnimProtocol.DIR_BACK; showHome(); });
+        head.addView(back);
+        TextView title = fitTitle(r.optString("name"), 26, INK);
+        title.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+        title.setOnClickListener(v -> renameLight(idx, keepingScroll(() -> showLight(idx))));
+        head.addView(title);
+        IconView pencil = new IconView(this, "pencil", accentInk(), Color.TRANSPARENT, 99, null);
+        pencil.setLayoutParams(new LinearLayout.LayoutParams(dp(48), dp(48)));
+        pencil.setContentDescription("Rename light");
+        pencil.setOnClickListener(v -> renameLight(idx, keepingScroll(() -> showLight(idx))));
+        head.addView(pencil);
+        l.addView(head);
+        TextView status = text(lightSubtitle(r), 14, SUB, false);
+        l.addView(status, lp(-1, -2, 4));
+
+        // Power + brightness
+        LinearLayout card = setupCard(l, "Power & brightness", null);
+        Button powerBtn = btn(r.optBoolean("on") ? "Turn off" : "Turn on",
+                r.optBoolean("on") ? RED : BLUE, Color.WHITE, 99);
+        powerBtn.setTextSize(18);
+        card.addView(powerBtn, lp(-1, dp(58), 4));
+        LinearLayout briRow = row(); briRow.setGravity(Gravity.CENTER_VERTICAL);
+        briRow.addView(text("Brightness", 15, INK, false));
+        SeekBar bri = new SeekBar(this); bri.setMax(100);
+        bri.setProgress(Math.max(1, r.optInt("brightness", 100)));
+tintSeek(bri, BLUE, BLUE);
+        bri.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+        briRow.addView(bri);
+        TextView briPct = text(bri.getProgress() + "%", 14, SUB, false);
+        briPct.setMinWidth(dp(46)); briPct.setGravity(Gravity.END);
+        briRow.addView(briPct);
+        card.addView(briRow, lp(-1, -2, 12));
+
+        // Color wheel (same component as accent picker)
+        LinearLayout colorCard = setupCard(l, "Color",
+                "Drag on the wheel — color applies when you lift your finger.");
+        final ColorWheelView wheel = new ColorWheelView(this);
+        int cur = Color.rgb(r.optInt("r", 255), r.optInt("g", 180), r.optInt("b", 90));
+        wheel.setColor(cur); wheel.setBrightness(1f);
+        wheel.setContentDescription("Light color wheel");
+        LinearLayout.LayoutParams wheelP = new LinearLayout.LayoutParams(dp(272), dp(272));
+        wheelP.gravity = Gravity.CENTER_HORIZONTAL; wheelP.topMargin = dp(10);
+        colorCard.addView(wheel, wheelP);
+        LinearLayout presetRow = row(); presetRow.setGravity(Gravity.CENTER);
+        int[][] presets = {{255,60,60},{255,140,0},{255,210,60},{60,220,90},
+                {40,160,255},{140,80,255},{255,80,180},{255,255,255}};
+        for (int[] p : presets) {
+            Button sw = btn("", Color.rgb(p[0], p[1], p[2]), Color.WHITE, 99);
+            LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(dp(40), dp(40));
+            sp.rightMargin = dp(8); sw.setLayoutParams(sp);
+            sw.setContentDescription("Preset color");
+            sw.setOnClickListener(v -> applyLightColor(idx, p[0], p[1], p[2], status, wheel));
+            presetRow.addView(sw);
+        }
+        colorCard.addView(presetRow, lp(-1, -2, 14));
+
+        // Sections (RGBIC / multizone / panels / gradient / zones)
+        addSegmentSection(l, idx, status);
+        // Scenes & themes (built-in, custom/shareable, Govee cloud scenes)
+        addThemeSection(l, idx, status);
+
+        // Color temperature
+        LinearLayout tempCard = setupCard(l, "White temperature", null);
+        LinearLayout tempRow = row(); tempRow.setGravity(Gravity.CENTER_VERTICAL);
+        tempRow.addView(text("Warm", 14, SUB, false));
+        SeekBar temp = new SeekBar(this); temp.setMax(6500 - 2200);
+        int curK = r.optInt("kelvin", 0);
+        temp.setProgress((curK >= 2200 ? curK : 4000) - 2200);
+tintSeek(temp, BLUE, BLUE);
+        temp.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+        tempRow.addView(temp);
+        tempRow.addView(text("Cool", 14, SUB, false));
+        tempCard.addView(tempRow, lp(-1, -2, 4));
+        TextView tempLabel = text((temp.getProgress() + 2200) + "K", 14, SUB, false);
+        tempLabel.setGravity(Gravity.CENTER);
+        tempCard.addView(tempLabel, lp(-1, -2, 6));
+
+        Runnable refreshUi = () -> {
+            powerBtn.setText(r.optBoolean("on") ? "Turn off" : "Turn on");
+            powerBtn.setBackground(round(r.optBoolean("on") ? RED : BLUE, 99));
+            status.setText(lightSubtitle(r));
+        };
+        powerBtn.setOnClickListener(v -> toggleLight(idx, refreshUi));
+        bri.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar sb, int p, boolean fromUser) {
+                if (fromUser) briPct.setText(Math.max(1, p) + "%");
+            }
+            public void onStartTrackingTouch(SeekBar sb) {}
+            public void onStopTrackingTouch(SeekBar sb) {
+                int pct = Math.max(1, sb.getProgress());
+                smartSend(r, "brightness", pct, 0, 0, err -> {
+                    if (err == null) {
+                        try { r.put("brightness", pct); r.put("on", true); }
+                        catch (Exception ignored) {}
+                        persistLights(); refreshUi.run();
+                    } else toast("Couldn't reach light: " + err);
+                });
+            }
+        });
+        wheel.setListener(new ColorWheelView.Listener() {
+            public void onPreview(int color) {}
+            public void onCommit(int color) {
+                applyLightColor(idx, Color.red(color), Color.green(color), Color.blue(color),
+                        status, wheel);
+            }
+            public void onCancel(int color) {}
+        });
+        temp.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar sb, int p, boolean fromUser) {
+                if (fromUser) tempLabel.setText((p + 2200) + "K");
+            }
+            public void onStartTrackingTouch(SeekBar sb) {}
+            public void onStopTrackingTouch(SeekBar sb) {
+                int kelvin = sb.getProgress() + 2200;
+                smartSend(r, "kelvin", kelvin, 0, 0, err -> {
+                    if (err == null) {
+                        try { r.put("kelvin", kelvin); r.put("on", true); }
+                        catch (Exception ignored) {}
+                        persistLights(); refreshUi.run();
+                        toast(kelvin + "K");
+                    } else toast("Couldn't reach light: " + err);
+                });
+            }
+        });
+        Button refresh = btn("Refresh state", CHIP, INK, 99);
+        refresh.setOnClickListener(v -> refreshLightState(idx, status, refreshUi, bri, briPct, wheel));
+        l.addView(refresh, lp(-1, dp(50), 18));
+        if (r.optString("brand").equals("Razer Chroma"))
+            l.addView(text("Razer note: commands go through Synapse on your PC — "
+                    + "no state readback, so this screen shows what you last sent.",
+                    13, SUB, false), lp(-1, -2, 12));
+        setContentView(scroll(l));
+        // Initial state + gentle polling while this screen is open.
+        refreshLightState(idx, status, refreshUi, bri, briPct, wheel);
+        Runnable poll = new Runnable() {
+            public void run() {
+                if (token != screenToken) return;
+                refreshLightState(idx, status, refreshUi, bri, briPct, wheel);
+                ui.postDelayed(this, 15000);
+            }
+        };
+        ui.postDelayed(poll, 15000);
+    }
+    void applyLightColor(int idx, int rr, int gg, int bb, TextView status, ColorWheelView wheel) {
+        JSONObject r = lights.get(idx);
+        smartSend(r, "color", rr, gg, bb, err -> {
+            if (err == null) {
+                try { r.put("r", rr); r.put("g", gg); r.put("b", bb);
+                      r.put("kelvin", 0); r.put("on", true); }
+                catch (Exception ignored) {}
+                persistLights();
+                wheel.setColor(Color.rgb(rr, gg, bb)); wheel.setBrightness(1f);
+                status.setText(lightSubtitle(r));
+            } else toast("Couldn't reach light: " + err);
+        });
+    }
+    void refreshLightState(int idx, TextView status, Runnable refreshUi,
+                           SeekBar bri, TextView briPct, ColorWheelView wheel) {
+        if (idx >= lights.size()) return;
+        JSONObject r = lights.get(idx);
+        smartFetchState(r, s -> {
+            if (!s.known) {
+                if (!r.optString("brand").equals("Razer Chroma"))
+                    status.setText(lightSubtitle(r) + "  •  not answering (check Wi-Fi / LAN Control)");
+                return;
+            }
+            try {
+                r.put("on", s.on);
+                if (s.brightness >= 0) r.put("brightness", s.brightness);
+                if (s.r >= 0) { r.put("r", s.r); r.put("g", s.g); r.put("b", s.b); }
+                if (s.kelvin > 0) r.put("kelvin", s.kelvin);
+            } catch (Exception ignored) {}
+            persistLights();
+            if (s.brightness >= 0) { bri.setProgress(Math.max(1, s.brightness));
+                briPct.setText(s.brightness + "%"); }
+            if (s.r >= 0) { wheel.setColor(Color.rgb(s.r, s.g, s.b)); wheel.setBrightness(1f); }
+            refreshUi.run();
+        });
+    }
+
+
+    static String typeKind(String type) {
+        switch (type == null ? "" : type) {
+            case "TV": case "Smart TV": return "tv"; case "Soundbar": return "soundbar"; case "AC": return "snow";
+            case "Fan": return "fan"; case "Cable Box": return "cable"; case "DVD": case "Blu-ray": return "disc";
+            case "Projector": return "projector"; case "Receiver": return "receiver";
+            case "Streaming": return "stream"; case "Light": case "Smart light": return "light"; case "Heater": return "flame";
+            case "Speaker": return "speaker"; default: return "spark";
+        }
+    }
+    IconView iconPadBtn(JSONObject r, String fn, String kind, String label, int bg, int fg) {
+        IconView b = new IconView(this, kind, fg, bg, 99, label);
+        b.setContentDescription(label != null ? label : fn);
+        b.setOnClickListener(v -> send(r, fn));
+        return b;
+    }
+
+    /** Drawn vector-style icon (no emoji/font glyphs — consistent on every phone). */
+    class IconView extends View {
+        final String kind; int fg; final int bg, radius; final String label;
+        float iconScale = 0.30f; // icon half-size as fraction of min(w,h); smaller for D-pad/rockers
+        final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        final Paint tp = new Paint(Paint.ANTI_ALIAS_FLAG);
+        IconView(Context c, String kind, int fg, int bg, int radius, String label) {
+            super(c); this.kind = kind; this.fg = fg; this.bg = bg; this.radius = radius; this.label = label;
+            setClickable(true); setFocusable(true);
+            tp.setColor(fg); tp.setTextSize(dp(16)); tp.setTypeface(Typeface.DEFAULT_BOLD);
+        }
+        @Override public void setPressed(boolean pr) {
+            super.setPressed(pr); invalidate();
+            if (animEnabled())
+                animate().scaleX(pr ? 0.94f : 1f).scaleY(pr ? 0.94f : 1f)
+                        .setDuration(AnimProtocol.PRESS_MS)
+                        .setInterpolator(DECEL).start();
+        }
+        void setFgColor(int c) { fg = c; tp.setColor(c); invalidate(); }
+        @Override protected void onDraw(Canvas cv) {
+            float w = getWidth(), h = getHeight();
+            if (bg != Color.TRANSPARENT) {
+                p.setStyle(Paint.Style.FILL);
+                int c = bg;
+                if (isPressed()) c = oledMode && (bg == CARD || bg == CHIP || bg == TINT)
+                        ? 0xFF1E1E1E // brighten: darkening near-black is invisible
+                        : Color.rgb((int)(Color.red(c)*0.88f),(int)(Color.green(c)*0.88f),(int)(Color.blue(c)*0.88f));
+                p.setColor(c);
+                float r = Math.min(dp(radius), Math.min(w, h) / 2f);
+                RectF rect = new RectF(0, 0, w, h);
+                cv.drawRoundRect(rect, r, r, p);
+                if (oledMode && (bg == CARD || bg == CHIP || bg == TINT)) {
+                    p.setStyle(Paint.Style.STROKE);
+                    p.setStrokeWidth(Math.max(1, dpRaw(1))); p.setColor(0xFF2A2A2A);
+                    float inset = p.getStrokeWidth() / 2f;
+                    cv.drawRoundRect(new RectF(inset, inset, w - inset, h - inset), r, r, p);
+                }
+            } else if (isPressed()) {
+                p.setStyle(Paint.Style.FILL); p.setColor(darkMode ? 0x22FFFFFF : 0x14000000);
+                cv.drawCircle(w/2f, h/2f, Math.min(w,h)/2f - dp(2), p);
+            }
+            float labelW = label != null ? tp.measureText(label) + dp(12) : 0;
+            float cx = (w - labelW) / 2f, cy = h / 2f;
+            float s = Math.min(w - labelW, h) * iconScale; // icon half-size
+            if (label != null && w > h * 1.6f) cx = w/2f - labelW/2f;
+            drawIcon(cv, cx, cy, s);
+            if (label != null) {
+                Paint.FontMetrics fm = tp.getFontMetrics();
+                cv.drawText(label, cx + s + dp(14), cy - (fm.ascent + fm.descent)/2f, tp);
+            }
+        }
+        void stroke(float width) { p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(width);
+            p.setStrokeCap(Paint.Cap.ROUND); p.setStrokeJoin(Paint.Join.ROUND); p.setColor(fg); }
+        void fill() { p.setStyle(Paint.Style.FILL); p.setColor(fg); }
+        void line(Canvas cv, float x1,float y1,float x2,float y2){ cv.drawLine(x1,y1,x2,y2,p); }
+        void tri(Canvas cv, float cx, float cy, float s, int dir) { // 0 up 1 down 2 left 3 right
+            Path path = new Path(); float a = s*0.95f, b = s*0.72f;
+            if (dir==0){ path.moveTo(cx,cy-a); path.lineTo(cx+b,cy+b*0.8f); path.lineTo(cx-b,cy+b*0.8f); }
+            else if (dir==1){ path.moveTo(cx,cy+a); path.lineTo(cx-b,cy-b*0.8f); path.lineTo(cx+b,cy-b*0.8f); }
+            else if (dir==2){ path.moveTo(cx-a,cy); path.lineTo(cx+b*0.8f,cy-b); path.lineTo(cx+b*0.8f,cy+b); }
+            else { path.moveTo(cx+a,cy); path.lineTo(cx-b*0.8f,cy+b); path.lineTo(cx-b*0.8f,cy-b); }
+            path.close(); fill(); cv.drawPath(path,p);
+        }
+        void drawIcon(Canvas cv, float cx, float cy, float s) {
+            float sw = Math.max(dp(2), s*0.20f);
+            switch (kind) {
+                case "up": tri(cv,cx,cy,s,0); break;
+                case "down": tri(cv,cx,cy,s,1); break;
+                case "left": tri(cv,cx,cy,s,2); break;
+                case "right": tri(cv,cx,cy,s,3); break;
+                case "back": stroke(sw*1.15f);
+                    line(cv,cx+s*0.45f,cy-s*0.85f,cx-s*0.45f,cy); line(cv,cx-s*0.45f,cy,cx+s*0.45f,cy+s*0.85f); break;
+                case "cross": stroke(sw*1.1f);
+                    line(cv,cx-s*0.7f,cy-s*0.7f,cx+s*0.7f,cy+s*0.7f); line(cv,cx+s*0.7f,cy-s*0.7f,cx-s*0.7f,cy+s*0.7f); break;
+                case "dot": fill(); cv.drawCircle(cx,cy,s*0.45f,p); break;
+                case "power": stroke(sw*1.15f);
+                    cv.drawArc(new RectF(cx-s*0.8f,cy-s*0.62f,cx+s*0.8f,cy+s*0.98f),-52,284,false,p);
+                    line(cv,cx,cy-s*0.95f,cx,cy-s*0.05f); break;
+                case "gear": {
+                    stroke(sw*1.7f); cv.drawCircle(cx,cy,s*0.56f,p);
+                    stroke(sw*2.1f);
+                    for (int i=0;i<8;i++){ double a=i*Math.PI/4;
+                        line(cv,cx+(float)Math.cos(a)*s*0.68f,cy+(float)Math.sin(a)*s*0.68f,
+                                cx+(float)Math.cos(a)*s*0.94f,cy+(float)Math.sin(a)*s*0.94f); }
+                    stroke(sw); cv.drawCircle(cx,cy,s*0.24f,p);
+                    break; }
+                case "mute": case "speaker": {
+                    fill(); Path sp=new Path();
+                    sp.moveTo(cx-s*0.85f,cy-s*0.32f); sp.lineTo(cx-s*0.35f,cy-s*0.32f);
+                    sp.lineTo(cx+s*0.25f,cy-s*0.8f); sp.lineTo(cx+s*0.25f,cy+s*0.8f);
+                    sp.lineTo(cx-s*0.35f,cy+s*0.32f); sp.lineTo(cx-s*0.85f,cy+s*0.32f); sp.close();
+                    cv.drawPath(sp,p);
+                    stroke(sw*0.95f);
+                    if (kind.equals("mute")) {
+                        line(cv,cx+s*0.48f,cy-s*0.42f,cx+s*0.95f,cy+s*0.42f);
+                        line(cv,cx+s*0.95f,cy-s*0.42f,cx+s*0.48f,cy+s*0.42f);
+                    } else {
+                        cv.drawArc(new RectF(cx+s*0.1f,cy-s*0.55f,cx+s*1.0f,cy+s*0.55f),-55,110,false,p);
+                    }
+                    break; }
+                case "pencil": {
+                    // diagonal pencil: body, tip, end cap
+                    stroke(sw*1.05f);
+                    line(cv,cx-s*0.72f,cy+s*0.72f,cx+s*0.42f,cy-s*0.42f);
+                    line(cv,cx-s*0.42f,cy+s*0.42f,cx+s*0.72f,cy-s*0.72f);
+                    line(cv,cx+s*0.42f,cy-s*0.42f,cx+s*0.72f,cy-s*0.72f);
+                    line(cv,cx+s*0.42f,cy-s*0.42f,cx+s*0.72f,cy-s*0.12f);
+                    fill(); Path tip=new Path();
+                    tip.moveTo(cx-s*0.88f,cy+s*0.88f);
+                    tip.lineTo(cx-s*0.72f,cy+s*0.42f);
+                    tip.lineTo(cx-s*0.42f,cy+s*0.72f); tip.close();
+                    cv.drawPath(tip,p);
+                    break; }
+                case "sliders": stroke(sw);
+                    for (int i=-1;i<=1;i++){ float x=cx+i*s*0.62f;
+                        line(cv,x,cy-s*0.85f,x,cy+s*0.85f);
+                        fill(); cv.drawCircle(x,cy+(i==0?-s*0.3f:s*0.3f),s*0.24f,p); stroke(sw); }
+                    break;
+                case "tv": stroke(sw);
+                    cv.drawRoundRect(new RectF(cx-s,cy-s*0.68f,cx+s,cy+s*0.55f),s*0.16f,s*0.16f,p);
+                    line(cv,cx-s*0.4f,cy+s*0.9f,cx+s*0.4f,cy+s*0.9f); break;
+                case "soundbar": stroke(sw);
+                    cv.drawRoundRect(new RectF(cx-s,cy-s*0.3f,cx+s,cy+s*0.3f),s*0.3f,s*0.3f,p);
+                    fill(); cv.drawCircle(cx-s*0.62f,cy,s*0.13f,p); cv.drawCircle(cx+s*0.62f,cy,s*0.13f,p); break;
+                case "snow": stroke(sw);
+                    for (int i=0;i<3;i++){ double a=i*Math.PI/3;
+                        line(cv,cx-(float)Math.cos(a)*s,cy-(float)Math.sin(a)*s,
+                                cx+(float)Math.cos(a)*s,cy+(float)Math.sin(a)*s); } break;
+                case "fan": fill();
+                    for (int i=0;i<4;i++){ double a=i*Math.PI/2+0.6;
+                        cv.drawCircle(cx+(float)Math.cos(a)*s*0.58f,cy+(float)Math.sin(a)*s*0.58f,s*0.34f,p); }
+                    cv.drawCircle(cx,cy,s*0.2f,p); break;
+                case "cable": stroke(sw);
+                    cv.drawRoundRect(new RectF(cx-s,cy-s*0.5f,cx+s,cy+s*0.5f),s*0.18f,s*0.18f,p);
+                    fill(); cv.drawCircle(cx+s*0.62f,cy,s*0.14f,p); break;
+                case "disc": stroke(sw); cv.drawCircle(cx,cy,s*0.92f,p); cv.drawCircle(cx,cy,s*0.3f,p); break;
+                case "projector": stroke(sw);
+                    cv.drawRoundRect(new RectF(cx-s,cy-s*0.55f,cx+s,cy+s*0.55f),s*0.2f,s*0.2f,p);
+                    cv.drawCircle(cx,cy,s*0.34f,p); break;
+                case "receiver": stroke(sw);
+                    cv.drawRoundRect(new RectF(cx-s,cy-s*0.6f,cx+s,cy+s*0.6f),s*0.16f,s*0.16f,p);
+                    cv.drawCircle(cx-s*0.45f,cy,s*0.26f,p); cv.drawCircle(cx+s*0.45f,cy,s*0.26f,p); break;
+                case "stream": tri(cv,cx+s*0.12f,cy,s*0.95f,3); break;
+                case "light": stroke(sw); cv.drawCircle(cx,cy-s*0.18f,s*0.62f,p);
+                    line(cv,cx-s*0.3f,cy+s*0.72f,cx+s*0.3f,cy+s*0.72f);
+                    line(cv,cx-s*0.3f,cy+s*0.98f,cx+s*0.3f,cy+s*0.98f); break;
+                case "flame": stroke(sw);
+                    Path f=new Path(); f.moveTo(cx,cy-s);
+                    f.cubicTo(cx+s*0.75f,cy-s*0.25f,cx+s*0.65f,cy+s*0.55f,cx,cy+s*0.9f);
+                    f.cubicTo(cx-s*0.65f,cy+s*0.55f,cx-s*0.75f,cy-s*0.25f,cx,cy-s);
+                    cv.drawPath(f,p); break;
+                case "check": stroke(sw*1.2f);
+                    line(cv,cx-s*0.62f,cy+s*0.02f,cx-s*0.18f,cy+s*0.52f);
+                    line(cv,cx-s*0.18f,cy+s*0.52f,cx+s*0.68f,cy-s*0.55f); break;
+                case "home": stroke(sw);
+                    line(cv,cx-s*0.9f,cy-s*0.05f,cx,cy-s*0.9f);
+                    line(cv,cx,cy-s*0.9f,cx+s*0.9f,cy-s*0.05f);
+                    line(cv,cx-s*0.62f,cy-s*0.32f,cx-s*0.62f,cy+s*0.85f);
+                    line(cv,cx+s*0.62f,cy-s*0.32f,cx+s*0.62f,cy+s*0.85f);
+                    line(cv,cx-s*0.62f,cy+s*0.85f,cx+s*0.62f,cy+s*0.85f); break;
+                case "sofa": stroke(sw);
+                    cv.drawRoundRect(new RectF(cx-s*0.72f,cy-s*0.72f,cx+s*0.72f,cy+s*0.18f),s*0.24f,s*0.24f,p);
+                    cv.drawRoundRect(new RectF(cx-s,cy-s*0.18f,cx-s*0.62f,cy+s*0.55f),s*0.2f,s*0.2f,p);
+                    cv.drawRoundRect(new RectF(cx+s*0.62f,cy-s*0.18f,cx+s,cy+s*0.55f),s*0.2f,s*0.2f,p);
+                    line(cv,cx-s*0.62f,cy+s*0.42f,cx+s*0.62f,cy+s*0.42f);
+                    line(cv,cx-s*0.72f,cy+s*0.55f,cx-s*0.72f,cy+s*0.88f);
+                    line(cv,cx+s*0.72f,cy+s*0.55f,cx+s*0.72f,cy+s*0.88f); break;
+                case "kitchen": stroke(sw); // fork + knife
+                    line(cv,cx-s*0.55f,cy-s*0.9f,cx-s*0.55f,cy-s*0.25f);
+                    line(cv,cx-s*0.85f,cy-s*0.9f,cx-s*0.85f,cy-s*0.25f);
+                    line(cv,cx-s*0.25f,cy-s*0.9f,cx-s*0.25f,cy-s*0.25f);
+                    line(cv,cx-s*0.85f,cy-s*0.25f,cx-s*0.25f,cy-s*0.25f);
+                    line(cv,cx-s*0.55f,cy-s*0.25f,cx-s*0.55f,cy+s*0.9f);
+                    Path kn=new Path(); kn.moveTo(cx+s*0.35f,cy-s*0.9f);
+                    kn.cubicTo(cx+s*0.85f,cy-s*0.55f,cx+s*0.8f,cy+s*0.05f,cx+s*0.45f,cy+s*0.2f);
+                    kn.lineTo(cx+s*0.45f,cy+s*0.9f); cv.drawPath(kn,p); break;
+                case "bed": stroke(sw);
+                    line(cv,cx-s,cy+s*0.75f,cx-s,cy-s*0.55f);
+                    line(cv,cx-s,cy+s*0.25f,cx+s,cy+s*0.25f);
+                    line(cv,cx+s,cy+s*0.25f,cx+s,cy+s*0.75f);
+                    line(cv,cx-s,cy+s*0.75f,cx+s,cy+s*0.75f);
+                    cv.drawRoundRect(new RectF(cx-s*0.82f,cy-s*0.28f,cx-s*0.18f,cy+s*0.12f),s*0.16f,s*0.16f,p);
+                    line(cv,cx+s*0.05f,cy-s*0.05f,cx+s*0.85f,cy-s*0.05f); break;
+                case "game": stroke(sw); // controller
+                    cv.drawRoundRect(new RectF(cx-s,cy-s*0.52f,cx+s,cy+s*0.62f),s*0.52f,s*0.52f,p);
+                    line(cv,cx-s*0.62f,cy-s*0.08f,cx-s*0.62f,cy+s*0.34f);
+                    line(cv,cx-s*0.83f,cy+s*0.13f,cx-s*0.41f,cy+s*0.13f);
+                    fill(); cv.drawCircle(cx+s*0.42f,cy-s*0.08f,s*0.12f,p);
+                    cv.drawCircle(cx+s*0.68f,cy+s*0.2f,s*0.12f,p); break;
+                case "kids": stroke(sw); // blocks
+                    cv.drawRoundRect(new RectF(cx-s*0.9f,cy+s*0.05f,cx-s*0.05f,cy+s*0.9f),s*0.14f,s*0.14f,p);
+                    cv.drawRoundRect(new RectF(cx+s*0.05f,cy+s*0.05f,cx+s*0.9f,cy+s*0.9f),s*0.14f,s*0.14f,p);
+                    cv.drawRoundRect(new RectF(cx-s*0.42f,cy-s*0.9f,cx+s*0.42f,cy-s*0.05f),s*0.14f,s*0.14f,p);
+                    fill(); cv.drawCircle(cx,cy-s*0.48f,s*0.13f,p); break;
+                case "bath": stroke(sw); // tub + shower head
+                    line(cv,cx-s*0.55f,cy-s*0.9f,cx-s*0.55f,cy-s*0.35f);
+                    line(cv,cx-s*0.55f,cy-s*0.9f,cx-s*0.05f,cy-s*0.9f);
+                    line(cv,cx-s*0.05f,cy-s*0.9f,cx-s*0.05f,cy-s*0.62f);
+                    line(cv,cx-s,cy+s*0.05f,cx+s,cy+s*0.05f);
+                    Path tub=new Path(); tub.moveTo(cx-s*0.88f,cy+s*0.05f);
+                    tub.lineTo(cx-s*0.62f,cy+s*0.68f); tub.lineTo(cx+s*0.62f,cy+s*0.68f);
+                    tub.lineTo(cx+s*0.88f,cy+s*0.05f); cv.drawPath(tub,p);
+                    line(cv,cx-s*0.55f,cy+s*0.68f,cx-s*0.55f,cy+s*0.9f);
+                    line(cv,cx+s*0.55f,cy+s*0.68f,cx+s*0.55f,cy+s*0.9f); break;
+                case "office": stroke(sw); // briefcase
+                    cv.drawRoundRect(new RectF(cx-s,cy-s*0.42f,cx+s,cy+s*0.82f),s*0.18f,s*0.18f,p);
+                    cv.drawRoundRect(new RectF(cx-s*0.38f,cy-s*0.85f,cx+s*0.38f,cy-s*0.42f),s*0.14f,s*0.14f,p);
+                    line(cv,cx-s,cy+s*0.12f,cx+s,cy+s*0.12f);
+                    fill(); cv.drawCircle(cx,cy+s*0.12f,s*0.13f,p); break;
+                default: fill(); // spark
+                    Path st=new Path();
+                    st.moveTo(cx,cy-s); st.lineTo(cx+s*0.24f,cy-s*0.24f); st.lineTo(cx+s,cy);
+                    st.lineTo(cx+s*0.24f,cy+s*0.24f); st.lineTo(cx,cy+s); st.lineTo(cx-s*0.24f,cy+s*0.24f);
+                    st.lineTo(cx-s,cy); st.lineTo(cx-s*0.24f,cy-s*0.24f); st.close(); cv.drawPath(st,p);
+            }
+        }
+    }
+
+
+    /** Full RGB hue/saturation wheel: tap or drag anywhere to pick; brightness via slider.
+     *  Dragging previews only; the color commits when the finger lifts. */
+    class ColorWheelView extends View {
+        interface Listener {
+            void onPreview(int color);
+            void onCommit(int color);
+            void onCancel(int color);
+        }
+        Listener listener;
+        float hue = 218f, sat = 0.85f, val = 1f; // HSV of current color
+        int committedColor = 0xFF256FFF; // last committed color (cancel reverts to it)
+        boolean dragging = false;
+        int lastPreviewColor = 0;
+        Shader sweepShader, radialShader; // cached; recreated only when size changes
+        float shaderCx = -1, shaderCy = -1, shaderR = -1;
+        final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        final Paint ringPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        ColorWheelView(Context c) {
+            super(c);
+            setClickable(true); setFocusable(true);
+            ringPaint.setStyle(Paint.Style.STROKE);
+        }
+        void setListener(Listener l) { listener = l; }
+        void setColor(int color) {
+            float[] hsv = new float[3];
+            Color.colorToHSV(color, hsv);
+            hue = hsv[0]; sat = hsv[1]; val = hsv[2];
+            committedColor = color | 0xFF000000;
+            lastPreviewColor = committedColor;
+            invalidate();
+        }
+        void markCommitted() { committedColor = getColor(); lastPreviewColor = committedColor; }
+        int getColor() { return Color.HSVToColor(new float[]{hue, sat, val}); }
+        float brightness() { return val; }
+        void setBrightness(float v) { val = Math.max(0f, Math.min(1f, v)); invalidate(); }
+        @Override protected void onDraw(Canvas cv) {
+            float w = getWidth(), h = getHeight();
+            float cx = w / 2f, cy = h / 2f;
+            float r = Math.min(w, h) / 2f - dp(20); // room for the selector marker
+            if (sweepShader == null || cx != shaderCx || cy != shaderCy || r != shaderR) {
+                // hue sweep (red at top, clockwise), full saturation/value.
+                // SweepGradient starts at 3 o'clock going clockwise; rotating
+                // the hue stops by +90 puts red (0°) at the top.
+                int[] hues = new int[13];
+                for (int i = 0; i <= 12; i++)
+                    hues[i] = Color.HSVToColor(new float[]{(i * 30f + 90f) % 360f, 1f, 1f});
+                sweepShader = new SweepGradient(cx, cy, hues, null);
+                radialShader = new RadialGradient(cx, cy, r,
+                        new int[]{Color.WHITE, 0x00FFFFFF}, new float[]{0f, 1f}, Shader.TileMode.CLAMP);
+                shaderCx = cx; shaderCy = cy; shaderR = r;
+            }
+            paint.setShader(sweepShader);
+            paint.setStyle(Paint.Style.FILL);
+            cv.drawCircle(cx, cy, r, paint);
+            // saturation: white center fading out
+            paint.setShader(radialShader);
+            cv.drawCircle(cx, cy, r, paint);
+            // brightness: black overlay
+            paint.setShader(null);
+            paint.setColor(Color.argb((int) ((1f - val) * 255), 0, 0, 0));
+            cv.drawCircle(cx, cy, r, paint);
+            // rim
+            ringPaint.setColor(darkMode ? 0x33FFFFFF : 0x22000000);
+            ringPaint.setStrokeWidth(dp(1));
+            cv.drawCircle(cx, cy, r, ringPaint);
+            // Clear selection marker at current hue/sat: exact picked
+            // color inside a thick white ring with a contrasting center
+            // dot. No guide line to the center (it read as a stray
+            // artifact). Grows while dragging.
+            float[] mp = WheelProtocol.markerXY(cx, cy, r, hue, sat);
+            float sx = mp[0], sy = mp[1];
+            int picked = getColor();
+            float sr = dp(dragging ? 20 : 17);
+            paint.setShader(null); paint.setStyle(Paint.Style.FILL);
+            paint.setColor(0x66000000);
+            cv.drawCircle(sx, sy + dp(2), sr + dp(3), paint); // soft shadow
+            paint.setColor(picked);
+            cv.drawCircle(sx, sy, sr, paint);
+            ringPaint.setColor(Color.WHITE); ringPaint.setStrokeWidth(dp(5));
+            cv.drawCircle(sx, sy, sr, ringPaint);
+            ringPaint.setColor(0x88000000); ringPaint.setStrokeWidth(dp(1));
+            cv.drawCircle(sx, sy, sr + dp(3), ringPaint);
+            paint.setColor(luminance(picked) > 0.20 ? 0xFF111318 : Color.WHITE);
+            cv.drawCircle(sx, sy, dp(4), paint); // center dot
+        }
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN: {
+                    // Only start a drag on/near the wheel circle. Taps in
+                    // the square view's corners used to jump the marker to
+                    // the rim; those touches belong to the page scroll.
+                    float cx = getWidth() / 2f, cy = getHeight() / 2f;
+                    float r = Math.min(getWidth(), getHeight()) / 2f - dp(20);
+                    if (!WheelProtocol.isDragStart(e.getX(), e.getY(), cx, cy, r, dp(28)))
+                        return false;
+                    // Claim the gesture immediately (no scroll fighting) and
+                    // ask for unbuffered dispatch so moves arrive 1:1.
+                    if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
+                    if (Build.VERSION.SDK_INT >= 21) requestUnbufferedDispatch(e);
+                    dragging = true;
+                    pick(e.getX(), e.getY());
+                    return true;
+                }
+                case MotionEvent.ACTION_MOVE:
+                    if (!dragging) return false;
+                    pick(e.getX(), e.getY()); // latest point, no smoothing/lag
+                    return true;
+                case MotionEvent.ACTION_UP:
+                    pick(e.getX(), e.getY()); // exact lift-off position
+                    dragging = false;
+                    markCommitted();
+                    invalidate();
+                    performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+                    if (listener != null) listener.onCommit(getColor());
+                    performClick();
+                    if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(false);
+                    return true;
+                case MotionEvent.ACTION_CANCEL:
+                    dragging = false;
+                    setColor(committedColor); // revert preview, nothing saved
+                    if (listener != null) listener.onCancel(committedColor);
+                    if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(false);
+                    return true;
+            }
+            return super.onTouchEvent(e);
+        }
+        @Override public boolean performClick() { super.performClick(); return true; }
+        void pick(float x, float y) {
+            float cx = getWidth() / 2f, cy = getHeight() / 2f;
+            float r = Math.min(getWidth(), getHeight()) / 2f - dp(20);
+            // Exact mapping (WheelProtocol, unit-tested): saturation is
+            // distance/radius with NO scaling, so the marker sits exactly
+            // under the finger; outside the rim it clamps to the rim at
+            // the finger's angle. Hue holds steady through the center
+            // dead zone instead of spinning. Brightness is preserved.
+            float[] hsv = WheelProtocol.touchToHsv(x, y, cx, cy, r, hue, val, dp(10));
+            hue = hsv[0]; sat = hsv[1];
+            invalidate();
+            int color = getColor();
+            if (listener != null && color != lastPreviewColor) {
+                lastPreviewColor = color;
+                listener.onPreview(color);
+            }
+        }
+    }
+
+    // ================= IR output: built-in / USB dongle / audio adapter =================
+    UsbDevice findDongle() {
+        if (usbManager == null) return null;
+        for (UsbDevice d : usbManager.getDeviceList().values())
+            if (DongleProtocol.familyOf(d.getVendorId(), d.getProductId()) != DongleProtocol.FAMILY_NONE)
+                return d;
+        return null;
+    }
+    String dongleStatus() {
+        UsbDevice d = findDongle();
+        if (d == null) return "No supported USB IR dongle plugged in";
+        int fam = DongleProtocol.familyOf(d.getVendorId(), d.getProductId());
+        return DongleProtocol.familyName(fam) + " dongle detected ("
+                + String.format(Locale.US, "%04X:%04X", d.getVendorId(), d.getProductId()) + ")"
+                + (usbManager.hasPermission(d) ? " — ready" : " — tap to grant USB permission");
+    }
+    void requestDonglePermission() {
+        UsbDevice d = findDongle();
+        if (d == null) { toast("Plug in a supported USB-C IR dongle first"); return; }
+        if (usbManager.hasPermission(d)) { toast("Dongle already has permission"); return; }
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT
+                | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
+        PendingIntent pi = PendingIntent.getBroadcast(this, 0,
+                new Intent(USB_PERM_ACTION).setPackage(getPackageName()), flags);
+        usbManager.requestPermission(d, pi);
+    }
+    void transmitAny(IrEncoder.Signal sig) throws Exception {
+        String mode = prefs.getString("ir_output", "auto");
+        if (mode.equals("audio1") || mode.equals("audio2")) { transmitAudio(sig, mode.equals("audio2")); return; }
+        if (mode.equals("usb")) { transmitUsb(sig); return; }
+        if (mode.equals("builtin")) {
+            if (!hasIr()) throw new Exception("No IR blaster found on this phone");
+            transmitCompat(sig); return;
+        }
+        if (hasIr()) { transmitCompat(sig); return; }
+        if (findDongle() != null) { transmitUsb(sig); return; }
+        throw new Exception("No IR blaster or USB dongle found — see Settings, IR output");
+    }
+    void transmitUsb(IrEncoder.Signal sig) throws Exception {
+        final UsbDevice dev = findDongle();
+        if (dev == null) throw new Exception("No supported USB IR dongle plugged in");
+        if (!usbManager.hasPermission(dev)) {
+            requestDonglePermission();
+            throw new Exception("Grant USB permission, then try again");
+        }
+        bg(() -> {
+            String err = null;
+            try { transmitUsbBlocking(dev, sig); }
+            catch (Exception e) { err = e.getMessage(); }
+            if (err != null) { final String fe = err; onUi(() -> toast("Dongle send failed: " + fe)); }
+        });
+    }
+    void transmitUsbBlocking(UsbDevice dev, IrEncoder.Signal sig) throws Exception {
+        int family = DongleProtocol.familyOf(dev.getVendorId(), dev.getProductId());
+        UsbInterface iface = null; UsbEndpoint epIn = null, epOut = null;
+        for (int i = 0; i < dev.getInterfaceCount() && iface == null; i++) {
+            UsbInterface cand = dev.getInterface(i);
+            UsbEndpoint in = null, out = null;
+            for (int e = 0; e < cand.getEndpointCount(); e++) {
+                UsbEndpoint ep = cand.getEndpoint(e);
+                if (ep.getType() != UsbConstants.USB_ENDPOINT_XFER_BULK) continue;
+                if (ep.getDirection() == UsbConstants.USB_DIR_IN) in = ep; else out = ep;
+            }
+            if (in != null && out != null) { iface = cand; epIn = in; epOut = out; }
+        }
+        if (iface == null) throw new Exception("dongle has no bulk endpoints");
+        UsbDeviceConnection conn = usbManager.openDevice(dev);
+        if (conn == null) throw new Exception("could not open dongle");
+        try {
+            if (!conn.claimInterface(iface, true)) throw new Exception("could not claim dongle interface");
+            byte[] tmp = new byte[Math.max(64, epIn.getMaxPacketSize())];
+            while (conn.bulkTransfer(epIn, tmp, tmp.length, 10) > 0) { }
+            List<byte[]> frames;
+            if (family == DongleProtocol.FAMILY_TIQIAA) {
+                byte[] hs = DongleProtocol.tiqiaaHandshake();
+                if (conn.bulkTransfer(epOut, hs, hs.length, 250) <= 0)
+                    throw new Exception("dongle handshake failed");
+                while (conn.bulkTransfer(epIn, tmp, tmp.length, 20) > 0) { }
+                frames = DongleProtocol.tiqiaaFrames(sig.pattern);
+            } else {
+                byte[] ident = DongleProtocol.elkIdentify();
+                if (conn.bulkTransfer(epOut, ident, ident.length, 200) != ident.length)
+                    throw new Exception("dongle identify failed");
+                int subtype = DongleProtocol.ELK_UNKNOWN;
+                long deadline = System.currentTimeMillis() + 600;
+                while (System.currentTimeMillis() < deadline && subtype == DongleProtocol.ELK_UNKNOWN) {
+                    int n = conn.bulkTransfer(epIn, tmp, tmp.length, 150);
+                    if (n > 0) subtype = DongleProtocol.elkSubtype(tmp, n);
+                }
+                if (subtype == DongleProtocol.ELK_UNKNOWN)
+                    throw new Exception("ElkSmart dongle didn't identify itself");
+                frames = DongleProtocol.elkFrames(subtype,
+                        sig.carrierHz > 0 ? sig.carrierHz : 38000, sig.pattern);
+            }
+            for (byte[] frame : frames) {
+                if (conn.bulkTransfer(epOut, frame, frame.length, 400) <= 0)
+                    throw new Exception("dongle write failed");
+                if (family == DongleProtocol.FAMILY_ELKSMART) Thread.sleep(2);
+            }
+            long totalUs = 0; for (int v : sig.pattern) totalUs += Math.max(0, v);
+            Thread.sleep(Math.min(2000, totalUs / 1000 + 30));
+            while (conn.bulkTransfer(epIn, tmp, tmp.length, 20) > 0) { }
+        } finally {
+            try { conn.releaseInterface(iface); } catch (Exception ignored) {}
+            conn.close();
+        }
+    }
+    void transmitAudio(IrEncoder.Signal sig, boolean antiPhase) {
+        bg(() -> {
+            try {
+                short[] pcm = DongleProtocol.audioPcm(
+                        sig.carrierHz > 0 ? sig.carrierHz : 38000, sig.pattern, antiPhase);
+                int bufSize = Math.max(AudioTrack.getMinBufferSize(DongleProtocol.AUDIO_SAMPLE_RATE,
+                        AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT), pcm.length * 2);
+                AudioTrack track;
+                if (Build.VERSION.SDK_INT >= 21) {
+                    track = new AudioTrack(
+                            new AudioAttributes.Builder()
+                                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build(),
+                            new AudioFormat.Builder()
+                                    .setSampleRate(DongleProtocol.AUDIO_SAMPLE_RATE)
+                                    .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
+                                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build(),
+                            bufSize, AudioTrack.MODE_STATIC,
+                            AudioManager.AUDIO_SESSION_ID_GENERATE);
+                } else {
+                    track = new AudioTrack(AudioManager.STREAM_MUSIC,
+                            DongleProtocol.AUDIO_SAMPLE_RATE,
+                            AudioFormat.CHANNEL_OUT_STEREO,
+                            AudioFormat.ENCODING_PCM_16BIT, bufSize,
+                            AudioTrack.MODE_STATIC);
+                }
+                track.write(pcm, 0, pcm.length);
+                if (Build.VERSION.SDK_INT >= 21) track.setVolume(1.0f);
+                else track.setStereoVolume(1.0f, 1.0f);
+                track.play();
+                Thread.sleep(pcm.length / 2 * 1000L / DongleProtocol.AUDIO_SAMPLE_RATE + 120);
+                track.stop(); track.release();
+            } catch (Exception e) {
+                onUi(() -> toast("Audio IR failed: " + e.getMessage()));
+            }
+        });
+    }
+
+    // ================= Smart TVs: first-class network remotes =================
+    // No IR blaster needed: Roku / LG webOS / Fire TV / Android TV /
+    // Samsung controlled over Wi-Fi. Saved in `saved` as type "Smart TV"
+    // with a "smart" {id, platform, ip, mac, on} object; rename/reorder/
+    // delete/backup ride the existing device machinery. IR path unchanged.
+    void showSmartTvSetup() {
+        backAction = this::showTypes;
+        LinearLayout l = root();
+        l.addView(header("Smart TVs", this::showTypes));
+        l.addView(text("No IR blaster needed — control a Roku, LG webOS, Fire TV, "
+                + "Android/Google TV or Samsung over your Wi-Fi: full remote, "
+                + "streaming launch and title search.", 14, SUB, false), lp(-1, -2, 6));
+        // Most popular first: Roku, LG, Fire, Android, Samsung.
+        final int[] order = {0, 4, 2, 1, 3};
+        final String[] chosen = {"roku"};
+        LinearLayout platCard = new LinearLayout(this); platCard.setOrientation(LinearLayout.VERTICAL);
+        platCard.setBackground(round(CARD, 24)); platCard.setPadding(dp(10), dp(10), dp(10), dp(10));
+        final List<Button> platBtns = new ArrayList<>();
+        final List<String> platKeys = new ArrayList<>();
+        Runnable paintPlat = () -> {
+            for (int j = 0; j < platBtns.size(); j++) {
+                boolean sel = platKeys.get(j).equals(chosen[0]);
+                platBtns.get(j).setBackground(round(sel ? BLUE : CHIP, 99));
+                platBtns.get(j).setTextColor(sel ? onAccent() : INK);
+            }
+        };
+        for (int oi = 0; oi < order.length; oi++) {
+            final String key = StreamingProtocol.PLATFORM_KEYS[order[oi]];
+            Button b = btn(StreamingProtocol.PLATFORMS[order[oi]], CHIP, INK, 99);
+            b.setOnClickListener(v -> { chosen[0] = key; paintPlat.run(); });
+            platBtns.add(b); platKeys.add(key);
+            platCard.addView(b, lp(-1, dp(50), oi == 0 ? 0 : 8));
+        }
+        paintPlat.run();
+        l.addView(platCard, lp(-1, -2, 16));
+        final EditText nameField = new EditText(this); styleInput(nameField);
+        nameField.setHint("Name, e.g. Living room TV");
+        nameField.setSingleLine(true); nameField.setTextSize(17);
+        nameField.setBackground(round(CARD, 18));
+        nameField.setPadding(dp(18), dp(16), dp(18), dp(16));
+        l.addView(nameField, lp(-1, -2, 14));
+        final EditText ipField = new EditText(this); styleInput(ipField);
+        ipField.setHint("TV IP address, e.g. 192.168.1.50");
+        ipField.setSingleLine(true);
+        ipField.setInputType(InputType.TYPE_CLASS_PHONE);
+        ipField.setTextSize(17);
+        ipField.setBackground(round(CARD, 18));
+        ipField.setPadding(dp(18), dp(16), dp(18), dp(16));
+        l.addView(ipField, lp(-1, -2, 12));
+        final TextView status = text("", 14, SUB, false);
+        Button discover = btn("Find TVs on my Wi-Fi", CHIP, INK, 99);
+        discover.setOnClickListener(v -> {
+            discover.setEnabled(false);
+            status.setText("Scanning your Wi-Fi…");
+            bg(() -> {
+                List<String[]> found = discoverTvs(chosen[0],
+                        msg -> onUi(() -> status.setText(msg)));
+                onUi(() -> {
+                    discover.setEnabled(true);
+                    if (found.isEmpty()) {
+                        status.setText("No TVs answered. Check the TV is on, on the same "
+                                + "Wi-Fi (not a guest network), and for Fire/Android TV that "
+                                + "ADB debugging is on. Or type its IP above (Fire TV: "
+                                + "Settings → My Fire TV → About → Network).");
+                        return;
+                    }
+                    String[] labels = new String[found.size()];
+                    for (int i = 0; i < found.size(); i++)
+                        labels[i] = found.get(i)[1] + "  •  " + found.get(i)[0];
+                    AlertDialog d = themedDialog().setTitle("Found on your Wi-Fi")
+                        .setItems(labels, (dd, w) -> {
+                            ipField.setText(found.get(w)[0]);
+                            if (!found.get(w)[2].isEmpty()) {
+                                chosen[0] = found.get(w)[2]; paintPlat.run();
+                            }
+                            if (nameField.getText().toString().trim().isEmpty())
+                                nameField.setText(found.get(w)[1].replaceAll("\\s*\\(.*\\)", ""));
+                            status.setText("Picked " + labels[w] + " — now tap Pair & save.");
+                        }).create();
+                    d.setOnShowListener(dd -> styleOledDialog(d));
+                    d.show();
+                });
+            });
+        });
+        l.addView(discover, lp(-1, dp(52), 14));
+        l.addView(text("Pairing notes: Samsung/LG show an Allow prompt on the TV. "
+                + "Android TV / Fire TV need ADB debugging on (Settings → Developer options; "
+                + "Fire TV: My Fire TV → Developer Options) and an Allow prompt the first time. "
+                + "Roku needs Settings → System → Advanced → Control by mobile apps = Enabled. "
+                + "For power-on, enable Wake on LAN / network standby in the TV's settings.",
+                13, SUB, false), lp(-1, -2, 12));
+        Button save = btn("Pair & save", BLUE, onAccent(), 99);
+        save.setOnClickListener(v -> {
+            String ip = ipField.getText().toString().trim();
+            if (!ip.matches("\\d+\\.\\d+\\.\\d+\\.\\d+")) {
+                toast("Find your TV above or enter its IP address"); return;
+            }
+            String name = nameField.getText().toString().trim();
+            if (name.isEmpty()) name = SmartTvProtocol.platformLabel(chosen[0]) + " TV";
+            final String fname = name;
+            status.setText("Pairing… watch the TV for an Allow prompt.");
+            bg(() -> {
+                String err = null; int newIdx = -1;
+                try {
+                    JSONObject s = new JSONObject();
+                    s.put("id", java.util.UUID.randomUUID().toString());
+                    s.put("platform", chosen[0]); s.put("ip", ip); s.put("on", true);
+                    pairTv(s);
+                    JSONObject dev = new JSONObject();
+                    dev.put("name", fname); dev.put("type", "Smart TV");
+                    dev.put("brand", SmartTvProtocol.platformLabel(chosen[0]));
+                    dev.put("model", ""); dev.put("buttons", new JSONObject());
+                    dev.put("smart", s);
+                    saved.add(dev); persistSaved();
+                    newIdx = saved.size() - 1;
+                } catch (Exception e) { err = e.getMessage(); }
+                final String fe = err; final int fi = newIdx;
+                onUi(() -> {
+                    if (fe == null) { toast("Smart TV added — no blaster needed"); showSmartTvPad(fi); }
+                    else status.setText("Pairing failed: " + fe);
+                });
+            });
+        });
+        l.addView(save, lp(-1, dp(56), 16));
+        l.addView(status, lp(-1, -2, 12));
+        setContentView(scroll(l));
+    }
+
+    Button netBtn(int idx, String action, String label, int bg, int fg) {
+        Button b = btn(label, bg, fg, 99); b.setTextSize(16);
+        b.setOnClickListener(v -> sendTvKey(idx, action));
+        return b;
+    }
+    IconView netIconBtn(int idx, String action, String kind, String label, int bg, int fg) {
+        IconView b = new IconView(this, kind, fg, bg, 99, label);
+        b.setContentDescription(label != null ? label : action);
+        b.setOnClickListener(v -> sendTvKey(idx, action));
+        return b;
+    }
+    LinearLayout netRocker(int idx, String up, String down, String label) {
+        LinearLayout col = new LinearLayout(this); col.setOrientation(LinearLayout.VERTICAL);
+        col.setGravity(Gravity.CENTER); col.setBackground(round(CARD, 99));
+        col.setPadding(dp(6), dp(8), dp(6), dp(8));
+        IconView upV = new IconView(this, "up", INK, Color.TRANSPARENT, 99, null);
+        upV.iconScale = 0.20f;
+        upV.setOnClickListener(v -> sendTvKey(idx, up));
+        TextView lab = text(label, 13, SUB, true); lab.setGravity(Gravity.CENTER);
+        IconView downV = new IconView(this, "down", INK, Color.TRANSPARENT, 99, null);
+        downV.iconScale = 0.20f;
+        downV.setOnClickListener(v -> sendTvKey(idx, down));
+        col.addView(upV, new LinearLayout.LayoutParams(dp(76), dp(50)));
+        col.addView(lab);
+        col.addView(downV, new LinearLayout.LayoutParams(dp(76), dp(50)));
+        return col;
+    }
+    void netChipRow(LinearLayout l, int idx, String[][] actions) {
+        LinearLayout row = row();
+        for (int i = 0; i < actions.length; i++) {
+            Button b = netBtn(idx, actions[i][0], actions[i][1], CARD, INK);
+            b.setTextSize(14); b.setPadding(dp(2), dp(6), dp(2), dp(6));
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(54), 1);
+            if (i > 0) p.leftMargin = dp(8);
+            b.setLayoutParams(p); row.addView(b);
+        }
+        l.addView(row, lp(-1, -2, 14));
+    }
+
+    void showSmartTvPad(int idx) {
+        backAction = this::showHome;
+        JSONObject r = saved.get(idx);
+        JSONObject smart = r.optJSONObject("smart");
+        String platform = smart != null ? smart.optString("platform") : "";
+        LinearLayout l = root();
+        LinearLayout padHead = row(); padHead.setGravity(Gravity.CENTER_VERTICAL);
+        IconView padBack = new IconView(this, "back", INK, Color.TRANSPARENT, 99, null);
+        padBack.setLayoutParams(new LinearLayout.LayoutParams(dp(48), dp(48)));
+        padBack.setContentDescription("Back");
+        padBack.setOnClickListener(v -> { pendingNavDir = AnimProtocol.DIR_BACK; showHome(); });
+        padHead.addView(padBack);
+        TextView padTitle = fitTitle(r.optString("name"), 26, INK);
+        padTitle.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+        padTitle.setContentDescription("Rename " + r.optString("name"));
+        padTitle.setOnClickListener(v -> renameDevice(idx, keepingScroll(() -> showSmartTvPad(idx))));
+        padHead.addView(padTitle);
+        IconView pencil = new IconView(this, "pencil", accentInk(), Color.TRANSPARENT, 99, null);
+        pencil.iconScale = 0.27f;
+        pencil.setLayoutParams(new LinearLayout.LayoutParams(dp(52), dp(52)));
+        pencil.setContentDescription("Rename device");
+        pencil.setOnClickListener(v -> renameDevice(idx, keepingScroll(() -> showSmartTvPad(idx))));
+        padHead.addView(pencil);
+        l.addView(padHead);
+        final TextView connStatus = text("Smart TV  •  "
+                + SmartTvProtocol.platformLabel(platform) + "  •  "
+                + (smart != null ? smart.optString("ip") : "") + "  •  checking…",
+                14, SUB, false);
+        l.addView(connStatus, lp(-1, -2, 4));
+        // top row power / input / mute
+        LinearLayout top = row();
+        IconView power = new IconView(this, "power", Color.WHITE, RED, 99, "Power");
+        power.setContentDescription("Power");
+        power.setOnClickListener(v -> smartTvPower(idx, connStatus));
+        power.setLayoutParams(new LinearLayout.LayoutParams(0, dp(56), 1)); top.addView(power);
+        Button input = netBtn(idx, "input", "Input", CARD, INK);
+        LinearLayout.LayoutParams ip2 = new LinearLayout.LayoutParams(0, dp(56), 1);
+        ip2.leftMargin = dp(12); input.setLayoutParams(ip2); top.addView(input);
+        IconView mute = netIconBtn(idx, "mute", "mute", "Mute", CARD, INK);
+        LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(0, dp(56), 1);
+        mp.leftMargin = dp(12); mute.setLayoutParams(mp); top.addView(mute);
+        l.addView(top, lp(-1, -2, 20));
+        // VOL + CH rockers
+        LinearLayout rocks = row(); rocks.setGravity(Gravity.CENTER);
+        rocks.addView(netRocker(idx, "volup", "voldown", "VOL"));
+        LinearLayout ch = netRocker(idx, "chup", "chdown", "CH");
+        LinearLayout.LayoutParams chp = new LinearLayout.LayoutParams(-2, -2);
+        chp.leftMargin = dp(36); ch.setLayoutParams(chp); rocks.addView(ch);
+        l.addView(rocks, lp(-1, -2, 20));
+        // D-pad (same geometry as IR pad)
+        LinearLayout dpad = new LinearLayout(this); dpad.setOrientation(LinearLayout.VERTICAL);
+        dpad.setGravity(Gravity.CENTER_HORIZONTAL);
+        IconView up = netIconBtn(idx, "up", "up", null, CARD, INK); up.iconScale = 0.21f;
+        LinearLayout.LayoutParams upp = new LinearLayout.LayoutParams(dp(84), dp(56));
+        upp.gravity = Gravity.CENTER_HORIZONTAL; dpad.addView(up, upp);
+        LinearLayout mid = row(); mid.setGravity(Gravity.CENTER);
+        IconView left = netIconBtn(idx, "left", "left", null, CARD, INK); left.iconScale = 0.21f;
+        mid.addView(left, new LinearLayout.LayoutParams(dp(84), dp(56)));
+        Button ok = netBtn(idx, "ok", "OK", BLUE, onAccent());
+        LinearLayout.LayoutParams okp = new LinearLayout.LayoutParams(dp(84), dp(56));
+        okp.leftMargin = dp(10); okp.rightMargin = dp(10); mid.addView(ok, okp);
+        IconView right = netIconBtn(idx, "right", "right", null, CARD, INK); right.iconScale = 0.21f;
+        mid.addView(right, new LinearLayout.LayoutParams(dp(84), dp(56)));
+        LinearLayout.LayoutParams midp = new LinearLayout.LayoutParams(-2, -2);
+        midp.topMargin = dp(10); midp.gravity = Gravity.CENTER_HORIZONTAL;
+        dpad.addView(mid, midp);
+        IconView down = netIconBtn(idx, "down", "down", null, CARD, INK); down.iconScale = 0.21f;
+        LinearLayout.LayoutParams downp = new LinearLayout.LayoutParams(dp(84), dp(56));
+        downp.topMargin = dp(10); downp.gravity = Gravity.CENTER_HORIZONTAL;
+        dpad.addView(down, downp);
+        l.addView(dpad, lp(-1, -2, 22));
+        netChipRow(l, idx, new String[][]{{"back", "Back"}, {"home", "Home"},
+                {"menu", "Menu"}, {"info", "Info"}, {"guide", "Guide"}});
+        netChipRow(l, idx, new String[][]{{"rew", "Rew"}, {"play", "Play"},
+                {"pause", "Pause"}, {"ff", "FF"}, {"stop", "Stop"}});
+        // number pad
+        String[][] nums = {{"1", "2", "3"}, {"4", "5", "6"}, {"7", "8", "9"}, {"-", "0", "Enter"}};
+        for (String[] rowNums : nums) {
+            LinearLayout nrow = row();
+            for (int i = 0; i < 3; i++) {
+                final String n = rowNums[i];
+                Button b = btn(n, CARD, INK, 99); b.setTextSize(19);
+                b.setOnClickListener(v -> sendTvKey(idx,
+                        n.equals("Enter") ? "enter" : n.equals("-") ? "back" : "digit" + n));
+                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(56), 1);
+                if (i > 0) p.leftMargin = dp(12);
+                b.setLayoutParams(p); nrow.addView(b);
+            }
+            l.addView(nrow, lp(-1, -2, 12));
+        }
+        // keyboard text entry where the platform supports it
+        if (SmartTvProtocol.supportsTextEntry(platform)) {
+            LinearLayout kbCard = new LinearLayout(this); kbCard.setOrientation(LinearLayout.VERTICAL);
+            kbCard.setBackground(round(CARD, 24)); kbCard.setPadding(dp(18), dp(16), dp(18), dp(16));
+            kbCard.addView(text("Keyboard", 17, INK, true));
+            kbCard.addView(text("Type here, send it to the TV's search/text field.",
+                    13, SUB, false), lp(-1, -2, 4));
+            LinearLayout kbRow = row(); kbRow.setGravity(Gravity.CENTER_VERTICAL);
+            final EditText kb = new EditText(this); styleInput(kb);
+            kb.setHint("Text for the TV…"); kb.setSingleLine(true); kb.setTextSize(15);
+            kb.setBackground(round(CHIP, 99)); kb.setPadding(dp(14), dp(10), dp(10), dp(10));
+            kb.setLayoutParams(new LinearLayout.LayoutParams(0, dp(52), 1));
+            kbRow.addView(kb);
+            Button sendText = btn("Send", BLUE, onAccent(), 99);
+            LinearLayout.LayoutParams stp = new LinearLayout.LayoutParams(dp(92), dp(52));
+            stp.leftMargin = dp(10); sendText.setLayoutParams(stp);
+            sendText.setOnClickListener(v -> {
+                String t = kb.getText().toString().trim();
+                if (t.isEmpty()) { toast("Type something first"); return; }
+                sendTvText(idx, t);
+            });
+            kbRow.addView(sendText);
+            kbCard.addView(kbRow, lp(-1, -2, 12));
+            l.addView(kbCard, lp(-1, -2, 18));
+        }
+        // streaming launch + search (shared with IR TV pads)
+        addStreamingSection(l, idx, r);
+        // connection / rediscovery
+        LinearLayout conn = new LinearLayout(this); conn.setOrientation(LinearLayout.VERTICAL);
+        conn.setBackground(round(CARD, 24)); conn.setPadding(dp(18), dp(16), dp(18), dp(16));
+        conn.addView(text("Connection", 17, INK, true));
+        conn.addView(text("TV not responding? It may have a new IP address (routers "
+                + "reassign them), be asleep, or be on another Wi-Fi. Rediscover it, "
+                + "or re-pair. Power-on needs Wake on LAN / network standby enabled "
+                + "in TV settings — wired Ethernet wakes most reliably.",
+                13, SUB, false), lp(-1, -2, 4));
+        Button rediscover = btn("Find TV again (IP changed)", CHIP, INK, 99);
+        rediscover.setOnClickListener(v -> rediscoverSmartTv(idx, connStatus));
+        conn.addView(rediscover, lp(-1, dp(50), 14));
+        Button repair = btn("Re-pair / change TV", Color.TRANSPARENT, accentInk(), 99);
+        repair.setTextSize(14);
+        repair.setOnClickListener(v -> showLinkTv(idx));
+        conn.addView(repair, lp(-1, dp(44), 6));
+        l.addView(conn, lp(-1, -2, 18));
+        setContentView(scroll(l));
+        // live connection probe
+        if (smart != null) bg(() -> {
+            String st = probeSmartTv(smart);
+            onUi(() -> connStatus.setText("Smart TV  •  "
+                    + SmartTvProtocol.platformLabel(platform) + "  •  "
+                    + smart.optString("ip") + "  •  " + st));
+        });
+    }
+
+    String probeSmartTv(JSONObject smart) {
+        String platform = smart.optString("platform"), ip = smart.optString("ip");
+        try {
+            switch (platform) {
+                case "roku": {
+                    HttpRes res = http("GET", "http://" + ip + ":8060/query/device-info", null, null);
+                    if (res.code == 200 && res.body.contains("device-info")) {
+                        String pm = xmlTag(res.body, "power-mode");
+                        boolean on = !"Standby".equalsIgnoreCase(pm);
+                        try { smart.put("on", on); } catch (Exception ignored) {}
+                        persistSaved();
+                        return on ? "● connected" : "○ standby (power button wakes it)";
+                    }
+                    return "○ not answering — check Wi-Fi / Control by mobile apps";
+                }
+                case "samsung": {
+                    HttpRes res = http("GET", "http://" + ip + ":8001/api/v2/", null, null);
+                    return res.code == 200 ? "● connected"
+                            : "○ not answering — TV may be off or on another Wi-Fi";
+                }
+                case "lg":
+                    return (portOpen(ip, 3001, 900) || portOpen(ip, 3000, 900))
+                            ? "● connected" : "○ not answering — TV may be off (Wake on LAN to wake)";
+                default: {
+                    String out = adbShell(ip, "echo couchcommander");
+                    return out.contains("couchcommander") ? "● connected"
+                            : "○ ADB not answering — check ADB debugging";
+                }
+            }
+        } catch (Exception e) {
+            return "○ unreachable — same Wi-Fi? TV on? Try Find TV again below";
+        }
+    }
+
+    void rediscoverSmartTv(int idx, TextView status) {
+        JSONObject r = saved.get(idx);
+        JSONObject smart = r.optJSONObject("smart");
+        if (smart == null) { showLinkTv(idx); return; }
+        toast("Scanning your Wi-Fi…");
+        bg(() -> {
+            List<String[]> found = discoverTvs(smart.optString("platform"),
+                    msg -> { });
+            onUi(() -> {
+                if (found.isEmpty()) {
+                    toast("No TVs answered — check TV power and Wi-Fi");
+                    return;
+                }
+                String[] labels = new String[found.size()];
+                for (int i = 0; i < found.size(); i++)
+                    labels[i] = found.get(i)[1] + "  •  " + found.get(i)[0]
+                            + (found.get(i)[0].equals(smart.optString("ip")) ? "  (current)" : "");
+                AlertDialog d = themedDialog().setTitle("Found on your Wi-Fi")
+                    .setItems(labels, (dd, w) -> {
+                        try {
+                            smart.put("ip", found.get(w)[0]);
+                            if (!found.get(w)[2].isEmpty())
+                                smart.put("platform", found.get(w)[2]);
+                        } catch (Exception ignored) {}
+                        persistSaved();
+                        toast("TV address updated — " + found.get(w)[0]);
+                        rebuildKeepingScroll(() -> showSmartTvPad(idx));
+                    }).create();
+                d.setOnShowListener(dd -> styleOledDialog(d));
+                d.show();
+            });
+        });
+    }
+
+    void sendTvKey(int idx, String action) {
+        JSONObject r = saved.get(idx);
+        JSONObject smart = r.optJSONObject("smart");
+        if (smart == null) { showLinkTv(idx); return; }
+        bg(() -> {
+            String err = null;
+            try { smartTvKeyBlocking(smart, action); }
+            catch (Exception e) { err = e.getMessage(); }
+            if (err != null) {
+                final String fe = err;
+                onUi(() -> toast("TV said no: " + fe));
+            }
+        });
+    }
+    void sendTvText(int idx, String text) {
+        JSONObject r = saved.get(idx);
+        JSONObject smart = r.optJSONObject("smart");
+        if (smart == null) { showLinkTv(idx); return; }
+        bg(() -> {
+            String err = null;
+            try { smartTvTextBlocking(smart, text); }
+            catch (Exception e) { err = e.getMessage(); }
+            final String fe = err;
+            onUi(() -> toast(fe == null ? "Text sent to TV" : "TV said no: " + fe));
+        });
+    }
+    void smartTvTextBlocking(JSONObject smart, String text) throws Exception {
+        String platform = smart.optString("platform"), ip = smart.optString("ip");
+        switch (platform) {
+            case "roku":
+                for (char c : text.toCharArray())
+                    http("POST", StreamingProtocol.rokuKeyUrl(ip,
+                            "Lit_" + StreamingProtocol.enc(String.valueOf(c))), "", null);
+                break;
+            case "lg":
+                lgRequest(ip, loadSecret("tv_" + smart.optString("id")),
+                        "ssap://com.webos.service.ime/insertText",
+                        "{\"text\":\"" + StreamingProtocol.jsonEscape(text)
+                                + "\",\"replace\":0}");
+                break;
+            case "samsung":
+                throw new Exception("Samsung doesn't let apps type — use the D-pad");
+            default: {
+                String cmd = SmartTvProtocol.adbTextCommand(text);
+                if (cmd == null) throw new Exception("nothing typeable in that text");
+                adbShell(ip, cmd);
+            }
+        }
+    }
+
+    void smartTvKeyBlocking(JSONObject smart, String action) throws Exception {
+        String platform = smart.optString("platform"), ip = smart.optString("ip");
+        switch (platform) {
+            case "roku": {
+                String key = SmartTvProtocol.rokuKey(action);
+                if (key == null) throw new Exception("Roku has no " + action + " key");
+                HttpRes res = http("POST", StreamingProtocol.rokuKeyUrl(ip, key), "", null);
+                if (res.code >= 400)
+                    throw new Exception("Roku rejected it (" + res.code
+                            + ") — enable Control by mobile apps");
+                break;
+            }
+            case "samsung": {
+                String key = SmartTvProtocol.samsungKey(action);
+                if (key == null) throw new Exception("Samsung has no " + action + " key");
+                samsungKey(ip, loadSecret("tv_" + smart.optString("id")), key);
+                break;
+            }
+            case "lg": {
+                String key = loadSecret("tv_" + smart.optString("id"));
+                String uri = SmartTvProtocol.lgSsapUri(action);
+                if (uri != null) { lgRequest(ip, key, uri, null); break; }
+                String button = SmartTvProtocol.lgPointerButton(action);
+                if (button == null) throw new Exception("LG has no " + action + " key");
+                lgPointerKey(ip, key, button);
+                break;
+            }
+            default: {
+                String cmd = SmartTvProtocol.adbKeyCommand(action);
+                if (cmd == null) throw new Exception("no keyevent for " + action);
+                adbShell(ip, cmd);
+            }
+        }
+    }
+
+    /** LG navigation keys ride the pointer-input socket. */
+    void lgPointerKey(String ip, String key, String button) throws Exception {
+        String resp = lgRequestBody(ip, key,
+                "ssap://com.webos.service.networkinput/getPointerInputSocket", null);
+        String path = SmartTvProtocol.parseLgPointerPath(resp);
+        if (path == null)
+            throw new Exception("LG didn't offer a pointer socket — re-pair the TV");
+        // socketPath is a full ws:// or wss:// URL on the TV.
+        boolean tls = path.startsWith("wss://");
+        String rest = path.replaceFirst("^wss?://", "");
+        int slash = rest.indexOf('/');
+        String hostPort = slash >= 0 ? rest.substring(0, slash) : rest;
+        String wsPath = slash >= 0 ? rest.substring(slash) : "/";
+        int colon = hostPort.lastIndexOf(':');
+        String host = colon > 0 ? hostPort.substring(0, colon) : ip;
+        int port = colon > 0 ? Integer.parseInt(hostPort.substring(colon + 1))
+                : (tls ? 3001 : 3000);
+        try (java.net.Socket sock = wsConnect(host, port, wsPath, tls)) {
+            wsSend(sock, SmartTvProtocol.lgPointerMessage(button));
+            Thread.sleep(250);
+        }
+    }
+
+    void smartTvPower(int idx, TextView status) {
+        JSONObject r = saved.get(idx);
+        JSONObject smart = r.optJSONObject("smart");
+        if (smart == null) { showLinkTv(idx); return; }
+        boolean assumedOn = smart.optBoolean("on", true);
+        toast(assumedOn ? "Turning off " + r.optString("name") + "…"
+                : "Waking " + r.optString("name") + "…");
+        bg(() -> {
+            String err = null;
+            try {
+                smartTvPowerBlocking(smart, assumedOn);
+                smart.put("on", !assumedOn);
+                persistSaved();
+            } catch (Exception e) { err = e.getMessage(); }
+            final String fe = err;
+            onUi(() -> {
+                if (fe != null) toast("Power: " + fe);
+                else if (status != null)
+                    status.setText("Smart TV  •  "
+                            + SmartTvProtocol.platformLabel(smart.optString("platform"))
+                            + "  •  " + smart.optString("ip") + "  •  "
+                            + (assumedOn ? "○ standby" : "● waking…"));
+            });
+        });
+    }
+    void smartTvPowerBlocking(JSONObject smart, boolean assumedOn) throws Exception {
+        String platform = smart.optString("platform"), ip = smart.optString("ip");
+        String mac = smart.optString("mac");
+        String plan = SmartTvProtocol.powerTogglePlan(platform, assumedOn,
+                SmartTvProtocol.parseMac(mac) != null);
+        if (plan.equals("off")) {
+            switch (platform) {
+                case "roku": smartTvKeyBlocking(smart, "poweroff"); break;
+                case "samsung":
+                    try { smartTvKeyBlocking(smart, "poweroff"); }
+                    catch (Exception e) { smartTvKeyBlocking(smart, "power"); }
+                    break;
+                case "lg": smartTvKeyBlocking(smart, "poweroff"); break;
+                default: smartTvKeyBlocking(smart, "poweroff"); break; // ADB SLEEP
+            }
+            return;
+        }
+        // Wake: magic packet first (only path for LG), then platform key.
+        if (plan.equals("wol+on")) {
+            byte[] pkt = SmartTvProtocol.wolPacket(mac);
+            udpSend("255.255.255.255", 9, pkt);
+            String own = localIpv4();
+            if (!own.isEmpty())
+                udpSend(own.substring(0, own.lastIndexOf('.')) + ".255", 9, pkt);
+            udpSend(ip, 9, pkt);
+            Thread.sleep(1500);
+        }
+        switch (platform) {
+            case "roku":
+                try { smartTvKeyBlocking(smart, "poweron"); }
+                catch (Exception e) {
+                    if (!plan.equals("wol+on")) throw e;
+                }
+                break;
+            case "samsung":
+                try { smartTvKeyBlocking(smart, "poweron"); }
+                catch (Exception e) {
+                    try { smartTvKeyBlocking(smart, "power"); }
+                    catch (Exception e2) {
+                        if (!plan.equals("wol+on"))
+                            throw new Exception("TV didn't wake — enable Wake on LAN / "
+                                    + "network standby in TV settings (Ethernet wakes best)");
+                    }
+                }
+                break;
+            case "lg":
+                if (!plan.equals("wol+on"))
+                    throw new Exception("LG power-on needs Wake on LAN — re-pair while "
+                            + "the TV is on so we can learn its MAC, and enable "
+                            + "Wake on LAN in TV settings");
+                break; // WoL only
+            default: // Fire / Android: WAKEUP keyevent (ADB must be reachable)
+                try { smartTvKeyBlocking(smart, "poweron"); }
+                catch (Exception e) {
+                    if (!plan.equals("wol+on"))
+                        throw new Exception("TV didn't wake — deep sleep kills ADB; "
+                                + "enable Wake on LAN / network standby, or wake "
+                                + "once with its own remote");
+                }
+                break;
+        }
+    }
+
+
+    // ================= Streaming: launch + search on smart TVs =================
+    void addStreamingSection(LinearLayout l, int idx, JSONObject r) {
+        JSONObject smart = r.optJSONObject("smart");
+        LinearLayout card = new LinearLayout(this); card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(round(CARD, 24)); card.setPadding(dp(18), dp(16), dp(18), dp(16));
+        card.addView(text("Streaming", 17, INK, true));
+        if (smart == null || smart.optString("ip").isEmpty()) {
+            card.addView(text("Link this TV over Wi-Fi to launch Netflix, Disney+, Hulu and more, "
+                    + "and search for a show or movie right from here.", 14, SUB, false), lp(-1, -2, 6));
+            Button link = btn("Link smart TV", BLUE, onAccent(), 99);
+            link.setOnClickListener(v -> showLinkTv(idx));
+            card.addView(link, lp(-1, dp(52), 14));
+            l.addView(card, lp(-1, -2, 18));
+            return;
+        }
+        String platformName = smart.optString("platform");
+        for (int i = 0; i < StreamingProtocol.PLATFORM_KEYS.length; i++)
+            if (StreamingProtocol.PLATFORM_KEYS[i].equals(platformName))
+                platformName = StreamingProtocol.PLATFORMS[i];
+        card.addView(text("Linked: " + platformName + "  •  " + smart.optString("ip"), 13, SUB, false), lp(-1, -2, 4));
+        LinearLayout searchRow = row(); searchRow.setGravity(Gravity.CENTER_VERTICAL);
+        final EditText query = new EditText(this); styleInput(query);
+        query.setHint("Search show or movie…");
+        query.setSingleLine(true); query.setTextSize(15);
+        if (Build.VERSION.SDK_INT >= 26)
+            query.setAutoSizeTextTypeUniformWithConfiguration(11, 15, 1,
+                    TypedValue.COMPLEX_UNIT_SP);
+        query.setBackground(round(CHIP, 99));
+        query.setPadding(dp(14), dp(10), dp(10), dp(10));
+        query.setLayoutParams(new LinearLayout.LayoutParams(0, dp(52), 1));
+        searchRow.addView(query);
+        Button go = btn("Search", BLUE, onAccent(), 99);
+        LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(dp(92), dp(52));
+        gp.leftMargin = dp(10); go.setLayoutParams(gp);
+        go.setOnClickListener(v -> {
+            String title = query.getText().toString().trim();
+            if (title.isEmpty()) { toast("Type a show or movie first"); return; }
+            showServicePicker(idx, r, title);
+        });
+        searchRow.addView(go);
+        card.addView(searchRow, lp(-1, -2, 14));
+        // 2 columns at large font scales so names like Paramount+ /
+        // Prime Video never clip; 3 columns at normal scale.
+        int cols = fontScale() > 1.15f ? 2 : 3;
+        LinearLayout grid = null;
+        for (int i = 0; i < StreamingProtocol.SERVICES.length; i++) {
+            if (i % cols == 0) { grid = row(); card.addView(grid, lp(-1, -2, 10)); }
+            final StreamingProtocol.Service svc = StreamingProtocol.SERVICES[i];
+            Button b = btn(svc.name, CHIP, INK, 99); b.setTextSize(14);
+            b.setOnClickListener(v -> launchService(idx, r, svc, null));
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(52), 1);
+            if (i % cols > 0) p.leftMargin = dp(10);
+            b.setLayoutParams(p); grid.addView(b);
+            if (i == StreamingProtocol.SERVICES.length - 1)
+                for (int k = (i % cols) + 1; k < cols; k++) {
+                    View sp = new View(this);
+                    LinearLayout.LayoutParams spp = new LinearLayout.LayoutParams(0, dp(52), 1);
+                    spp.leftMargin = dp(10); sp.setLayoutParams(spp); grid.addView(sp);
+                }
+        }
+        Button relink = btn("Change linked TV", Color.TRANSPARENT, accentInk(), 99);
+        relink.setTextSize(14);
+        relink.setOnClickListener(v -> showLinkTv(idx));
+        card.addView(relink, lp(-1, dp(44), 8));
+        l.addView(card, lp(-1, -2, 18));
+    }
+    void showServicePicker(int idx, JSONObject r, String title) {
+        String[] names = new String[StreamingProtocol.SERVICES.length + 1];
+        names[0] = "Search on TV (all apps)";
+        for (int i = 0; i < StreamingProtocol.SERVICES.length; i++)
+            names[i + 1] = "Play on " + StreamingProtocol.SERVICES[i].name;
+        AlertDialog dialog = themedDialog().setTitle("\"" + title + "\"")
+            .setItems(names, (d, w) -> {
+                if (w == 0) launchService(idx, r, null, title);
+                else launchService(idx, r, StreamingProtocol.SERVICES[w - 1], title);
+            }).create();
+        dialog.setOnShowListener(d -> styleOledDialog(dialog));
+        dialog.show();
+    }
+    void showLinkTv(int idx) {
+        backAction = () -> showPad(idx);
+        JSONObject r = saved.get(idx);
+        JSONObject smart = r.optJSONObject("smart");
+        LinearLayout l = root();
+        l.addView(header("Link smart TV", () -> showPad(idx)));
+        l.addView(text("Pick what this TV runs, then enter its IP address "
+                + "(TV Settings → Network shows it). Same Wi-Fi required.", 14, SUB, false), lp(-1, -2, 6));
+        final String[] chosen = {smart != null ? smart.optString("platform", "roku") : guessPlatform(r)};
+        LinearLayout platCard = new LinearLayout(this); platCard.setOrientation(LinearLayout.VERTICAL);
+        platCard.setBackground(round(CARD, 24)); platCard.setPadding(dp(10), dp(10), dp(10), dp(10));
+        final List<Button> platBtns = new ArrayList<>();
+        Runnable paintPlat = () -> {
+            for (int j = 0; j < platBtns.size(); j++) {
+                boolean sel = StreamingProtocol.PLATFORM_KEYS[j].equals(chosen[0]);
+                platBtns.get(j).setBackground(round(sel ? BLUE : CHIP, 99));
+                platBtns.get(j).setTextColor(sel ? onAccent() : INK);
+            }
+        };
+        for (int i = 0; i < StreamingProtocol.PLATFORMS.length; i++) {
+            final String key = StreamingProtocol.PLATFORM_KEYS[i];
+            Button b = btn(StreamingProtocol.PLATFORMS[i], CHIP, INK, 99);
+            b.setOnClickListener(v -> { chosen[0] = key; paintPlat.run(); });
+            platBtns.add(b);
+            platCard.addView(b, lp(-1, dp(50), i == 0 ? 0 : 8));
+        }
+        paintPlat.run();
+        l.addView(platCard, lp(-1, -2, 16));
+        final EditText ipField = new EditText(this); styleInput(ipField);
+        ipField.setHint("TV IP address, e.g. 192.168.1.50");
+        ipField.setSingleLine(true);
+        ipField.setInputType(InputType.TYPE_CLASS_PHONE);
+        ipField.setTextSize(17);
+        ipField.setBackground(round(CARD, 18));
+        ipField.setPadding(dp(18), dp(16), dp(18), dp(16));
+        if (smart != null) ipField.setText(smart.optString("ip"));
+        l.addView(ipField, lp(-1, -2, 16));
+        final TextView status = text("", 14, SUB, false);
+        Button discover = btn("Find TVs on my Wi-Fi", CHIP, INK, 99);
+        discover.setOnClickListener(v -> {
+            discover.setEnabled(false);
+            status.setText("Scanning your Wi-Fi…");
+            bg(() -> {
+                List<String[]> found = discoverTvs(chosen[0],
+                        msg -> onUi(() -> status.setText(msg)));
+                onUi(() -> {
+                    discover.setEnabled(true);
+                    if (found.isEmpty()) {
+                        status.setText("No TVs answered. Check the TV is on, on the same "
+                                + "Wi-Fi (not a guest network), and for Fire/Android TV that "
+                                + "ADB debugging is on. Or type its IP above (Fire TV: "
+                                + "Settings → My Fire TV → About → Network).");
+                        return;
+                    }
+                    String[] labels = new String[found.size()];
+                    for (int i = 0; i < found.size(); i++)
+                        labels[i] = found.get(i)[1] + "  •  " + found.get(i)[0];
+                    AlertDialog d = themedDialog().setTitle("Found on your Wi-Fi")
+                        .setItems(labels, (dd, w) -> {
+                            ipField.setText(found.get(w)[0]);
+                            if (!found.get(w)[2].isEmpty()) { chosen[0] = found.get(w)[2]; paintPlat.run(); }
+                            status.setText("Picked " + labels[w] + " — now tap Pair & save.");
+                        }).create();
+                    d.setOnShowListener(dd -> styleOledDialog(d));
+                    d.show();
+                });
+            });
+        });
+        l.addView(discover, lp(-1, dp(52), 14));
+        l.addView(text("Pairing notes: Samsung/LG show an Allow prompt on the TV. "
+                + "Android TV / Fire TV need ADB debugging on (Settings → Developer options; "
+                + "Fire TV: My Fire TV → Developer Options) and an Allow prompt the first time. "
+                + "Roku needs Settings → System → Advanced → Control by mobile apps = Enabled.",
+                13, SUB, false), lp(-1, -2, 12));
+        Button save = btn("Pair & save", BLUE, onAccent(), 99);
+        save.setOnClickListener(v -> {
+            String ip = ipField.getText().toString().trim();
+            if (!ip.matches("\\d+\\.\\d+\\.\\d+\\.\\d+")) { toast("Enter the TV's IP address"); return; }
+            status.setText("Pairing… watch the TV for an Allow prompt.");
+            bg(() -> {
+                String err = null;
+                try {
+                    JSONObject s = new JSONObject();
+                    s.put("id", smart != null && !smart.optString("id").isEmpty()
+                            ? smart.optString("id") : java.util.UUID.randomUUID().toString());
+                    s.put("platform", chosen[0]); s.put("ip", ip);
+                    pairTv(s);
+                    r.put("smart", s);
+                    persistSaved();
+                } catch (Exception e) { err = e.getMessage(); }
+                final String fe = err;
+                onUi(() -> {
+                    if (fe == null) { toast("TV linked"); showPad(idx); }
+                    else status.setText("Pairing failed: " + fe);
+                });
+            });
+        });
+        l.addView(save, lp(-1, dp(56), 16));
+        l.addView(status, lp(-1, -2, 12));
+        setContentView(scroll(l));
+    }
+    String guessPlatform(JSONObject r) {
+        String brand = r.optString("brand").toLowerCase(Locale.US);
+        String model = r.optString("model").toLowerCase(Locale.US);
+        if (brand.contains("samsung")) return "samsung";
+        if (brand.contains("lg")) return "lg";
+        if (brand.contains("amazon") || brand.contains("insignia") || model.contains("fire")) return "firetv";
+        if (model.contains("roku")) return "roku";
+        return "androidtv";
+    }
+    /**
+     * Find TVs three ways in parallel, because no single method covers all:
+     *  1. SSDP M-SEARCH (Roku answers reliably; Samsung/LG usually do;
+     *     Fire TV generally does NOT -- that was Justin's miss).
+     *  2. mDNS/Bonjour PTR queries: _amzn-wplay._tcp (Fire TV),
+     *     _androidtvremote2._tcp (Android/Google TV), _googlecast._tcp.
+     *  3. Subnet port scan of the phone's /24: ADB 5555 (Fire/Android TV
+     *     with ADB debugging on), Roku ECP 8060, Samsung 8001, LG 3000,
+     *     with HTTP identity probes where the platform offers one.
+     * Results merge by IP, specific platform beating generic ADB.
+     * Returns rows {ip, label, platformKey}. Manual IP entry remains.
+     */
+    List<String[]> discoverTvs(String preferredPlatform,
+                               Compat.StrCallback progress) {
+        final Map<String, String[]> found = new java.util.concurrent.ConcurrentHashMap<>();
+        final String ownIp = localIpv4();
+        WifiManager.MulticastLock lock = multicastLock();
+        java.util.concurrent.ExecutorService pool =
+                java.util.concurrent.Executors.newFixedThreadPool(3);
+        try {
+            progress.accept("Scanning your Wi-Fi — asking TVs to identify themselves…");
+            java.util.concurrent.Future<?> ssdp = pool.submit(() -> discoverSsdp(found));
+            java.util.concurrent.Future<?> mdns = pool.submit(() -> discoverMdns(found));
+            java.util.concurrent.Future<?> subnet = pool.submit(() -> {
+                progress.accept("Scanning your Wi-Fi — checking TV ports"
+                        + (ownIp.isEmpty() ? "" : " on " + ownIp.substring(0,
+                                ownIp.lastIndexOf('.')) + ".0/24") + "…");
+                discoverSubnet(found, ownIp, preferredPlatform);
+            });
+            for (java.util.concurrent.Future<?> f :
+                    new java.util.concurrent.Future<?>[]{ssdp, mdns, subnet}) {
+                try { f.get(14, java.util.concurrent.TimeUnit.SECONDS); }
+                catch (Exception ignored) { f.cancel(true); }
+            }
+        } finally {
+            pool.shutdownNow();
+            if (lock != null) try { lock.release(); } catch (Exception ignored) {}
+        }
+        List<String[]> out = new ArrayList<>(found.values());
+        Collections.sort(out, (a, b) -> a[1].compareToIgnoreCase(b[1]));
+        progress.accept(out.isEmpty() ? "Scan finished — no TVs answered."
+                : "Scan finished — found " + out.size() + " TV(s).");
+        return out;
+    }
+    /** Merge a discovery hit; a specific platform/label wins over the
+     *  generic "ADB open" guess for the same IP. */
+    void mergeTv(Map<String, String[]> found, String ip, String label, String platform) {
+        if (ip == null || ip.isEmpty()) return;
+        String[] row = new String[]{ip, label, platform};
+        String[] oldRow = found.get(ip);
+        if (oldRow == null) { found.put(ip, row); return; }
+        boolean oldGeneric = oldRow[1].contains("(ADB)");
+        boolean newGeneric = row[1].contains("(ADB)");
+        if (oldGeneric && !newGeneric) found.put(ip, row);
+        else if (oldGeneric == newGeneric
+                && row[1].length() > oldRow[1].length()) found.put(ip, row);
+    }
+    void discoverSsdp(Map<String, String[]> found) {
+        try (DatagramSocket sock = new DatagramSocket()) {
+            sock.setBroadcast(true); sock.setSoTimeout(400);
+            for (String st : new String[]{"roku:ecp",
+                    "urn:dial-multiscreen-org:service:dial:1",
+                    "urn:schemas-upnp-org:device:MediaRenderer:1", "ssdp:all"}) {
+                String msg = "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\n"
+                        + "MAN: \"ssdp:discover\"\r\nMX: 2\r\nST: " + st + "\r\n\r\n";
+                byte[] data = msg.getBytes(StandardCharsets.UTF_8);
+                sock.send(new DatagramPacket(data, data.length,
+                        InetAddress.getByName("239.255.255.250"), 1900));
+                sock.send(new DatagramPacket(data, data.length,
+                        InetAddress.getByName("255.255.255.255"), 1900));
+            }
+            long deadline = System.currentTimeMillis() + 3500;
+            byte[] buf = new byte[4096];
+            while (System.currentTimeMillis() < deadline) {
+                try {
+                    DatagramPacket p = new DatagramPacket(buf, buf.length);
+                    sock.receive(p);
+                    String resp = new String(p.getData(), 0, p.getLength(), StandardCharsets.UTF_8);
+                    String ip = p.getAddress().getHostAddress();
+                    String low = resp.toLowerCase(Locale.US);
+                    if (low.contains("roku")) mergeTv(found, ip, "Roku TV", "roku");
+                    else if (low.contains("samsung")) mergeTv(found, ip, "Samsung TV", "samsung");
+                    else if (low.contains("webos") || low.contains("lge"))
+                        mergeTv(found, ip, "LG TV", "lg");
+                    else if (low.contains("fire tv") || low.contains("amazon"))
+                        mergeTv(found, ip, "Fire TV", "firetv");
+                    else if (low.contains("android") || low.contains("google"))
+                        mergeTv(found, ip, "Android TV", "androidtv");
+                } catch (Exception timeout) { }
+            }
+        } catch (Exception ignored) { }
+    }
+    void discoverMdns(Map<String, String[]> found) {
+        String[] services = {"_amzn-wplay._tcp.local", "_androidtvremote2._tcp.local",
+                "_googlecast._tcp.local", "_roku._tcp.local"};
+        try (DatagramSocket sock = new DatagramSocket()) {
+            sock.setBroadcast(true); sock.setSoTimeout(400);
+            InetAddress group = InetAddress.getByName("224.0.0.251");
+            long deadline = System.currentTimeMillis() + 4000;
+            int sends = 0;
+            byte[] buf = new byte[4096];
+            while (System.currentTimeMillis() < deadline) {
+                if (sends < 2) {
+                    for (String svc : services) {
+                        byte[] q = StreamingProtocol.mdnsQuery(svc);
+                        sock.send(new DatagramPacket(q, q.length, group, 5353));
+                    }
+                    sends++;
+                }
+                try {
+                    DatagramPacket p = new DatagramPacket(buf, buf.length);
+                    sock.receive(p);
+                    // Service/instance names ride in the packet (possibly
+                    // compressed); printable scan is enough to classify,
+                    // and the source address is the TV.
+                    String text = new String(p.getData(), 0, p.getLength(),
+                            StandardCharsets.ISO_8859_1);
+                    String[] guess = StreamingProtocol.tvPlatformForMdns(text);
+                    if (guess != null)
+                        mergeTv(found, p.getAddress().getHostAddress(), guess[0], guess[1]);
+                } catch (Exception timeout) { }
+            }
+        } catch (Exception ignored) { }
+    }
+    void discoverSubnet(Map<String, String[]> found, String ownIp, String preferred) {
+        List<String> hosts = StreamingProtocol.subnetHosts(ownIp);
+        if (hosts.isEmpty()) return;
+        java.util.concurrent.ExecutorService pool =
+                java.util.concurrent.Executors.newFixedThreadPool(64);
+        List<java.util.concurrent.Future<?>> futures = new ArrayList<>();
+        for (String ip : hosts) {
+            futures.add(pool.submit(() -> probeTvHost(found, ip, preferred)));
+        }
+        pool.shutdown();
+        try { pool.awaitTermination(12, java.util.concurrent.TimeUnit.SECONDS); }
+        catch (Exception ignored) { }
+        pool.shutdownNow();
+    }
+    void probeTvHost(Map<String, String[]> found, String ip, String preferred) {
+        // Roku ECP: identity probe confirms + names it.
+        if (portOpen(ip, 8060, 250)) {
+            String body = httpProbe(ip, 8060, "/query/device-info", 700);
+            if (body.contains("device-info") || body.toLowerCase(Locale.US).contains("roku")) {
+                String name = xmlTag(body, "user-device-name");
+                if (name.isEmpty()) name = xmlTag(body, "friendly-device-name");
+                mergeTv(found, ip, name.isEmpty() ? "Roku TV" : "Roku TV (" + name + ")", "roku");
+                return;
+            }
+        }
+        // Samsung Tizen REST.
+        if (portOpen(ip, 8001, 250)) {
+            String body = httpProbe(ip, 8001, "/api/v2/", 700);
+            String low = body.toLowerCase(Locale.US);
+            if (low.contains("samsung") || low.contains("tizen") || body.contains("\"device\"")) {
+                String name = jsonStringField(body, "name");
+                mergeTv(found, ip, name.isEmpty() ? "Samsung TV"
+                        : "Samsung TV (" + name + ")", "samsung");
+                return;
+            }
+        }
+        // LG webOS (3000 plain / 3001 secure): port + HTTP banner check.
+        if (portOpen(ip, 3000, 250)) {
+            String body = httpProbe(ip, 3000, "/", 700).toLowerCase(Locale.US);
+            if (body.contains("webos") || body.contains("lg") || body.isEmpty()) {
+                mergeTv(found, ip, "LG TV", "lg");
+                return;
+            }
+        }
+        // ADB: Fire TV / Android TV with ADB debugging on. Platform is a
+        // guess -- prefer what the user already picked for this TV.
+        if (portOpen(ip, 5555, 250)) {
+            boolean fire = "firetv".equals(preferred);
+            mergeTv(found, ip, fire ? "Fire TV (ADB)" : "Android / Fire TV (ADB)",
+                    fire ? "firetv" : "androidtv");
+        }
+    }
+    String xmlTag(String body, String tag) {
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("<" + tag + ">([^<]+)</" + tag + ">").matcher(body);
+        return m.find() ? m.group(1).trim() : "";
+    }
+    String jsonStringField(String body, String field) {
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("\"" + field + "\"\\s*:\\s*\"([^\"]+)\"").matcher(body);
+        return m.find() ? m.group(1).trim() : "";
+    }
+    /** Short-timeout HTTP GET returning a body snippet ("" on failure). */
+    String httpProbe(String ip, int port, String path, int timeoutMs) {
+        try (java.net.Socket s = new java.net.Socket()) {
+            s.connect(new InetSocketAddress(ip, port), timeoutMs);
+            s.setSoTimeout(timeoutMs);
+            OutputStream out = s.getOutputStream();
+            out.write(("GET " + path + " HTTP/1.0\r\nHost: " + ip + "\r\n\r\n")
+                    .getBytes(StandardCharsets.UTF_8));
+            out.flush();
+            InputStream in = s.getInputStream();
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[4096]; int n;
+            while (bos.size() < 16384 && (n = in.read(buf)) > 0) bos.write(buf, 0, n);
+            return new String(bos.toByteArray(), StandardCharsets.UTF_8);
+        } catch (Exception e) { return ""; }
+    }
+    String localIpv4() {
+        try {
+            WifiManager wm = (WifiManager) getApplicationContext()
+                    .getSystemService(Context.WIFI_SERVICE);
+            if (wm != null && wm.getConnectionInfo() != null) {
+                int ip = wm.getConnectionInfo().getIpAddress();
+                if (ip != 0) return (ip & 0xFF) + "." + ((ip >> 8) & 0xFF) + "."
+                        + ((ip >> 16) & 0xFF) + "." + ((ip >> 24) & 0xFF);
+            }
+        } catch (Exception ignored) { }
+        try {
+            java.util.Enumeration<java.net.NetworkInterface> ifs =
+                    java.net.NetworkInterface.getNetworkInterfaces();
+            while (ifs.hasMoreElements()) {
+                java.util.Enumeration<InetAddress> addrs = ifs.nextElement().getInetAddresses();
+                while (addrs.hasMoreElements()) {
+                    InetAddress a = addrs.nextElement();
+                    if (!a.isLoopbackAddress() && a.isSiteLocalAddress()
+                            && a.getHostAddress().contains("."))
+                        return a.getHostAddress();
+                }
+            }
+        } catch (Exception ignored) { }
+        return "";
+    }
+    boolean portOpen(String ip, int port) { return portOpen(ip, port, 600); }
+    boolean portOpen(String ip, int port, int timeoutMs) {
+        try (java.net.Socket s = new java.net.Socket()) {
+            s.connect(new InetSocketAddress(ip, port), timeoutMs);
+            return true;
+        } catch (Exception e) { return false; }
+    }
+    void pairTv(JSONObject smart) throws Exception {
+        String platform = smart.optString("platform"), ip = smart.optString("ip");
+        switch (platform) {
+            case "roku": {
+                HttpRes res = http("GET", "http://" + ip + ":8060/query/device-info", null, null);
+                if (res.code != 200 || !res.body.contains("device-info"))
+                    throw new Exception("no Roku answered at " + ip + " (check Control by mobile apps is Enabled)");
+                break;
+            }
+            case "samsung": {
+                HttpRes res = http("GET", "http://" + ip + ":8001/api/v2/", null, null);
+                if (res.code != 200) throw new Exception("no Samsung TV answered at " + ip);
+                String token = samsungPair(ip);
+                if (token != null) storeSecret("tv_" + smart.optString("id"), token);
+                break;
+            }
+            case "lg": {
+                String key = lgPair(ip, loadSecret("tv_" + smart.optString("id")));
+                if (key != null) storeSecret("tv_" + smart.optString("id"), key);
+                break;
+            }
+            default: {
+                String out = adbShell(ip, "echo couchcommander");
+                if (!out.contains("couchcommander"))
+                    throw new Exception("ADB didn't answer — enable ADB/Network debugging on the TV and accept the prompt");
+            }
+        }
+        captureTvMac(smart); // best effort; enables Wake-on-LAN power-on
+    }
+    /** Learn the TV's MAC while it's awake so power-on can Wake-on-LAN. */
+    void captureTvMac(JSONObject smart) {
+        try {
+            String platform = smart.optString("platform"), ip = smart.optString("ip");
+            String mac = "";
+            switch (platform) {
+                case "roku": {
+                    HttpRes res = http("GET", "http://" + ip + ":8060/query/device-info", null, null);
+                    mac = SmartTvProtocol.findMacField(res.body,
+                            "wifi-mac", "ethernet-mac", "mac-address");
+                    break;
+                }
+                case "samsung": {
+                    HttpRes res = http("GET", "http://" + ip + ":8001/api/v2/", null, null);
+                    mac = SmartTvProtocol.findMacField(res.body,
+                            "macAddress", "mac", "wifiMac");
+                    break;
+                }
+                case "lg": {
+                    String key = loadSecret("tv_" + smart.optString("id"));
+                    try {
+                        String body = lgRequestBody(ip, key,
+                                "ssap://system/getSystemInfo", null);
+                        mac = SmartTvProtocol.findMacField(body,
+                                "macAddress", "mac", "wifiMac");
+                    } catch (Exception ignored) {}
+                    break;
+                }
+                default: {
+                    String out = adbShell(ip, "cat /sys/class/net/wlan0/address; "
+                            + "cat /sys/class/net/eth0/address; ip link show wlan0; "
+                            + "ip link show eth0");
+                    mac = SmartTvProtocol.findMac(out);
+                }
+            }
+            if (!mac.isEmpty()) smart.put("mac", mac);
+        } catch (Exception ignored) { }
+    }
+    void launchService(int idx, JSONObject r, StreamingProtocol.Service svc, String title) {
+        JSONObject smart = r.optJSONObject("smart");
+        if (smart == null) { showLinkTv(idx); return; }
+        toast(title == null ? "Opening " + svc.name + "…"
+                : svc == null ? "Searching \"" + title + "\" on TV…"
+                : "Searching \"" + title + "\" on " + svc.name + "…");
+        bg(() -> {
+            String err = null;
+            try { launchServiceBlocking(smart, svc, title); }
+            catch (Exception e) { err = e.getMessage(); }
+            if (err != null) { final String fe = err; onUi(() -> toast("TV said no: " + fe)); }
+        });
+    }
+    void launchServiceBlocking(JSONObject smart, StreamingProtocol.Service svc, String title) throws Exception {
+        String platform = smart.optString("platform"), ip = smart.optString("ip");
+        switch (platform) {
+            case "roku": {
+                if (svc == null) {
+                    HttpRes res = http("POST", StreamingProtocol.rokuSearchUrl(ip, title), "", null);
+                    if (res.code >= 400) throw new Exception("Roku search rejected (" + res.code + ") — enable Control by mobile apps");
+                    break;
+                }
+                int appId = svc.rokuId;
+                try {
+                    HttpRes apps = http("GET", "http://" + ip + ":8060/query/apps", null, null);
+                    appId = StreamingProtocol.rokuAppId(svc, StreamingProtocol.parseRokuApps(apps.body));
+                } catch (Exception ignored) {}
+                if (appId == 0) throw new Exception(svc.name + " isn't installed on this Roku");
+                HttpRes res = http("POST", StreamingProtocol.rokuLaunchUrl(ip, appId), "", null);
+                if (res.code >= 400) throw new Exception("Roku launch rejected (" + res.code + ")");
+                if (title != null) {
+                    Thread.sleep(3500);
+                    for (char c : title.toCharArray())
+                        http("POST", StreamingProtocol.rokuKeyUrl(ip,
+                                "Lit_" + StreamingProtocol.enc(String.valueOf(c))), "", null);
+                }
+                break;
+            }
+            case "samsung": {
+                if (svc == null) {
+                    samsungKey(ip, loadSecret("tv_" + smart.optString("id")), "KEY_SEARCH");
+                    onUi(() -> toast("TV search is open — pick a result with the D-pad"));
+                    break;
+                }
+                boolean ok = false;
+                for (String id : new String[]{svc.samsungAppId, svc.name}) {
+                    if (id == null || id.isEmpty()) continue;
+                    try {
+                        HttpRes res = http("POST", StreamingProtocol.samsungLaunchUrl(ip, id), "", null);
+                        if (res.code < 400) { ok = true; break; }
+                    } catch (Exception ignored) {}
+                }
+                if (!ok) throw new Exception(svc.name + " launch failed (app id varies by region/model)");
+                if (title != null)
+                    onUi(() -> toast(svc.name + " is open — Samsung doesn't let apps type searches, use its search with the D-pad"));
+                break;
+            }
+            case "lg": {
+                String key = loadSecret("tv_" + smart.optString("id"));
+                if (svc == null) {
+                    lgRequest(ip, key, "ssap://system.launcher/launch",
+                            "{\"id\":\"com.webos.app.discovery\"}");
+                    break;
+                }
+                lgRequest(ip, key, "ssap://system.launcher/launch",
+                        "{\"id\":\"" + svc.lgAppId + "\"}");
+                if (title != null) {
+                    Thread.sleep(3000);
+                    try { lgRequest(ip, key, "ssap://com.webos.service.ime/insertText",
+                            "{\"text\":\"" + StreamingProtocol.jsonEscape(title) + "\",\"replace\":0}"); }
+                    catch (Exception ignored) { }
+                }
+                break;
+            }
+            default: {
+                String cmd = svc == null
+                        ? StreamingProtocol.adbGlobalSearchCommand(title)
+                        : title == null ? StreamingProtocol.adbLaunchCommand(svc)
+                        : StreamingProtocol.adbSearchCommand(svc, title);
+                String out = adbShell(ip, cmd);
+                if (out.contains("Error") && out.contains("not exist"))
+                    throw new Exception(svc != null ? svc.name + " isn't installed on this TV" : "search failed");
+            }
+        }
+    }
+
+    // ---------- Samsung / LG WebSocket clients (hand-rolled) ----------
+    java.net.Socket wsConnect(String ip, int port, String path, boolean tls) throws Exception {
+        java.net.Socket sock;
+        if (tls) {
+            javax.net.ssl.SSLContext ctx = javax.net.ssl.SSLContext.getInstance("TLS");
+            ctx.init(null, new javax.net.ssl.TrustManager[]{new javax.net.ssl.X509TrustManager() {
+                public void checkClientTrusted(java.security.cert.X509Certificate[] c, String a) {}
+                public void checkServerTrusted(java.security.cert.X509Certificate[] c, String a) {}
+                public java.security.cert.X509Certificate[] getAcceptedIssuers() { return new java.security.cert.X509Certificate[0]; }
+            }}, new java.security.SecureRandom());
+            sock = Compat.tls12Factory(ctx.getSocketFactory()).createSocket();
+        } else sock = new java.net.Socket();
+        sock.connect(new InetSocketAddress(ip, port), 6000);
+        sock.setSoTimeout(15000);
+        OutputStream out = sock.getOutputStream();
+        out.write(StreamingProtocol.wsHandshakeRequest(ip, port, path)
+                .getBytes(StandardCharsets.UTF_8));
+        out.flush();
+        InputStream in = sock.getInputStream();
+        ByteArrayOutputStream head = new ByteArrayOutputStream();
+        int matched = 0;
+        while (matched < 4) {
+            int b = in.read();
+            if (b < 0) throw new Exception("TV closed the connection");
+            head.write(b);
+            matched = (b == "\r\n\r\n".charAt(matched)) ? matched + 1 : (b == '\r' ? 1 : 0);
+        }
+        String resp = head.toString("UTF-8");
+        if (!resp.contains("101")) throw new Exception("WebSocket upgrade refused");
+        return sock;
+    }
+    void wsSend(java.net.Socket sock, String text) throws Exception {
+        OutputStream out = sock.getOutputStream();
+        out.write(StreamingProtocol.wsTextFrame(text));
+        out.flush();
+    }
+    String wsReadUntil(java.net.Socket sock, String needle, long timeoutMs) throws Exception {
+        InputStream in = sock.getInputStream();
+        sock.setSoTimeout(1000);
+        byte[] buf = new byte[65536];
+        int len = 0;
+        long deadline = System.currentTimeMillis() + timeoutMs;
+        while (System.currentTimeMillis() < deadline) {
+            String[] frame = StreamingProtocol.wsDecodeFrame(buf, len);
+            if (frame != null) {
+                int consumed = Integer.parseInt(frame[1]);
+                System.arraycopy(buf, consumed, buf, 0, len - consumed);
+                len -= consumed;
+                if (frame[0] != null && (needle == null || frame[0].contains(needle)))
+                    return frame[0];
+                continue;
+            }
+            try {
+                int n = in.read(buf, len, buf.length - len);
+                if (n < 0) break;
+                len += n;
+            } catch (java.net.SocketTimeoutException ignored) {}
+        }
+        return null;
+    }
+    String samsungPair(String ip) throws Exception {
+        String name = Base64.encodeToString("Couch Commander".getBytes(StandardCharsets.UTF_8),
+                Base64.NO_WRAP);
+        try (java.net.Socket sock = wsConnect(ip, 8002,
+                StreamingProtocol.samsungWsPath(name, null), true)) {
+            String msg = wsReadUntil(sock, "ms.channel.connect", 45000);
+            if (msg == null) throw new Exception("no answer — accept the Allow prompt on the TV");
+            return StreamingProtocol.parseSamsungToken(msg);
+        }
+    }
+    void samsungKey(String ip, String token, String key) throws Exception {
+        String name = Base64.encodeToString("Couch Commander".getBytes(StandardCharsets.UTF_8),
+                Base64.NO_WRAP);
+        try (java.net.Socket sock = wsConnect(ip, 8002,
+                StreamingProtocol.samsungWsPath(name, token), true)) {
+            wsReadUntil(sock, "ms.channel.connect", 10000);
+            wsSend(sock, StreamingProtocol.samsungKeyJson(key));
+            Thread.sleep(300);
+        }
+    }
+    String lgPair(String ip, String existingKey) throws Exception {
+        Exception last = null;
+        for (int[] cfg : new int[][]{{3001, 1}, {3000, 0}}) {
+            try (java.net.Socket sock = wsConnect(ip, cfg[0], "/", cfg[1] == 1)) {
+                wsSend(sock, StreamingProtocol.lgRegisterJson(existingKey));
+                String msg = wsReadUntil(sock, "registered", 60000);
+                String key = StreamingProtocol.parseLgClientKey(msg);
+                if (key != null) return key;
+                if (msg != null) return existingKey;
+                last = new Exception("no answer — accept the pairing prompt on the TV");
+            } catch (Exception e) { last = e; }
+        }
+        throw last != null ? last : new Exception("LG pairing failed");
+    }
+    void lgRequest(String ip, String key, String uri, String payload) throws Exception {
+        lgRequestBody(ip, key, uri, payload);
+    }
+    String lgRequestBody(String ip, String key, String uri, String payload) throws Exception {
+        Exception last = null;
+        for (int[] cfg : new int[][]{{3001, 1}, {3000, 0}}) {
+            try (java.net.Socket sock = wsConnect(ip, cfg[0], "/", cfg[1] == 1)) {
+                wsSend(sock, StreamingProtocol.lgRegisterJson(key));
+                String reg = wsReadUntil(sock, "registered", 20000);
+                if (reg == null) throw new Exception("LG didn't accept the pairing key — re-link the TV");
+                wsSend(sock, StreamingProtocol.lgRequestJson("req1", uri, payload));
+                String resp = wsReadUntil(sock, "req1", 8000);
+                if (resp != null && resp.contains("\"error\""))
+                    throw new Exception("LG refused the request");
+                return resp == null ? "" : resp;
+            } catch (Exception e) { last = e; }
+        }
+        throw last != null ? last : new Exception("LG request failed");
+    }
+
+    // ---------- ADB client (Android TV / Fire TV) ----------
+    java.security.KeyPair adbKeyCache;
+    // Combined single-secret storage ("adb_keypair" = privB64 + "." + pubB64)
+    // so the pair can never be half-written / mismatched by interleaved
+    // stores; legacy adb_priv/adb_pub are read as fallback and migrated.
+    // synchronized: parallel launches must never race into generating two
+    // identities and storing priv from one with pub from the other.
+    synchronized java.security.KeyPair adbKeyPair() throws Exception {
+        if (adbKeyCache != null) return adbKeyCache;
+        java.security.KeyFactory kf = java.security.KeyFactory.getInstance("RSA");
+        String priv = "", pub = "";
+        String combined = loadSecret("adb_keypair");
+        if (combined.contains(".")) {
+            String[] parts = combined.split("\\.", 2);
+            priv = parts[0]; pub = parts[1];
+        }
+        if (priv.isEmpty() || pub.isEmpty()) {
+            priv = loadSecret("adb_priv"); pub = loadSecret("adb_pub");
+        }
+        if (!priv.isEmpty() && !pub.isEmpty()) {
+            try {
+                java.security.KeyPair kp = new java.security.KeyPair(
+                        kf.generatePublic(new java.security.spec.X509EncodedKeySpec(
+                                Base64.decode(pub, Base64.NO_WRAP))),
+                        kf.generatePrivate(new java.security.spec.PKCS8EncodedKeySpec(
+                                Base64.decode(priv, Base64.NO_WRAP))));
+                // Verify the pair matches using the real ADB AUTH signing
+                // construction (token-as-SHA1-digest), not SHA1withRSA.
+                byte[] probe = new byte[20];
+                new java.security.SecureRandom().nextBytes(probe);
+                java.security.interfaces.RSAPrivateKey privKey =
+                        (java.security.interfaces.RSAPrivateKey) kp.getPrivate();
+                java.security.interfaces.RSAPublicKey pubKey =
+                        (java.security.interfaces.RSAPublicKey) kp.getPublic();
+                byte[] sig = StreamingProtocol.adbSignToken(
+                        privKey.getPrivateExponent(), privKey.getModulus(), probe);
+                if (StreamingProtocol.adbVerifyToken(
+                        pubKey.getPublicExponent(), pubKey.getModulus(), probe, sig)) {
+                    if (combined.isEmpty()) // migrate legacy pair to combined secret
+                        storeSecret("adb_keypair", priv + "." + pub);
+                    adbKeyCache = kp; return kp;
+                }
+                adbAuthStep("stored ADB key pair failed self-check — regenerating");
+            } catch (Exception corrupt) {
+                adbAuthStep("stored ADB key unreadable (" + corrupt.getClass().getSimpleName()
+                        + ") — regenerating");
+            }
+        }
+        java.security.KeyPairGenerator gen = java.security.KeyPairGenerator.getInstance("RSA");
+        gen.initialize(2048);
+        java.security.KeyPair kp = gen.generateKeyPair();
+        String privB64 = Base64.encodeToString(kp.getPrivate().getEncoded(), Base64.NO_WRAP);
+        String pubB64 = Base64.encodeToString(kp.getPublic().getEncoded(), Base64.NO_WRAP);
+        storeSecret("adb_keypair", privB64 + "." + pubB64);
+        storeSecret("adb_priv", privB64);
+        storeSecret("adb_pub", pubB64);
+        adbKeyCache = kp;
+        adbAuthStep("new ADB identity generated, MD5 "
+                + StreamingProtocol.adbMd5Fingerprint(
+                        ((java.security.interfaces.RSAPublicKey) kp.getPublic()).getModulus(),
+                        ((java.security.interfaces.RSAPublicKey) kp.getPublic()).getPublicExponent()));
+        return kp;
+    }
+    void adbAuthLog(String result) {
+        String when = new java.text.SimpleDateFormat("MMM d, h:mm a",
+                java.util.Locale.US).format(new java.util.Date());
+        prefs.edit().putString("adb_last_auth", when + " \u2014 " + result).commit();
+    }
+    /** Timestamped handshake step log shown in Settings (last connection). */
+    synchronized void adbAuthStep(String step) {
+        String when = new java.text.SimpleDateFormat("h:mm:ss a",
+                java.util.Locale.US).format(new java.util.Date());
+        String prev = prefs.getString("adb_auth_steps", "");
+        String next = (prev.isEmpty() ? "" : prev + "\n") + when + "  " + step;
+        String[] lines = next.split("\n");
+        if (lines.length > 14) {
+            StringBuilder sb = new StringBuilder();
+            for (int i = lines.length - 14; i < lines.length; i++) {
+                if (sb.length() > 0) sb.append("\n");
+                sb.append(lines[i]);
+            }
+            next = sb.toString();
+        }
+        prefs.edit().putString("adb_auth_steps", next).commit();
+    }
+    void adbAuthStepsClear(String ip) {
+        prefs.edit().putString("adb_auth_steps", "").commit();
+        adbAuthStep("connecting to " + ip + ":5555");
+    }
+    /** MD5 fingerprint of the stored ADB identity (same format/value as the
+     *  TV prompt), without generating a key just because Settings opened. */
+    String adbFingerprintForSettings() {
+        try {
+            java.security.interfaces.RSAPublicKey rsa = null;
+            if (adbKeyCache != null) {
+                rsa = (java.security.interfaces.RSAPublicKey) adbKeyCache.getPublic();
+            } else {
+                String pub = "";
+                String combined = loadSecret("adb_keypair");
+                if (combined.contains(".")) pub = combined.split("\\.", 2)[1];
+                if (pub.isEmpty()) pub = loadSecret("adb_pub");
+                if (pub.isEmpty())
+                    return "Not created yet \u2014 created on first Android TV / Fire TV launch";
+                rsa = (java.security.interfaces.RSAPublicKey)
+                        java.security.KeyFactory.getInstance("RSA").generatePublic(
+                                new java.security.spec.X509EncodedKeySpec(
+                                        Base64.decode(pub, Base64.NO_WRAP)));
+            }
+            return StreamingProtocol.adbMd5Fingerprint(
+                    rsa.getModulus(), rsa.getPublicExponent());
+        } catch (Exception e) {
+            return "Stored key unreadable \u2014 reset the ADB identity below";
+        }
+    }
+    // One kept-alive ADB connection per TV: repeated launches reuse the
+    // authenticated session instead of re-running AUTH every time (also a
+    // mitigation if a TV is slow to trust). Dropped + reconnected once on
+    // any failure.
+    java.net.Socket adbSock;
+    InputStream adbIn;
+    OutputStream adbOut;
+    String adbSockIp;
+    int adbLocalId = 1;
+    synchronized void adbCloseCached() {
+        try { if (adbSock != null) adbSock.close(); } catch (Exception ignored) {}
+        adbSock = null; adbIn = null; adbOut = null; adbSockIp = null;
+    }
+    synchronized String adbShell(String ip, String command) throws Exception {
+        boolean reused = adbSock != null && ip.equals(adbSockIp)
+                && adbSock.isConnected() && !adbSock.isClosed();
+        try {
+            return adbShellOnce(ip, command, reused);
+        } catch (Exception e) {
+            adbCloseCached();
+            if (reused) {
+                adbAuthStep("kept-alive connection failed (" + e.getMessage()
+                        + ") — reconnecting fresh");
+                return adbShellOnce(ip, command, false);
+            }
+            throw e;
+        }
+    }
+    String adbShellOnce(String ip, String command, boolean reused) throws Exception {
+        if (!reused) {
+            adbAuthStepsClear(ip);
+            java.security.KeyPair kp = adbKeyPair();
+            java.net.Socket sock = new java.net.Socket();
+            sock.connect(new InetSocketAddress(ip, 5555), 6000);
+            sock.setSoTimeout(60000); // Allow prompt may need a human
+            adbSock = sock; adbSockIp = ip;
+            adbIn = sock.getInputStream(); adbOut = sock.getOutputStream();
+            adbOut.write(StreamingProtocol.adbPacket(StreamingProtocol.ADB_CNXN,
+                    0x01000000, 256 * 1024, "host::couchcommander\0".getBytes(StandardCharsets.UTF_8)));
+            adbOut.flush();
+            adbAuthStep("CNXN sent (version 0x01000000, maxdata 256K)");
+            boolean sentSignature = false;
+            boolean sentPublicKey = false;
+            int authRounds = 0;
+            while (true) {
+                Object[] msg = adbRead(adbIn);
+                int cmd = (Integer) msg[0], arg0 = (Integer) msg[1];
+                byte[] payload = (byte[]) msg[3];
+                if (cmd == StreamingProtocol.ADB_CNXN) {
+                    adbAuthStep("CNXN received from TV — authenticated"
+                            + (sentPublicKey ? " after Allow prompt"
+                               : sentSignature ? " by signature, no prompt" : " with no auth"));
+                    adbAuthLog(sentPublicKey
+                            ? "public key sent, prompt shown and allowed \u2014 next launch should connect with no prompt"
+                            : sentSignature
+                            ? "signature accepted \u2014 connected with no prompt"
+                            : "connected without an auth prompt");
+                    break;
+                }
+                if (cmd == StreamingProtocol.ADB_AUTH && arg0 == 1) {
+                    if (++authRounds > 4) {
+                        adbAuthStep("too many AUTH rounds — giving up");
+                        throw new Exception("ADB auth loop — revoke USB debugging "
+                                + "authorizations on the TV and try again");
+                    }
+                    adbAuthStep("AUTH token received (" + payload.length + " bytes)");
+                    if (!sentSignature) {
+                        // adbd treats the 20-byte token as the SHA-1 digest
+                        // itself (RSA_verify NID_sha1, DigestInfo prefix
+                        // ending 04 14). Only sign here; the public key is
+                        // sent ONLY if adbd answers with a second AUTH
+                        // token (signature not recognized), never on a
+                        // timer -- a premature pubkey triggers the prompt.
+                        java.security.interfaces.RSAPrivateKey privKey =
+                                (java.security.interfaces.RSAPrivateKey) kp.getPrivate();
+                        byte[] signature = StreamingProtocol.adbSignToken(
+                                privKey.getPrivateExponent(), privKey.getModulus(), payload);
+                        adbOut.write(StreamingProtocol.adbPacket(StreamingProtocol.ADB_AUTH,
+                                2, 0, signature));
+                        sentSignature = true;
+                        adbAuthStep("signature sent (AUTH type 2)");
+                    } else if (!sentPublicKey) {
+                        java.security.interfaces.RSAPublicKey rsa =
+                                (java.security.interfaces.RSAPublicKey) kp.getPublic();
+                        adbOut.write(StreamingProtocol.adbPacket(StreamingProtocol.ADB_AUTH, 3, 0,
+                                StreamingProtocol.adbPublicKeyPayload(
+                                        rsa.getModulus(), rsa.getPublicExponent(),
+                                        "couchcommander@phone")));
+                        sentPublicKey = true;
+                        sentSignature = false; // sign again if adbd re-challenges
+                        adbAuthStep("signature not recognized — public key sent (AUTH type 3), "
+                                + "MD5 " + StreamingProtocol.adbMd5Fingerprint(
+                                        rsa.getModulus(), rsa.getPublicExponent())
+                                + ", Allow prompt expected");
+                        adbAuthLog("signature not recognized \u2014 public key sent, "
+                                + "Allow prompt expected on the TV");
+                    } else {
+                        adbAuthStep("AUTH token after public key — signing fresh token");
+                        java.security.interfaces.RSAPrivateKey privKey =
+                                (java.security.interfaces.RSAPrivateKey) kp.getPrivate();
+                        adbOut.write(StreamingProtocol.adbPacket(StreamingProtocol.ADB_AUTH, 2, 0,
+                                StreamingProtocol.adbSignToken(privKey.getPrivateExponent(),
+                                        privKey.getModulus(), payload)));
+                        sentSignature = true;
+                    }
+                    adbOut.flush();
+                    continue;
+                }
+                adbAuthStep("handshake failed (unexpected ADB message 0x"
+                        + Integer.toHexString(cmd) + " arg0=" + arg0 + ")");
+                adbAuthLog("handshake failed (unexpected ADB message)");
+                throw new Exception("ADB handshake failed — is ADB debugging on?");
+            }
+            adbSock.setSoTimeout(20000);
+        } else {
+            adbAuthStep("reusing authenticated connection to " + ip);
+        }
+        int localId = adbLocalId++;
+        adbOut.write(StreamingProtocol.adbPacket(StreamingProtocol.ADB_OPEN, localId, 0,
+                ("shell:" + command + "\0").getBytes(StandardCharsets.UTF_8)));
+        adbOut.flush();
+        StringBuilder output = new StringBuilder();
+        int remoteId = 0;
+        while (true) {
+            Object[] msg = adbRead(adbIn);
+            int cmd = (Integer) msg[0], arg0 = (Integer) msg[1];
+            byte[] payload = (byte[]) msg[3];
+            if (cmd == StreamingProtocol.ADB_OKAY) remoteId = arg0;
+            else if (cmd == StreamingProtocol.ADB_WRTE) {
+                output.append(new String(payload, StandardCharsets.UTF_8));
+                adbOut.write(StreamingProtocol.adbPacket(
+                        StreamingProtocol.ADB_OKAY, localId, remoteId, null));
+                adbOut.flush();
+            } else if (cmd == StreamingProtocol.ADB_CLSE) break;
+        }
+        return output.toString();
+    }
+    Object[] adbRead(InputStream in) throws Exception {
+        byte[] head = readFully(in, 24);
+        int cmd = StreamingProtocol.readLe(head, 0);
+        int arg0 = StreamingProtocol.readLe(head, 4);
+        int arg1 = StreamingProtocol.readLe(head, 8);
+        int len = StreamingProtocol.readLe(head, 12);
+        byte[] payload = len > 0 ? readFully(in, len) : new byte[0];
+        return new Object[]{cmd, arg0, arg1, payload};
+    }
+    byte[] readFully(InputStream in, int n) throws Exception {
+        byte[] buf = new byte[n];
+        int off = 0;
+        while (off < n) {
+            int r = in.read(buf, off, n - off);
+            if (r < 0) throw new Exception("connection closed");
+            off += r;
+        }
+        return buf;
+    }
+
+    /** Solid red circle with a drawn white power glyph (font glyphs for ⏻ are unreliable). */
+    class PowerButton extends View {
+        final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        final Paint glyph = new Paint(Paint.ANTI_ALIAS_FLAG);
+        PowerButton(Context c) {
+            super(c);
+            setClickable(true); setFocusable(false);
+            glyph.setColor(Color.WHITE); glyph.setStyle(Paint.Style.STROKE);
+            glyph.setStrokeCap(Paint.Cap.ROUND);
+        }
+        @Override protected void onDraw(Canvas cv) {
+            float w = getWidth(), h = getHeight(), cx = w / 2f, cy = h / 2f;
+            float r = Math.min(w, h) / 2f - dp(3);
+            boolean pressed = isPressed();
+            // soft shadow
+            fill.setColor(0x33E53935);
+            cv.drawCircle(cx, cy + dp(2), r, fill);
+            // red disc (darker + slightly smaller while pressed)
+            fill.setColor(pressed ? 0xFFC62828 : RED);
+            cv.drawCircle(cx, cy, pressed ? r - dp(2) : r, fill);
+            // power glyph: arc open at top + vertical stem
+            float gr = r * 0.46f;
+            glyph.setStrokeWidth(Math.max(dp(3), r * 0.13f));
+            cv.drawArc(new RectF(cx - gr, cy - gr + dp(2), cx + gr, cy + gr + dp(2)),
+                    -52, 284, false, glyph);
+            cv.drawLine(cx, cy - gr - dp(3), cx, cy - dp(1), glyph);
+        }
+        @Override public void setPressed(boolean p) {
+            super.setPressed(p); invalidate();
+            if (animEnabled())
+                animate().scaleX(p ? 0.92f : 1f).scaleY(p ? 0.92f : 1f)
+                        .setDuration(AnimProtocol.PRESS_MS)
+                        .setInterpolator(DECEL).start();
+        }
+    }
+}

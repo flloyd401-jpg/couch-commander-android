@@ -1,0 +1,301 @@
+import com.tookus.irremote.DongleProtocol;
+import com.tookus.irremote.StreamingProtocol;
+import java.math.BigInteger;
+import java.util.Arrays;
+import java.util.List;
+
+/** Unit tests: USB dongle framing, audio IR PCM, streaming builders. */
+public class TestDongleStreaming {
+    static int pass = 0, fail = 0;
+    static void check(String name, boolean ok) {
+        if (ok) pass++; else { fail++; System.out.println("FAIL: " + name); }
+    }
+    public static void main(String[] args) throws Exception {
+        // --- dongle recognition ---
+        check("tiqiaa vid1", DongleProtocol.familyOf(0x10C4, 0x8468) == DongleProtocol.FAMILY_TIQIAA);
+        check("tiqiaa vid2", DongleProtocol.familyOf(0x045E, 0x8468) == DongleProtocol.FAMILY_TIQIAA);
+        check("elk", DongleProtocol.familyOf(0x045C, 0x0134) == DongleProtocol.FAMILY_ELKSMART);
+        check("unknown", DongleProtocol.familyOf(0x1234, 0x5678) == DongleProtocol.FAMILY_NONE);
+        check("wrong pid", DongleProtocol.familyOf(0x10C4, 0x1234) == DongleProtocol.FAMILY_NONE);
+
+        // --- Tiqiaa framing: NEC-like pattern ---
+        int[] nec = new int[67];
+        nec[0] = 9000; nec[1] = 4500;
+        for (int i = 2; i < 66; i++) nec[i] = (i % 2 == 0) ? 560 : 560;
+        nec[66] = 560;
+        List<byte[]> frames = DongleProtocol.tiqiaaFrames(nec);
+        check("tiqiaa frames nonempty", !frames.isEmpty());
+        byte[] f0 = frames.get(0);
+        check("tiqiaa header", f0[0] == 0x02 && f0[1] == f0.length - 2);
+        check("tiqiaa ST", f0[5] == 0x53 && f0[6] == 0x54);
+        check("tiqiaa D", f0[8] == 0x44 && f0[9] == 0x00);
+        // 9000us mark = 562 units -> chunks 127,127,127,127,54 with high bit
+        check("tiqiaa mark chunks", (f0[10] & 0xFF) == 0xFF && (f0[14] & 0xFF) == (54 | 0x80));
+        byte[] last = frames.get(frames.size() - 1);
+        check("tiqiaa EN tail", last[last.length - 2] == 0x45 && last[last.length - 1] == 0x4E);
+        check("tiqiaa frame count fields", f0[3] == frames.size() && f0[4] == 1);
+        byte[] hs = DongleProtocol.tiqiaaHandshake();
+        check("tiqiaa handshake", hs.length == 11 && hs[5] == 0x53 && hs[10] == 0x4E);
+
+        // --- ElkSmart ---
+        check("elk identify", Arrays.equals(DongleProtocol.elkIdentify(),
+                new byte[]{(byte) 0xFC, (byte) 0xFC, (byte) 0xFC, (byte) 0xFC}));
+        check("elk subtype d552", DongleProtocol.elkSubtype(
+                new byte[]{(byte) 0xFC, (byte) 0xFC, (byte) 0xFC, (byte) 0xFC, 0x70, 0x01}, 6)
+                == DongleProtocol.ELK_D552);
+        check("elk subtype d226", DongleProtocol.elkSubtype(
+                new byte[]{(byte) 0xFC, (byte) 0xFC, (byte) 0xFC, (byte) 0xFC, 0x02, (byte) 0xAA}, 6)
+                == DongleProtocol.ELK_D226);
+        List<byte[]> elk = DongleProtocol.elkFrames(DongleProtocol.ELK_D552, 38000, nec);
+        check("elk header", elk.get(0)[0] == (byte) 0xFF && elk.get(0)[3] == (byte) 0xFF);
+        List<byte[]> elk226 = DongleProtocol.elkFrames(DongleProtocol.ELK_D226, 38000, nec);
+        check("elk d226 frames", !elk226.isEmpty() && elk226.get(0)[0] == (byte) 0xFF);
+        check("elk frame sizes", elk.stream().allMatch(f -> f.length <= 63));
+
+        // --- audio PCM ---
+        short[] pcm = DongleProtocol.audioPcm(38000, new int[]{9000, 4500, 560, 560}, true);
+        check("audio length", pcm.length > 2 * (14620 * 48 / 1000));
+        boolean anti = true, silentSpace = true;
+        for (int i = 0; i < 400; i++) if (pcm[i * 2] != -pcm[i * 2 + 1]) anti = false;
+        int spaceStart = 9000 * 48 / 1000;
+        for (int i = spaceStart + 5; i < spaceStart + 100; i++)
+            if (pcm[i * 2] != 0) silentSpace = false;
+        check("audio anti-phase", anti);
+        check("audio space silent", silentSpace);
+        short[] mono = DongleProtocol.audioPcm(38000, new int[]{9000, 4500}, false);
+        boolean inPhase = true;
+        for (int i = 0; i < 400; i++) if (mono[i * 2] != mono[i * 2 + 1]) inPhase = false;
+        check("audio mono in-phase", inPhase);
+
+        // --- streaming catalog ---
+        check("services", StreamingProtocol.SERVICES.length == 10);
+        check("netflix roku", StreamingProtocol.service("netflix").rokuId == 12);
+        check("disney pkg", StreamingProtocol.service("disney").androidPackage
+                .equals("com.disney.disneyplus"));
+        check("search url enc", StreamingProtocol.searchUrl(
+                StreamingProtocol.service("youtube"), "breaking bad")
+                .equals("https://www.youtube.com/results?search_query=breaking%20bad"));
+        check("roku launch", StreamingProtocol.rokuLaunchUrl("192.168.1.5", 12)
+                .equals("http://192.168.1.5:8060/launch/12"));
+        check("roku search", StreamingProtocol.rokuSearchUrl("192.168.1.5", "the office")
+                .contains("keyword=the%20office&launch=true"));
+        List<String[]> apps = StreamingProtocol.parseRokuApps(
+                "<apps><app id=\"12\" type=\"appl\">Netflix</app>"
+                + "<app id=\"999\" type=\"appl\">Discovery+</app></apps>");
+        check("roku apps parse", apps.size() == 2 && apps.get(1)[0].equals("999"));
+        check("roku match installed", StreamingProtocol.rokuAppId(
+                StreamingProtocol.service("discovery"), apps) == 999);
+        check("roku fallback id", StreamingProtocol.rokuAppId(
+                StreamingProtocol.service("hulu"), apps) == 2285);
+        check("samsung launch", StreamingProtocol.samsungLaunchUrl("10.0.0.2", "11101200001")
+                .equals("http://10.0.0.2:8001/api/v2/applications/11101200001"));
+        check("samsung token", "abc123".equals(StreamingProtocol.parseSamsungToken(
+                "{\"event\":\"ms.channel.connect\",\"data\":{\"token\":\"abc123\"}}")));
+        check("samsung key json", StreamingProtocol.samsungKeyJson("KEY_SEARCH")
+                .contains("SendRemoteKey"));
+        check("lg register", StreamingProtocol.lgRegisterJson("k1")
+                .contains("\"client-key\":\"k1\"")
+                && StreamingProtocol.lgRegisterJson(null).contains("LAUNCH"));
+        check("lg launch", StreamingProtocol.lgLaunchJson("r", "netflix")
+                .contains("ssap://system.launcher/launch"));
+        check("lg client key", "xyz".equals(StreamingProtocol.parseLgClientKey(
+                "{\"type\":\"registered\",\"payload\":{\"client-key\":\"xyz\"}}")));
+        check("adb launch", StreamingProtocol.adbLaunchCommand(StreamingProtocol.service("netflix"))
+                .contains("com.netflix.ninja"));
+        check("adb search", StreamingProtocol.adbSearchCommand(
+                StreamingProtocol.service("disney"), "moana").contains("disneyplus.com/search"));
+
+        // --- ADB wire ---
+        byte[] pkt = StreamingProtocol.adbPacket(StreamingProtocol.ADB_CNXN, 0x01000000, 262144,
+                "host::x\0".getBytes("UTF-8"));
+        check("adb packet len", pkt.length == 24 + 8);
+        check("adb magic", StreamingProtocol.readLe(pkt, 20)
+                == (StreamingProtocol.ADB_CNXN ^ 0xFFFFFFFF));
+        check("adb crc", StreamingProtocol.readLe(pkt, 16)
+                == 104+111+115+116+58+58+120);
+        // pubkey payload: generate a real key and verify structure decodes
+        java.security.KeyPairGenerator gen = java.security.KeyPairGenerator.getInstance("RSA");
+        gen.initialize(2048);
+        java.security.interfaces.RSAPublicKey rsa =
+                (java.security.interfaces.RSAPublicKey) gen.generateKeyPair().getPublic();
+        byte[] pub = StreamingProtocol.adbPublicKeyPayload(
+                rsa.getModulus(), rsa.getPublicExponent(), "cc@phone");
+        String pubStr = new String(pub, "UTF-8");
+        byte[] raw = java.util.Base64.getDecoder().decode(pubStr.split(" ")[0]);
+        check("adb pubkey size", raw.length == 4 + 4 + 256 + 256 + 4);
+        check("adb pubkey words", StreamingProtocol.readLe(raw, 0) == 64);
+        check("adb pubkey exponent", StreamingProtocol.readLe(raw, raw.length - 4) == 65537);
+        // modulus round-trip (little endian)
+        byte[] modLe = Arrays.copyOfRange(raw, 8, 8 + 256);
+        byte[] modBe = new byte[256];
+        for (int i = 0; i < 256; i++) modBe[i] = modLe[255 - i];
+        check("adb pubkey modulus", new BigInteger(1, modBe).equals(rsa.getModulus()));
+
+        // --- WebSocket framing ---
+        byte[] frame = StreamingProtocol.wsTextFrame("hello");
+        check("ws frame header", frame[0] == (byte) 0x81 && (frame[1] & 0x80) != 0
+                && (frame[1] & 0x7F) == 5);
+        // server-style unmasked frame decode
+        byte[] server = new byte[]{(byte) 0x81, 0x05, 'h', 'e', 'l', 'l', 'o'};
+        String[] dec = StreamingProtocol.wsDecodeFrame(server, server.length);
+        check("ws decode", dec != null && dec[0].equals("hello")
+                && Integer.parseInt(dec[1]) == 7);
+        check("ws decode incomplete", StreamingProtocol.wsDecodeFrame(server, 4) == null);
+        String hsReq = StreamingProtocol.wsHandshakeRequest("10.0.0.2", 8002, "/api");
+        check("ws handshake", hsReq.contains("Upgrade: websocket")
+                && hsReq.contains("Sec-WebSocket-Key:"));
+
+
+        // --- ADB identity persistence (v4.7 regression) ---
+        // Simulate store -> app restart -> load: encoded keypair must reload
+        // byte-identical and produce the identical pubkey payload, or Fire TV
+        // re-prompts "Allow USB debugging?" on every launch.
+        {
+            java.security.KeyPair kp = gen.generateKeyPair();
+            java.security.KeyFactory kf2 = java.security.KeyFactory.getInstance("RSA");
+            String privB64 = java.util.Base64.getEncoder().encodeToString(kp.getPrivate().getEncoded());
+            String pubB64 = java.util.Base64.getEncoder().encodeToString(kp.getPublic().getEncoded());
+            for (int restart = 0; restart < 3; restart++) {
+                java.security.KeyPair reloaded = new java.security.KeyPair(
+                        kf2.generatePublic(new java.security.spec.X509EncodedKeySpec(
+                                java.util.Base64.getDecoder().decode(pubB64))),
+                        kf2.generatePrivate(new java.security.spec.PKCS8EncodedKeySpec(
+                                java.util.Base64.getDecoder().decode(privB64))));
+                java.security.interfaces.RSAPublicKey r2 =
+                        (java.security.interfaces.RSAPublicKey) reloaded.getPublic();
+                byte[] payload2 = StreamingProtocol.adbPublicKeyPayload(
+                        r2.getModulus(), r2.getPublicExponent(), "couchcommander@phone");
+                byte[] payload1 = StreamingProtocol.adbPublicKeyPayload(
+                        ((java.security.interfaces.RSAPublicKey) kp.getPublic()).getModulus(), ((java.security.interfaces.RSAPublicKey) kp.getPublic()).getPublicExponent(), "couchcommander@phone");
+                check("adb identity stable restart " + restart, Arrays.equals(payload1, payload2));
+                // Fingerprint (Settings diagnostic) must be restart-stable.
+                java.security.interfaces.RSAPublicKey r1 =
+                        (java.security.interfaces.RSAPublicKey) kp.getPublic();
+                check("adb fingerprint stable restart " + restart,
+                        StreamingProtocol.adbKeyFingerprint(r1.getModulus(),
+                                r1.getPublicExponent(), "couchcommander@phone")
+                        .equals(StreamingProtocol.adbKeyFingerprint(r2.getModulus(),
+                                r2.getPublicExponent(), "couchcommander@phone")));
+                // Signature from reloaded private key, built the AOSP way
+                // (token IS the SHA-1 digest), verifies against original public.
+                byte[] tok = new byte[20]; new java.security.SecureRandom().nextBytes(tok);
+                java.security.interfaces.RSAPrivateKey rp =
+                        (java.security.interfaces.RSAPrivateKey) reloaded.getPrivate();
+                byte[] sgn = StreamingProtocol.adbSignToken(
+                        rp.getPrivateExponent(), rp.getModulus(), tok);
+                // MD5 fingerprint = TV prompt value: MD5 of decoded binary
+                // struct, colon format, stable, != MD5 of base64 payload.
+                String md5fp = StreamingProtocol.adbMd5Fingerprint(
+                        r1.getModulus(), r1.getPublicExponent());
+                byte[] md5want = java.security.MessageDigest.getInstance("MD5")
+                        .digest(StreamingProtocol.adbPublicKeyBinary(
+                                r1.getModulus(), r1.getPublicExponent()));
+                StringBuilder md5sb = new StringBuilder();
+                for (int i = 0; i < md5want.length; i++) {
+                    if (i > 0) md5sb.append(':');
+                    md5sb.append(String.format("%02X", md5want[i] & 0xFF));
+                }
+                check("adb MD5 fingerprint value restart " + restart,
+                        md5fp.equals(md5sb.toString()));
+                check("adb MD5 fingerprint format restart " + restart,
+                        md5fp.matches("([0-9A-F]{2}:){15}[0-9A-F]{2}"));
+                check("adb MD5 fingerprint stable restart " + restart,
+                        md5fp.equals(StreamingProtocol.adbMd5Fingerprint(
+                                r2.getModulus(), r2.getPublicExponent())));
+                check("adb signature verifies restart " + restart,
+                        StreamingProtocol.adbVerifyToken(r1.getPublicExponent(),
+                                r1.getModulus(), tok, sgn));
+            }
+        }
+        // --- ADB AUTH signature format (v4.8 regression) ---
+        // adbd: RSA_verify(NID_sha1, token, 20, sig, ...) -- token treated as
+        // the digest. SHA1withRSA hashes again and must NOT verify; that was
+        // the repeat "Allow USB debugging?" prompt on Fire TV.
+        {
+            java.security.KeyPair kp = gen.generateKeyPair();
+            java.security.interfaces.RSAPrivateKey rp =
+                    (java.security.interfaces.RSAPrivateKey) kp.getPrivate();
+            java.security.interfaces.RSAPublicKey ru =
+                    (java.security.interfaces.RSAPublicKey) kp.getPublic();
+            byte[] tok = new byte[20];
+            for (int i = 0; i < 20; i++) tok[i] = (byte) i;
+            // Encoded message structure: 00 01 FF..FF 00 DigestInfo token
+            byte[] em = StreamingProtocol.adbAuthEncodedMessage(tok, 256);
+            check("adb EM header", em[0] == 0 && em[1] == 1 && em[2] == (byte) 0xFF);
+            int sep = 256 - 15 - 20 - 1;
+            check("adb EM separator", em[sep] == 0 && em[sep - 1] == (byte) 0xFF);
+            // Exact DigestInfo prefix, asserted independently of the code
+            // under test. Last byte MUST be 0x14 (20 = SHA-1 digest size);
+            // v4.8 shipped 0x10 and adbd rejected every signature while
+            // self-consistent tests passed.
+            byte[] wantPrefix = {0x30,0x21,0x30,0x09,0x06,0x05,0x2B,0x0E,
+                    0x03,0x02,0x1A,0x05,0x00,0x04,0x14};
+            check("adb EM digestinfo exact prefix", Arrays.equals(
+                    Arrays.copyOfRange(em, sep + 1, sep + 16), wantPrefix));
+            check("adb EM token verbatim", Arrays.equals(
+                    Arrays.copyOfRange(em, 256 - 20, 256), tok));
+            byte[] sig = StreamingProtocol.adbSignToken(
+                    rp.getPrivateExponent(), rp.getModulus(), tok);
+            check("adb sig length", sig.length == 256);
+            check("adb sig verifies adbd-style", StreamingProtocol.adbVerifyToken(
+                    ru.getPublicExponent(), ru.getModulus(), tok, sig));
+            // Independent check: raw public-key decrypt recovers the EM.
+            javax.crypto.Cipher rawCipher = javax.crypto.Cipher.getInstance("RSA/ECB/NoPadding");
+            rawCipher.init(javax.crypto.Cipher.DECRYPT_MODE, kp.getPublic());
+            check("adb sig raw decrypt = EM", Arrays.equals(rawCipher.doFinal(sig), em));
+            // The old buggy construction must fail adbd-style verification.
+            java.security.Signature sg = java.security.Signature.getInstance("SHA1withRSA");
+            sg.initSign(kp.getPrivate()); sg.update(tok);
+            check("old SHA1withRSA sig rejected adbd-style",
+                    !StreamingProtocol.adbVerifyToken(ru.getPublicExponent(),
+                            ru.getModulus(), tok, sg.sign()));
+            // Wrong token must fail too.
+            byte[] tok2 = tok.clone(); tok2[0] ^= 1;
+            check("adb sig wrong token rejected", !StreamingProtocol.adbVerifyToken(
+                    ru.getPublicExponent(), ru.getModulus(), tok2, sig));
+            // Pubkey Montgomery fields: n0inv * modulus == -1 (mod 2^32),
+            // rr == 2^(2*2048) mod modulus (little-endian in payload).
+            byte[] payload = StreamingProtocol.adbPublicKeyPayload(
+                    ru.getModulus(), ru.getPublicExponent(), "couchcommander@phone");
+            String payloadStr = new String(payload, "UTF-8");
+            check("adb pubkey payload terminator", payloadStr.endsWith(" couchcommander@phone\0"));
+            byte[] rawKey = java.util.Base64.getDecoder().decode(payloadStr.split(" ")[0]);
+            BigInteger two32 = BigInteger.ONE.shiftLeft(32);
+            BigInteger n0inv = BigInteger.valueOf(
+                    StreamingProtocol.readLe(rawKey, 4) & 0xFFFFFFFFL);
+            check("adb pubkey n0inv", n0inv.multiply(ru.getModulus()).mod(two32)
+                    .equals(two32.subtract(BigInteger.ONE)));
+            byte[] rrLe = Arrays.copyOfRange(rawKey, 8 + 256, 8 + 512);
+            byte[] rrBe = new byte[256];
+            for (int i = 0; i < 256; i++) rrBe[i] = rrLe[255 - i];
+            check("adb pubkey rr", new BigInteger(1, rrBe).equals(
+                    BigInteger.ONE.shiftLeft(4096).mod(ru.getModulus())));
+        }
+        // --- TV discovery helpers (v4.8: Fire TV ignores SSDP) ---
+        {
+            byte[] q = StreamingProtocol.mdnsQuery("_amzn-wplay._tcp.local");
+            check("mdns qdcount", q[4] == 0 && q[5] == 1);
+            check("mdns first label", q[12] == 11
+                    && new String(q, 13, 11, "UTF-8").equals("_amzn-wplay"));
+            check("mdns qtype ptr", q[q.length - 4] == 0 && q[q.length - 3] == 12
+                    && q[q.length - 2] == 0 && q[q.length - 1] == 1);
+            check("mdns root label", q[q.length - 5] == 0);
+            check("mdns firetv guess", "firetv".equals(
+                    StreamingProtocol.tvPlatformForMdns("x_amzn-wplay._tcp.local")[1]));
+            check("mdns androidtv guess", "androidtv".equals(
+                    StreamingProtocol.tvPlatformForMdns("_androidtvremote2._tcp")[1]));
+            check("mdns cast guess", "androidtv".equals(
+                    StreamingProtocol.tvPlatformForMdns("_googlecast._tcp")[1]));
+            check("mdns unknown null", StreamingProtocol.tvPlatformForMdns("hello") == null);
+            java.util.List<String> hosts = StreamingProtocol.subnetHosts("192.168.1.50");
+            check("subnet hosts count", hosts.size() == 253);
+            check("subnet excludes self/network/broadcast",
+                    !hosts.contains("192.168.1.50") && !hosts.contains("192.168.1.0")
+                    && !hosts.contains("192.168.1.255") && hosts.contains("192.168.1.1"));
+            check("subnet bad ip empty", StreamingProtocol.subnetHosts("nope").isEmpty()
+                    && StreamingProtocol.subnetHosts("999.1.1.1").isEmpty());
+        }
+        System.out.println("TestDongleStreaming: " + pass + " pass, " + fail + " fail");
+        if (fail > 0) System.exit(1);
+    }
+}

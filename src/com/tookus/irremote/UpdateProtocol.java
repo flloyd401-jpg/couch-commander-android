@@ -1,0 +1,127 @@
+package com.tookus.irremote;
+
+import java.util.Locale;
+
+/** Pure helpers for GitHub-release update checking (unit-tested in
+ *  tools/TestUpdate.java). Networking / UI live in MainActivity; this
+ *  class only decides versions, assets and text so it stays testable
+ *  on a plain JVM like the other *Protocol classes. */
+public final class UpdateProtocol {
+    /** The one place the update source is named. Change this slug if
+     *  the repo is ever renamed/moved and everything else follows. */
+    public static final String REPO_SLUG = "flloyd401-jpg/couch-commander-android";
+    public static final String LATEST_RELEASE_URL =
+            "https://api.github.com/repos/" + REPO_SLUG + "/releases/latest";
+    public static final String RELEASES_PAGE_URL =
+            "https://github.com/" + REPO_SLUG + "/releases";
+    /** Auto-check delay after launch: late enough to never fight the
+     *  first screen / a widget deep link, soon enough to be noticed. */
+    public static final long AUTO_CHECK_DELAY_MS = 40000L;
+
+    private UpdateProtocol() {}
+
+    /** "v7.1" / " V7.1.2 " -> "7.1" / "7.1.2". Null-safe. */
+    public static String normalizeVersion(String tag) {
+        if (tag == null) return "";
+        String v = tag.trim();
+        if (v.length() > 1 && (v.charAt(0) == 'v' || v.charAt(0) == 'V')
+                && Character.isDigit(v.charAt(1)))
+            v = v.substring(1).trim();
+        return v;
+    }
+
+    /** Numeric dotted compare ("7.10" > "7.9", "7.1" == "7.1.0").
+     *  A "-beta"-style suffix makes a version older than the plain
+     *  release with the same numbers (semver rule); build metadata
+     *  after '+' is ignored. Unparseable input compares as 0. */
+    public static int compareVersions(String a, String b) {
+        String[] pa = splitVersion(a), pb = splitVersion(b);
+        int n = Math.max(pa.length, pb.length);
+        for (int i = 0; i < n; i++) {
+            long va = i < pa.length ? leadingNumber(pa[i]) : 0;
+            long vb = i < pb.length ? leadingNumber(pb[i]) : 0;
+            if (va != vb) return va < vb ? -1 : 1;
+        }
+        boolean preA = hasPrerelease(a), preB = hasPrerelease(b);
+        if (preA != preB) return preA ? -1 : 1;
+        return 0;
+    }
+
+    public static boolean isNewer(String remoteTag, String currentVersion) {
+        String remote = normalizeVersion(remoteTag);
+        if (remote.isEmpty() || leadingNumber(remote) == 0
+                && !remote.startsWith("0"))
+            return false; // garbage tag: never prompt
+        return compareVersions(remote, normalizeVersion(currentVersion)) > 0;
+    }
+
+    private static String[] splitVersion(String v) {
+        String s = normalizeVersion(v);
+        int cut = s.length();
+        int dash = s.indexOf('-'); if (dash >= 0) cut = Math.min(cut, dash);
+        int plus = s.indexOf('+'); if (plus >= 0) cut = Math.min(cut, plus);
+        return s.substring(0, cut).split("\\.");
+    }
+
+    private static boolean hasPrerelease(String v) {
+        String s = normalizeVersion(v);
+        int dash = s.indexOf('-'), plus = s.indexOf('+');
+        return dash >= 0 && (plus < 0 || dash < plus) && dash < s.length() - 1;
+    }
+
+    private static long leadingNumber(String segment) {
+        if (segment == null) return 0;
+        long value = 0; boolean any = false;
+        for (int i = 0; i < segment.length(); i++) {
+            char c = segment.charAt(i);
+            if (c < '0' || c > '9') break;
+            any = true;
+            value = value * 10 + (c - '0');
+            if (value > 1000000000L) break; // absurd segment: stop growing
+        }
+        return any ? value : 0;
+    }
+
+    public static boolean isApkAsset(String name) {
+        return name != null
+                && name.trim().toLowerCase(Locale.US).endsWith(".apk");
+    }
+
+    /** Index of the APK asset to install, or -1 if the release has
+     *  none. With several APKs, prefer one named for the app and
+     *  avoid debug builds; otherwise take the first APK. */
+    public static int pickApkIndex(String[] assetNames) {
+        if (assetNames == null) return -1;
+        int first = -1, firstNonDebug = -1;
+        for (int i = 0; i < assetNames.length; i++) {
+            if (!isApkAsset(assetNames[i])) continue;
+            String n = assetNames[i].toLowerCase(Locale.US);
+            if (first < 0) first = i;
+            boolean debug = n.contains("debug");
+            if (!debug && firstNonDebug < 0) firstNonDebug = i;
+            if (!debug && (n.contains("couch") || n.contains("commander")))
+                return i;
+        }
+        return firstNonDebug >= 0 ? firstNonDebug : first;
+    }
+
+    /** Release-notes summary for the update dialog: trimmed, runs of
+     *  blank lines collapsed, cut at a word boundary with an ellipsis. */
+    public static String truncateNotes(String body, int maxChars) {
+        if (body == null) return "";
+        String s = body.replace("\r\n", "\n").trim()
+                .replaceAll("\n{3,}", "\n\n");
+        if (s.length() <= maxChars) return s;
+        int cut = s.lastIndexOf(' ', maxChars);
+        if (cut < maxChars / 2) cut = maxChars;
+        return s.substring(0, cut).trim() + "\u2026";
+    }
+
+    /** Safe local file name for a downloaded update APK. */
+    public static String apkFileName(String version) {
+        String v = normalizeVersion(version)
+                .replaceAll("[^A-Za-z0-9._-]", "_");
+        if (v.isEmpty()) v = "latest";
+        return "couch-commander-" + v + ".apk";
+    }
+}

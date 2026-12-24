@@ -1,0 +1,80 @@
+import com.tookus.irremote.SmartTvProtocol;
+
+/** Unit tests: Smart TV network-remote key mappings, WoL, MAC parsing. */
+public class TestSmartTv {
+    static int pass = 0, fail = 0;
+    static void check(String name, boolean ok) {
+        if (ok) pass++; else { fail++; System.out.println("FAIL: " + name); }
+    }
+    public static void main(String[] args) {
+        String[] actions = {"power","up","down","left","right","ok","back","home",
+            "menu","info","guide","volup","voldown","mute","chup","chdown",
+            "play","pause","rew","ff","stop","input","enter",
+            "digit0","digit5","digit9"};
+        for (String a : actions) {
+            check("roku " + a, SmartTvProtocol.rokuKey(a) != null);
+            check("samsung " + a, SmartTvProtocol.samsungKey(a) != null);
+            check("adb " + a, SmartTvProtocol.adbKeyCode(a) > 0);
+            check("lg " + a, SmartTvProtocol.lgSsapUri(a) != null
+                    || SmartTvProtocol.lgPointerButton(a) != null
+                    || a.equals("power")); // LG power = turnOff/WoL split
+        }
+        check("roku select", "Select".equals(SmartTvProtocol.rokuKey("ok")));
+        check("roku poweron", "PowerOn".equals(SmartTvProtocol.rokuKey("poweron")));
+        check("roku digit", "Lit_5".equals(SmartTvProtocol.rokuKey("digit5")));
+        check("samsung enter", "KEY_ENTER".equals(SmartTvProtocol.samsungKey("ok")));
+        check("samsung return", "KEY_RETURN".equals(SmartTvProtocol.samsungKey("back")));
+        check("samsung source", "KEY_SOURCE".equals(SmartTvProtocol.samsungKey("input")));
+        check("adb wakeup", SmartTvProtocol.adbKeyCode("poweron") == 224);
+        check("adb sleep", SmartTvProtocol.adbKeyCode("poweroff") == 223);
+        check("adb digit9", SmartTvProtocol.adbKeyCode("digit9") == 16);
+        check("adb cmd", "input keyevent 24".equals(SmartTvProtocol.adbKeyCommand("volup")));
+        check("adb text", "input text 'hello%sWorld'".equals(
+                SmartTvProtocol.adbTextCommand("hello World!")));
+        check("lg vol ssap", "ssap://audio/volumeUp".equals(SmartTvProtocol.lgSsapUri("volup")));
+        check("lg off ssap", "ssap://system/turnOff".equals(SmartTvProtocol.lgSsapUri("poweroff")));
+        check("lg pointer up", "UP".equals(SmartTvProtocol.lgPointerButton("up")));
+        check("lg pointer msg", "type:button\nname:ENTER\n\n".equals(
+                SmartTvProtocol.lgPointerMessage("ENTER")));
+        check("lg pointer path", "ws://192.168.1.9:3000/pointer".equals(
+                SmartTvProtocol.parseLgPointerPath(
+                    "{\"payload\":{\"socketPath\":\"ws:\\/\\/192.168.1.9:3000\\/pointer\"}}")));
+        check("text samsung no", !SmartTvProtocol.supportsTextEntry("samsung"));
+        check("text roku yes", SmartTvProtocol.supportsTextEntry("roku"));
+        check("labels", "LG webOS".equals(SmartTvProtocol.platformLabel("lg"))
+                && "Fire TV".equals(SmartTvProtocol.platformLabel("firetv")));
+
+        // power plans
+        check("plan off", "off".equals(SmartTvProtocol.powerTogglePlan("lg", true, true)));
+        check("plan wol", "wol+on".equals(SmartTvProtocol.powerTogglePlan("lg", false, true)));
+        check("plan on", "on".equals(SmartTvProtocol.powerTogglePlan("roku", false, false)));
+
+        // WoL packet
+        byte[] pkt = SmartTvProtocol.wolPacket("AA:BB:CC:DD:EE:FF");
+        check("wol len", pkt != null && pkt.length == 102);
+        boolean head = pkt != null;
+        if (head) for (int i = 0; i < 6; i++) if (pkt[i] != (byte) 0xFF) head = false;
+        check("wol header", head);
+        check("wol mac repeat", pkt != null && (pkt[6] & 0xFF) == 0xAA
+                && (pkt[101] & 0xFF) == 0xFF && (pkt[96] & 0xFF) == 0xAA);
+        check("wol bad mac", SmartTvProtocol.wolPacket("nope") == null);
+        check("wol zero mac", SmartTvProtocol.wolPacket("00:00:00:00:00:00") == null);
+
+        // MAC parsing / finding
+        check("mac normalize", "aa:bb:cc:dd:ee:ff".equals(
+                SmartTvProtocol.normalizeMac("AA-BB-CC-DD-EE-FF")));
+        check("mac bare", "aa:bb:cc:dd:ee:ff".equals(
+                SmartTvProtocol.normalizeMac("aabbccddeeff")));
+        check("mac field roku", "aa:bb:cc:dd:ee:ff".equals(SmartTvProtocol.findMacField(
+                "<wifi-mac>AA:BB:CC:DD:EE:FF</wifi-mac><ethernet-mac>11:22:33:44:55:66</ethernet-mac>",
+                "wifi-mac", "ethernet-mac")));
+        check("mac field json", "11:22:33:44:55:66".equals(SmartTvProtocol.findMacField(
+                "{\"device\":{\"macAddress\":\"11:22:33:44:55:66\"}}", "macAddress")));
+        check("mac ip link", "aa:bb:cc:dd:ee:ff".equals(SmartTvProtocol.findMac(
+                "2: wlan0: <BROADCAST> link/ether aa:bb:cc:dd:ee:ff brd ff:ff:ff:ff:ff:ff")));
+        check("mac none", "".equals(SmartTvProtocol.findMac("no mac here")));
+
+        System.out.println("TestSmartTv: " + pass + " pass, " + fail + " fail");
+        if (fail > 0) System.exit(1);
+    }
+}

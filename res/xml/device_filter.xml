@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <usb-device vendor-id="4292" product-id="33960" />
+    <usb-device vendor-id="1118" product-id="33960" />
+    <usb-device vendor-id="1116" product-id="304" />
+    <usb-device vendor-id="1116" product-id="305" />
+    <usb-device vendor-id="1116" product-id="306" />
+    <usb-device vendor-id="1116" product-id="307" />
+    <usb-device vendor-id="1116" product-id="308" />
+    <usb-device vendor-id="1116" product-id="330" />
+    <usb-device vendor-id="1116" product-id="388" />
+    <usb-device vendor-id="1116" product-id="393" />
+    <usb-device vendor-id="1116" product-id="399" />
+    <usb-device vendor-id="1116" product-id="405" />
+    <usb-device vendor-id="1116" product-id="682" />
+</resources>

@@ -1,0 +1,284 @@
+package com.tookus.irremote;
+
+import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Network-remote key mappings for first-class Smart TVs (no IR blaster
+ * needed): Roku ECP, LG webOS SSAP/pointer socket, Fire TV + Android TV
+ * via ADB keyevents, Samsung Tizen remote keys. Pure Java, unit-tested
+ * (tools/TestSmartTv.java).
+ *
+ * Canonical actions: power, up, down, left, right, ok, back, home, menu,
+ * info, guide, volup, voldown, mute, chup, chdown, play, pause, rew, ff,
+ * stop, input, enter, digit0..digit9.
+ */
+public final class SmartTvProtocol {
+    private SmartTvProtocol() {}
+
+    public static String platformLabel(String key) {
+        switch (key == null ? "" : key) {
+            case "roku": return "Roku";
+            case "lg": return "LG webOS";
+            case "firetv": return "Fire TV";
+            case "androidtv": return "Android TV / Google TV";
+            case "samsung": return "Samsung";
+            default: return "Smart TV";
+        }
+    }
+
+    // ---------- Roku ECP keypress names ----------
+    public static String rokuKey(String action) {
+        switch (action) {
+            case "power": return "Power";
+            case "poweron": return "PowerOn";
+            case "poweroff": return "PowerOff";
+            case "up": return "Up";
+            case "down": return "Down";
+            case "left": return "Left";
+            case "right": return "Right";
+            case "ok": case "enter": return "Select";
+            case "back": return "Back";
+            case "home": return "Home";
+            case "menu": case "info": return "Info";
+            case "guide": return "Guide";
+            case "volup": return "VolumeUp";
+            case "voldown": return "VolumeDown";
+            case "mute": return "VolumeMute";
+            case "chup": return "ChannelUp";
+            case "chdown": return "ChannelDown";
+            case "play": case "pause": return "Play";
+            case "rew": return "Rev";
+            case "ff": return "Fwd";
+            case "stop": return "Back";
+            case "input": return "InputHDMI1";
+            default:
+                if (action.startsWith("digit"))
+                    return "Lit_" + action.substring(5);
+                return null;
+        }
+    }
+
+    // ---------- Samsung Tizen KEY_ names ----------
+    public static String samsungKey(String action) {
+        switch (action) {
+            case "power": return "KEY_POWER";
+            case "poweron": return "KEY_POWERON";
+            case "poweroff": return "KEY_POWEROFF";
+            case "up": return "KEY_UP";
+            case "down": return "KEY_DOWN";
+            case "left": return "KEY_LEFT";
+            case "right": return "KEY_RIGHT";
+            case "ok": case "enter": return "KEY_ENTER";
+            case "back": return "KEY_RETURN";
+            case "home": return "KEY_HOME";
+            case "menu": return "KEY_MENU";
+            case "info": return "KEY_INFO";
+            case "guide": return "KEY_GUIDE";
+            case "volup": return "KEY_VOLUP";
+            case "voldown": return "KEY_VOLDOWN";
+            case "mute": return "KEY_MUTE";
+            case "chup": return "KEY_CHUP";
+            case "chdown": return "KEY_CHDOWN";
+            case "play": return "KEY_PLAY";
+            case "pause": return "KEY_PAUSE";
+            case "rew": return "KEY_REWIND";
+            case "ff": return "KEY_FF";
+            case "stop": return "KEY_STOP";
+            case "input": return "KEY_SOURCE";
+            default:
+                if (action.startsWith("digit"))
+                    return "KEY_" + action.substring(5);
+                return null;
+        }
+    }
+
+    // ---------- Android TV / Fire TV ADB keyevents ----------
+    public static int adbKeyCode(String action) {
+        switch (action) {
+            case "power": return 26;          // KEYCODE_POWER
+            case "poweron": return 224;       // KEYCODE_WAKEUP
+            case "poweroff": return 223;      // KEYCODE_SLEEP
+            case "up": return 19;
+            case "down": return 20;
+            case "left": return 21;
+            case "right": return 22;
+            case "ok": return 23;             // DPAD_CENTER
+            case "enter": return 66;
+            case "back": return 4;
+            case "home": return 3;
+            case "menu": return 82;
+            case "info": return 165;
+            case "guide": return 172;
+            case "volup": return 24;
+            case "voldown": return 25;
+            case "mute": return 164;
+            case "chup": return 166;
+            case "chdown": return 167;
+            case "play": return 126;
+            case "pause": return 127;
+            case "rew": return 89;
+            case "ff": return 90;
+            case "stop": return 86;
+            case "input": return 178;         // KEYCODE_TV_INPUT
+            default:
+                if (action.startsWith("digit")) {
+                    try { return 7 + Integer.parseInt(action.substring(5)); }
+                    catch (Exception e) { return -1; }
+                }
+                return -1;
+        }
+    }
+    public static String adbKeyCommand(String action) {
+        int code = adbKeyCode(action);
+        return code < 0 ? null : "input keyevent " + code;
+    }
+    /** ADB text entry: spaces become %s, shell metachars stripped. */
+    public static String adbTextCommand(String text) {
+        String clean = text.replaceAll("[^A-Za-z0-9 .,_@\\-]", "")
+                .trim().replace(" ", "%s");
+        return clean.isEmpty() ? null : "input text '" + clean + "'";
+    }
+
+    // ---------- LG webOS ----------
+    /** SSAP uri for actions with a direct service, else null (pointer socket). */
+    public static String lgSsapUri(String action) {
+        switch (action) {
+            case "poweroff": return "ssap://system/turnOff";
+            case "volup": return "ssap://audio/volumeUp";
+            case "voldown": return "ssap://audio/volumeDown";
+            case "chup": return "ssap://tv/channelUp";
+            case "chdown": return "ssap://tv/channelDown";
+            case "play": return "ssap://media.controls/play";
+            case "pause": return "ssap://media.controls/pause";
+            case "rew": return "ssap://media.controls/rewind";
+            case "ff": return "ssap://media.controls/fastForward";
+            case "stop": return "ssap://media.controls/stop";
+            default: return null;
+        }
+    }
+    public static String lgSsapPayload(String action) {
+        return null; // all mapped SSAP actions take no payload
+    }
+    /** Pointer-input-socket button name for navigation-style actions. */
+    public static String lgPointerButton(String action) {
+        switch (action) {
+            case "up": return "UP";
+            case "down": return "DOWN";
+            case "left": return "LEFT";
+            case "right": return "RIGHT";
+            case "ok": case "enter": return "ENTER";
+            case "back": return "BACK";
+            case "home": return "HOME";
+            case "menu": return "MENU";
+            case "info": return "INFO";
+            case "guide": return "GUIDE";
+            case "mute": return "MUTE";
+            case "input": return "INPUT";
+            case "exit": return "EXIT";
+            default:
+                if (action.startsWith("digit")) return action.substring(5);
+                return null;
+        }
+    }
+    public static String lgPointerMessage(String button) {
+        return "type:button\nname:" + button + "\n\n";
+    }
+    /** Extract pointer socket path from getPointerInputSocket response. */
+    public static String parseLgPointerPath(String json) {
+        if (json == null) return null;
+        Matcher m = Pattern.compile("\"socketPath\"\\s*:\\s*\"([^\"]+)\"").matcher(json);
+        return m.find() ? m.group(1).replace("\\/", "/") : null;
+    }
+
+    /** Can this platform type text from the phone keyboard? */
+    public static boolean supportsTextEntry(String platform) {
+        return !"samsung".equals(platform);
+    }
+    /** Can this platform show a number pad usefully? (Roku digits only
+     *  land in text fields / some tuners, but harmless to offer.) */
+    public static boolean supportsDigits(String platform) {
+        return true;
+    }
+
+    // ---------- Power-on / Wake-on-LAN ----------
+    /**
+     * Decide how to toggle power. assumedOn: last known state.
+     * Returns one of: "off" (send platform power-off), "wol+on" (magic
+     * packet then platform power-on), "on" (platform power-on only).
+     * LG has no network power-on command at all -- WoL or nothing.
+     */
+    public static String powerTogglePlan(String platform, boolean assumedOn,
+                                         boolean hasMac) {
+        if (assumedOn) return "off";
+        if (hasMac) return "wol+on";
+        return "on";
+    }
+    public static byte[] wolPacket(String mac) {
+        byte[] addr = parseMac(mac);
+        if (addr == null) return null;
+        byte[] pkt = new byte[102];
+        for (int i = 0; i < 6; i++) pkt[i] = (byte) 0xFF;
+        for (int r = 0; r < 16; r++)
+            System.arraycopy(addr, 0, pkt, 6 + r * 6, 6);
+        return pkt;
+    }
+    public static byte[] parseMac(String mac) {
+        if (mac == null) return null;
+        String clean = mac.trim().toLowerCase(Locale.US)
+                .replace("-", ":").replace(".", ":");
+        String[] parts = clean.split(":");
+        if (parts.length == 1 && clean.length() == 12) {
+            parts = new String[6];
+            for (int i = 0; i < 6; i++) parts[i] = clean.substring(i * 2, i * 2 + 2);
+        }
+        if (parts.length != 6) return null;
+        byte[] out = new byte[6];
+        try {
+            for (int i = 0; i < 6; i++) {
+                if (parts[i].length() != 2) return null;
+                out[i] = (byte) Integer.parseInt(parts[i], 16);
+            }
+        } catch (Exception e) { return null; }
+        boolean zero = true;
+        for (byte b : out) if (b != 0) zero = false;
+        return zero ? null : out;
+    }
+    public static String normalizeMac(String mac) {
+        byte[] a = parseMac(mac);
+        if (a == null) return "";
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < 6; i++) {
+            if (i > 0) sb.append(':');
+            sb.append(String.format("%02x", a[i] & 0xFF));
+        }
+        return sb.toString();
+    }
+    private static final Pattern MAC_RE =
+            Pattern.compile("(?i)\\b([0-9a-f]{2}[:-]){5}[0-9a-f]{2}\\b");
+    /** First plausible MAC in arbitrary text (device-info XML/JSON, ip link). */
+    public static String findMac(String text) {
+        if (text == null) return "";
+        Matcher m = MAC_RE.matcher(text);
+        while (m.find()) {
+            String mac = normalizeMac(m.group());
+            if (!mac.isEmpty() && !mac.equals("ff:ff:ff:ff:ff:ff")) return mac;
+        }
+        return "";
+    }
+    /** Prefer a named field's MAC (wifi-mac / ethernet-mac / macAddress). */
+    public static String findMacField(String text, String... fields) {
+        if (text == null) return "";
+        for (String f : fields) {
+            Matcher m = Pattern.compile("(?i)" + Pattern.quote(f)
+                    + "[^0-9a-f]{0,24}(([0-9a-f]{2}[:-]){5}[0-9a-f]{2})")
+                    .matcher(text);
+            if (m.find()) {
+                String mac = normalizeMac(m.group(1));
+                if (!mac.isEmpty()) return mac;
+            }
+        }
+        return findMac(text);
+    }
+}

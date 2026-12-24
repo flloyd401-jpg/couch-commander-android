@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.tookus.irremote" android:versionCode="44" android:versionName="7.1">
+    <uses-sdk android:minSdkVersion="19" android:targetSdkVersion="34"/>
+    <uses-permission android:name="android.permission.TRANSMIT_IR"/>
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.VIBRATE"/>
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE"/>
+    <!-- In-app updates from GitHub releases: lets the user allow
+         Couch Commander to install the update APK it downloaded
+         (API 26+ per-app unknown-sources toggle; ignored before). -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+    <uses-feature android:name="android.hardware.consumerir" android:required="false"/>
+    <uses-feature android:name="android.hardware.usb.host" android:required="false"/>
+    <application android:label="Couch Commander" android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round" android:theme="@style/AppTheme"
+        android:allowBackup="true" android:enableOnBackInvokedCallback="true" android:usesCleartextTraffic="true">
+        <activity android:name=".MainActivity" android:exported="true"
+            android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|keyboardHidden">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />
+            </intent-filter>
+            <meta-data android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
+                android:resource="@xml/device_filter" />
+        </activity>
+
+        <!-- Home-screen widgets. updatePeriodMillis=0 in the info XML:
+             no polling, no alarms, no background work — widgets render
+             from cached state and refresh only on explicit events. -->
+        <activity android:name=".WidgetConfigActivity" android:exported="true"
+            android:label="Widget setup" android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|keyboardHidden">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE"/>
+            </intent-filter>
+        </activity>
+        <receiver android:name=".WidgetPinReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="com.tookus.irremote.WIDGET_PINNED"/>
+            </intent-filter>
+        </receiver>
+        <receiver android:name=".DeviceWidgetProvider" android:exported="true"
+            android:label="Couch Commander device">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider"
+                android:resource="@xml/widget_device_info"/>
+        </receiver>
+        <receiver android:name=".RoomWidgetProvider" android:exported="true"
+            android:label="Couch Commander room">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider"
+                android:resource="@xml/widget_room_info"/>
+        </receiver>
+        <!-- Serves a downloaded update APK to the package installer
+             via content:// + read grant (no AndroidX FileProvider in
+             this framework-only app; same file_paths declaration). -->
+        <provider android:name=".UpdateFileProvider"
+            android:authorities="com.tookus.irremote.fileprovider"
+            android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths"/>
+        </provider>
+        <receiver android:name=".FavoritesWidgetProvider" android:exported="true"
+            android:label="Couch Commander favorites">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider"
+                android:resource="@xml/widget_favorites_info"/>
+        </receiver>
+    </application>
+</manifest>

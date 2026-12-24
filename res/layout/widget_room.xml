@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/w_root" android:layout_width="match_parent"
+    android:layout_height="match_parent" android:orientation="vertical"
+    android:padding="14dp" android:gravity="center_vertical"
+    android:background="@drawable/widget_bg_dark">
+    <TextView android:id="@+id/w_title" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:text="Living Room"
+        android:textSize="17sp" android:textStyle="bold" android:maxLines="1"
+        android:ellipsize="end" android:textColor="#F2F4F8"/>
+    <TextView android:id="@+id/w_subtitle" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:text="3 devices"
+        android:textSize="12sp" android:maxLines="1" android:textColor="#9AA3B2"/>
+    <LinearLayout android:id="@+id/w_roompower" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:layout_marginTop="10dp"
+        android:orientation="horizontal" android:visibility="visible">
+        <TextView android:id="@+id/w_allon" android:layout_width="0dp" android:layout_height="48dp"
+            android:layout_weight="1" android:layout_marginStart="0dp"
+            android:gravity="center" android:text="All on" android:textSize="14sp"
+            android:textStyle="bold" android:maxLines="1" android:ellipsize="end"
+            android:background="@drawable/widget_chip_dark" android:textColor="#F2F4F8"/>
+        <TextView android:id="@+id/w_alloff" android:layout_width="0dp" android:layout_height="48dp"
+            android:layout_weight="1" android:layout_marginStart="8dp"
+            android:gravity="center" android:text="All off" android:textSize="14sp"
+            android:textStyle="bold" android:maxLines="1" android:ellipsize="end"
+            android:background="@drawable/widget_chip_dark" android:textColor="#F2F4F8"/>
+    </LinearLayout>
+    <LinearLayout android:id="@+id/w_rrow0" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:layout_marginTop="8dp"
+        android:orientation="horizontal" android:gravity="center_vertical"
+        android:visibility="gone">
+        <TextView android:id="@+id/w_rname0" android:layout_width="0dp"
+            android:layout_height="48dp" android:layout_weight="1" android:gravity="center_vertical"
+            android:paddingStart="12dp" android:paddingEnd="8dp" android:text="Device"
+            android:textSize="15sp" android:textStyle="bold" android:maxLines="1"
+            android:ellipsize="end" android:background="@drawable/widget_chip_dark"
+            android:textColor="#F2F4F8"/>
+        <ImageView android:id="@+id/w_rpower0" android:layout_width="48dp"
+            android:layout_height="48dp" android:layout_marginStart="8dp"
+            android:padding="12dp" android:scaleType="fitCenter"
+            android:src="@drawable/ic_widget_power"
+            android:background="@drawable/widget_power"
+            android:contentDescription="Power"/>
+    </LinearLayout>
+    <LinearLayout android:id="@+id/w_rrow1" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:layout_marginTop="8dp"
+        android:orientation="horizontal" android:gravity="center_vertical"
+        android:visibility="gone">
+        <TextView android:id="@+id/w_rname1" android:layout_width="0dp"
+            android:layout_height="48dp" android:layout_weight="1" android:gravity="center_vertical"
+            android:paddingStart="12dp" android:paddingEnd="8dp" android:text="Device"
+            android:textSize="15sp" android:textStyle="bold" android:maxLines="1"
+            android:ellipsize="end" android:background="@drawable/widget_chip_dark"
+            android:textColor="#F2F4F8"/>
+        <ImageView android:id="@+id/w_rpower1" android:layout_width="48dp"
+            android:layout_height="48dp" android:layout_marginStart="8dp"
+            android:padding="12dp" android:scaleType="fitCenter"
+            android:src="@drawable/ic_widget_power"
+            android:background="@drawable/widget_power"
+            android:contentDescription="Power"/>
+    </LinearLayout>
+    <LinearLayout android:id="@+id/w_rrow2" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:layout_marginTop="8dp"
+        android:orientation="horizontal" android:gravity="center_vertical"
+        android:visibility="gone">
+        <TextView android:id="@+id/w_rname2" android:layout_width="0dp"
+            android:layout_height="48dp" android:layout_weight="1" android:gravity="center_vertical"
+            android:paddingStart="12dp" android:paddingEnd="8dp" android:text="Device"
+            android:textSize="15sp" android:textStyle="bold" android:maxLines="1"
+            android:ellipsize="end" android:background="@drawable/widget_chip_dark"
+            android:textColor="#F2F4F8"/>
+        <ImageView android:id="@+id/w_rpower2" android:layout_width="48dp"
+            android:layout_height="48dp" android:layout_marginStart="8dp"
+            android:padding="12dp" android:scaleType="fitCenter"
+            android:src="@drawable/ic_widget_power"
+            android:background="@drawable/widget_power"
+            android:contentDescription="Power"/>
+    </LinearLayout>
+    <LinearLayout android:id="@+id/w_rrow3" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:layout_marginTop="8dp"
+        android:orientation="horizontal" android:gravity="center_vertical"
+        android:visibility="gone">
+        <TextView android:id="@+id/w_rname3" android:layout_width="0dp"
+            android:layout_height="48dp" android:layout_weight="1" android:gravity="center_vertical"
+            android:paddingStart="12dp" android:paddingEnd="8dp" android:text="Device"
+            android:textSize="15sp" android:textStyle="bold" android:maxLines="1"
+            android:ellipsize="end" android:background="@drawable/widget_chip_dark"
+            android:textColor="#F2F4F8"/>
+        <ImageView android:id="@+id/w_rpower3" android:layout_width="48dp"
+            android:layout_height="48dp" android:layout_marginStart="8dp"
+            android:padding="12dp" android:scaleType="fitCenter"
+            android:src="@drawable/ic_widget_power"
+            android:background="@drawable/widget_power"
+            android:contentDescription="Power"/>
+    </LinearLayout>
+    <TextView android:id="@+id/w_hint" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:layout_marginTop="8dp"
+        android:text="" android:textSize="12sp" android:maxLines="2"
+        android:visibility="gone" android:textColor="#9AA3B2"/>
+</LinearLayout>

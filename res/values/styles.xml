@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Base theme for API 19-20 (Material themes start at API 21;
+         see values-v21). The app draws its own UI, so this only
+         needs to be a sane light no-action-bar shell. -->
+    <style name="AppTheme" parent="android:Theme.DeviceDefault.Light.NoActionBar">
+        <item name="android:windowBackground">#F2F3F5</item>
+        <item name="android:fontFamily">sans</item>
+    </style>
+    <!-- Dialog fade/scale (v6.7); applied only when animations are on. -->
+    <style name="DialogAnim">
+        <item name="android:windowEnterAnimation">@anim/dialog_enter</item>
+        <item name="android:windowExitAnimation">@anim/dialog_exit</item>
+    </style>
+    <style name="CcDialogLight" parent="android:Theme.DeviceDefault.Light.Dialog.Alert">
+        <item name="android:windowAnimationStyle">@style/DialogAnim</item>
+    </style>
+    <style name="CcDialogDark" parent="android:Theme.DeviceDefault.Dialog.Alert">
+        <item name="android:windowAnimationStyle">@style/DialogAnim</item>
+    </style>
+</resources>

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Default size 4x2 (minWidth/minHeight = 70n-30 for 4x2,
+     targetCell 4x2): complete at default on launchers that cannot
+     resize: power + volume + quick buttons all fit. Resizable
+     both ways: shrink to 2x1 (minResize 110x40, name-only tier)
+     where the launcher permits, grow to 520x420dp.
+     configuration_optional: widget is placed even if setup is backed out of;
+     it then shows a tap-to-set-up prompt instead of vanishing.
+     updatePeriodMillis=0: no polling, zero background battery use. -->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:minWidth="250dp" android:minHeight="110dp"
+    android:minResizeWidth="110dp" android:minResizeHeight="40dp"
+    android:targetCellWidth="4" android:targetCellHeight="2"
+    android:maxResizeWidth="520dp" android:maxResizeHeight="420dp"
+    android:updatePeriodMillis="0"
+    android:initialLayout="@layout/widget_initial"
+    android:previewLayout="@layout/widget_room"
+    android:description="@string/widget_room_desc"
+    android:configure="com.tookus.irremote.WidgetConfigActivity"
+    android:resizeMode="horizontal|vertical"
+    android:widgetCategory="home_screen"
+    android:widgetFeatures="reconfigurable|configuration_optional"/>
