@@ -2976,7 +2976,20 @@ public class MainActivity extends Activity {
                     powerProbeDebug.put(key, "LG " + ip + ": unrecognised state reply");
                     return null;
                 }
-                default: { // Fire / Android: signature-only ADB connect
+                default: { // Fire / Android
+                    if (isRemoteTransport(smart)) {
+                        byte[][] id = atvIdentity();
+                        Integer st = AtvRemoteClient.probeStarted(ip, id[0], id[1]);
+                        powerProbeDebug.put(key, platform + " " + ip
+                                + ": remote 6466 " + (st == null ? "no reply"
+                                        : st == 1 ? "started/on" : "standby/off"));
+                        if (st != null) {
+                            try { smart.put("on", st == 1); } catch (Exception ignored) {}
+                            persistSaved();
+                        }
+                        return st;
+                    }
+                    // signature-only ADB connect
                     // for state -- never sends the public key, so the
                     // Allow prompt can never appear from a probe. If
                     // the TV doesn't trust us yet, No reply.
@@ -3376,7 +3389,7 @@ public class MainActivity extends Activity {
         // Updates from GitHub releases (UpdateProtocol.REPO_SLUG).
         LinearLayout updates = settingCard(l, "UPDATES");
         updates.addView(text("Current version: " + currentVersionName(), 17, INK, false));
-        updates.addView(text("What's new in 7.23: Hauser round three. None of the 39 sets answered, so Hauser now walks 88 candidate sets: byte-swapped and brute-force NEC headers (BF00, F700, F708, Rockchip FF00 and more), power-key variants, and every other plausible OEM platform (Bush 08D7, LG, Samsung, Panasonic, Roku, Fire TV, Akai, Vestel variants, BBK/Supra/Akira). The test wizard now tests Vol- first (visible on screen; a Power toggle on an already-on TV can look like nothing happened), warns if no IR blaster is detected, and no longer advances when a send fails.",
+        updates.addView(text("What's new in 7.24: test wizard order is Power first, then Vol+ and Vol-. Hauser still answered none of the 88 IR sets, so Android/Google TVs can now pair with the 6-character code shown on the TV (Android TV Remote protocol, ports 6467/6466) -- no IR blaster and no developer options / ADB debugging needed. Smart TVs > Android/Google TV > Pair with TV code, or Link smart TV > Pair with TV code. Full pad, power, volume and streaming launch ride the paired session. If a TV still won't respond, Share diagnostics (wizard end screen / Settings > Power state check) sends us the blaster, discovery and pairing log.",
                 13, SUB, false), lp(-1, -2, 4));
         updates.addView(text("New versions are published as GitHub releases ("
                 + UpdateProtocol.REPO_SLUG + "). Downloading an update "
@@ -3442,6 +3455,9 @@ public class MainActivity extends Activity {
                 if (wl != null) sb.append("\nPower log ").append(k)
                         .append(":\n").append(wl).append("\n");
             }
+            String atvLogText = prefs.getString("atv_remote_log", "");
+            if (!atvLogText.isEmpty()) sb.append("\nAndroid TV Remote log:\n")
+                    .append(atvLogText).append("\n");
             Intent share = new Intent(Intent.ACTION_SEND);
             share.setType("text/plain");
             share.putExtra(Intent.EXTRA_SUBJECT, "Couch Commander power diagnostics");
@@ -3498,7 +3514,7 @@ public class MainActivity extends Activity {
                     .getPackageInfo(getPackageName(), 0).versionName;
             if (v != null && !v.isEmpty()) return v;
         } catch (Exception ignored) {}
-        return "7.23";
+        return "7.24";
     }
     String lastCheckedText() {
         long at = prefs.getLong("update_last_checked", 0);
@@ -4712,7 +4728,7 @@ public class MainActivity extends Activity {
         if (type.equals("AC")) return new String[]{"Power", "Temp+", "Temp-", "Mode", "Fan Speed"};
         if (type.equals("Fan")) return new String[]{"Power", "Speed", "Oscillate", "Timer"};
         if (type.equals("Light")) return new String[]{"Power", "Vol+", "Vol-"};
-        return new String[]{"Vol-", "Vol+", "Power", "Mute", "Input"}; // v7.23: Vol first -- visible OSD, Power toggle on an already-on Android TV can look like no response
+        return new String[]{"Power", "Vol+", "Vol-", "Mute", "Input"}; // v7.24: Power first, then Vol+/Vol- (Justin/tester order)
     }
     void startWizard(String type, List<JSONObject> candidates, int index) {
         List<JSONObject> testable = new ArrayList<>();
@@ -4818,7 +4834,17 @@ public class MainActivity extends Activity {
                 + ". Try the online database, a different brand spelling, or start over.", 16, SUB, false);
         hint.setGravity(Gravity.CENTER); card.addView(hint, lp(-1, -2, 8));
         l.addView(card, lp(-1, -2, 20));
-        Button online = btn("Search online database", BLUE, onAccent(), 99); online.setTextSize(17);
+        Button network = btn("Try network control (Android TV code pairing)", BLUE, onAccent(), 99);
+        network.setTextSize(16);
+        network.setOnClickListener(v -> showSmartTvSetup());
+        l.addView(network, lp(-1, dp(58), 12));
+        Button share = btn("Share diagnostics", CHIP, INK, 99);
+        share.setOnClickListener(v -> shareDiagnostics(
+                "Wizard: " + type + ", " + cands.size() + " code sets tested, "
+                + "brand=" + (cands.isEmpty() ? "?" : cands.get(0).optString("brand"))
+                + ", none responded to " + fn));
+        l.addView(share, lp(-1, dp(54), 12));
+        Button online = btn("Search online database", CHIP, INK, 99); online.setTextSize(17);
         online.setOnClickListener(v -> showBrandSearch(type));
         l.addView(online, lp(-1, dp(58), 12));
         Button over = btn("Start over", CHIP, INK, 99);
@@ -8091,7 +8117,7 @@ tintSeek(temp, BLUE, BLUE);
         });
         l.addView(discover, lp(-1, dp(52), 14));
         l.addView(text("Pairing notes: Samsung/LG show an Allow prompt on the TV. "
-                + "Android TV (incl. Hauser): same Wi-Fi, TV IP is in Settings → Network. "
+                + "Android TV (incl. Hauser): same Wi-Fi, TV IP is in Settings → Network. Easiest: Pair with TV code below (no debugging). Or ADB: "
                 + "Turn on network debugging: Settings → System → About, tap Build 7 times, "
                 + "then Settings → System → Developer options → USB/Network debugging ON; "
                 + "accept the Allow prompt on the TV. Fire TV: My Fire TV → Developer Options. "
@@ -8133,6 +8159,39 @@ tintSeek(temp, BLUE, BLUE);
             });
         });
         l.addView(save, lp(-1, dp(56), 16));
+        Button codePair = btn("Pair Android TV with TV code (no debugging)", CHIP, INK, 99);
+        codePair.setTextSize(15);
+        codePair.setOnClickListener(v -> {
+            String ip = ipField.getText().toString().trim();
+            if (!ip.matches("\\d+\\.\\d+\\.\\d+\\.\\d+")) {
+                toast("Find your TV above or enter its IP address"); return;
+            }
+            chosen[0] = "androidtv"; paintPlat.run();
+            String name = nameField.getText().toString().trim();
+            if (name.isEmpty()) name = "Android TV";
+            final String fname = name;
+            startAtvCodePairing(ip, status, () -> {
+                JSONObject s = new JSONObject();
+                try {
+                    s.put("id", java.util.UUID.randomUUID().toString());
+                    s.put("platform", "androidtv"); s.put("ip", ip);
+                    s.put("transport", "remote"); s.put("on", true);
+                    JSONObject dev = new JSONObject();
+                    dev.put("name", fname); dev.put("type", "Smart TV");
+                    dev.put("brand", "Android TV / Google TV");
+                    dev.put("model", ""); dev.put("buttons", new JSONObject());
+                    dev.put("smart", s);
+                    saved.add(dev); persistSaved();
+                } catch (Exception ignored) {}
+                toast("Smart TV added — paired by TV code");
+                showSmartTvPad(saved.size() - 1);
+            });
+        });
+        l.addView(codePair, lp(-1, dp(56), 12));
+        Button shareSetup = btn("Share diagnostics", Color.TRANSPARENT, accentInk(), 99);
+        shareSetup.setTextSize(14);
+        shareSetup.setOnClickListener(v -> shareDiagnostics("Smart TV setup screen"));
+        l.addView(shareSetup, lp(-1, dp(44), 6));
         l.addView(status, lp(-1, -2, 12));
         setContentView(scroll(l));
     }
@@ -8266,6 +8325,9 @@ tintSeek(temp, BLUE, BLUE);
         String ip = smart.optString("ip");
         switch (platform) {
             case "firetv": case "androidtv": {
+                if (isRemoteTransport(smart)) throw new Exception(
+                        "screen grab needs ADB debugging; this TV is paired "
+                        + "by TV code (controls still work)");
                 byte[] png = null;
                 try {
                     png = SmartTvProtocol.extractPng(
@@ -8531,6 +8593,15 @@ tintSeek(temp, BLUE, BLUE);
                     return (portOpen(ip, 3001, 900) || portOpen(ip, 3000, 900))
                             ? "● connected" : "○ not answering — TV may be off (Wake on LAN to wake)";
                 default: {
+                    if (isRemoteTransport(smart)) {
+                        byte[][] id = atvIdentity();
+                        Integer st = AtvRemoteClient.probeStarted(ip, id[0], id[1]);
+                        String vol = AtvRemoteClient.volumeLine();
+                        return st == null ? "○ not answering — same Wi-Fi? TV on?"
+                                : st == 1 ? "● connected (TV code pairing)"
+                                        + (vol.isEmpty() ? "" : "  •  " + vol)
+                                : "○ standby (power button wakes it)";
+                    }
                     String out = adbShell(ip, "echo couchcommander");
                     return out.contains("couchcommander") ? "● connected"
                             : "○ ADB not answering — check ADB debugging";
@@ -8663,6 +8734,11 @@ tintSeek(temp, BLUE, BLUE);
             case "samsung":
                 throw new Exception("Samsung doesn't let apps type — use the D-pad");
             default: {
+                if (isRemoteTransport(smart)) {
+                    byte[][] id = atvIdentity();
+                    AtvRemoteClient.sendText(ip, id[0], id[1], text);
+                    break;
+                }
                 String cmd = SmartTvProtocol.adbTextCommand(text);
                 if (cmd == null) throw new Exception("nothing typeable in that text");
                 adbShell(ip, cmd);
@@ -8698,9 +8774,14 @@ tintSeek(temp, BLUE, BLUE);
                 break;
             }
             default: {
-                String cmd = SmartTvProtocol.adbKeyCommand(action);
-                if (cmd == null) throw new Exception("no keyevent for " + action);
-                adbShell(ip, cmd);
+                int code = SmartTvProtocol.adbKeyCode(action);
+                if (code < 0) throw new Exception("no keyevent for " + action);
+                if (isRemoteTransport(smart)) {
+                    byte[][] id = atvIdentity();
+                    AtvRemoteClient.sendKey(ip, id[0], id[1], code);
+                } else {
+                    adbShell(ip, SmartTvProtocol.adbKeyCommand(action));
+                }
             }
         }
     }
@@ -9081,6 +9162,10 @@ tintSeek(temp, BLUE, BLUE);
                     return portOpen(ip, 3001, 700) || portOpen(ip, 3000, 700)
                             ? 1 : null;
                 default: {
+                    if (isRemoteTransport(smart)) {
+                        byte[][] id = atvIdentity();
+                        return AtvRemoteClient.probeStarted(ip, id[0], id[1]);
+                    }
                     String out = adbShellQuiet(ip,
                             "dumpsys power | grep -i mWakefulness");
                     if (out == null) return null;
@@ -9723,6 +9808,29 @@ tintSeek(temp, BLUE, BLUE);
             });
         });
         l.addView(save, lp(-1, dp(56), 16));
+        Button codePair = btn("Pair Android TV with TV code (no debugging)", CHIP, INK, 99);
+        codePair.setTextSize(15);
+        codePair.setOnClickListener(v -> {
+            String ip = ipField.getText().toString().trim();
+            if (!ip.matches("\\d+\\.\\d+\\.\\d+\\.\\d+")) {
+                toast("Enter the TV's IP address"); return;
+            }
+            chosen[0] = "androidtv"; paintPlat.run();
+            startAtvCodePairing(ip, status, () -> {
+                try {
+                    JSONObject s = new JSONObject();
+                    s.put("id", smart != null && !smart.optString("id").isEmpty()
+                            ? smart.optString("id")
+                            : java.util.UUID.randomUUID().toString());
+                    s.put("platform", "androidtv"); s.put("ip", ip);
+                    s.put("transport", "remote");
+                    r.put("smart", s); persistSaved();
+                } catch (Exception ignored) {}
+                toast("TV linked — paired by TV code");
+                showPad(idx);
+            });
+        });
+        l.addView(codePair, lp(-1, dp(56), 12));
         l.addView(status, lp(-1, -2, 12));
         setContentView(scroll(l));
     }
@@ -10061,6 +10169,156 @@ tintSeek(temp, BLUE, BLUE);
             return true;
         } catch (Exception e) { return false; }
     }
+
+    // ---------- Android TV Remote v2 (6467 pairing / 6466 control) ----------
+    // Real alternative when IR gets no answer and ADB debugging is off
+    // (Hauser): pair with the 6-character code the TV shows, then the
+    // pad rides the paired TLS session. Identity cert is stable.
+    synchronized byte[][] atvIdentity() throws Exception {
+        String combined = loadSecret("atv_remote_identity");
+        if (combined.contains(".")) {
+            String[] parts = combined.split("\\.", 2);
+            try {
+                byte[] priv = Base64.decode(parts[0], Base64.NO_WRAP);
+                byte[] cert = Base64.decode(parts[1], Base64.NO_WRAP);
+                AtvRemoteClient.parseCert(cert);
+                AtvRemoteClient.parseKey(priv);
+                return new byte[][]{priv, cert};
+            } catch (Exception corrupt) {
+                atvLog("stored remote identity unreadable -- regenerating");
+            }
+        }
+        byte[][] id = AtvRemoteProtocol.generateIdentity();
+        storeSecret("atv_remote_identity",
+                Base64.encodeToString(id[0], Base64.NO_WRAP) + "."
+                + Base64.encodeToString(id[1], Base64.NO_WRAP));
+        atvLog("new Android TV Remote identity generated");
+        return id;
+    }
+    synchronized void atvLog(String line) {
+        AtvRemoteClient.log = this::atvLog;
+        String when = new java.text.SimpleDateFormat("MMM d h:mm:ss a",
+                java.util.Locale.US).format(new java.util.Date());
+        String prev = prefs.getString("atv_remote_log", "");
+        String next = (prev.isEmpty() ? "" : prev + "\n") + when + "  " + line;
+        String[] lines = next.split("\n");
+        if (lines.length > 40) {
+            StringBuilder sb = new StringBuilder();
+            for (int i = lines.length - 40; i < lines.length; i++) {
+                if (sb.length() > 0) sb.append("\n");
+                sb.append(lines[i]);
+            }
+            next = sb.toString();
+        }
+        prefs.edit().putString("atv_remote_log", next).apply();
+    }
+    boolean isRemoteTransport(JSONObject smart) {
+        return smart != null && "remote".equals(smart.optString("transport"));
+    }
+    /** Code-pairing flow: handshake in bg, dialog for the TV code,
+     *  onDone (UI thread) saves the device/link. */
+    void startAtvCodePairing(String ip, TextView status, Runnable onDone) {
+        status.setText("Connecting to TV code pairing (6467)… watch the TV "
+                + "for a 6-character code.");
+        atvLog("code pairing start " + ip + ":6467");
+        bg(() -> {
+            AtvRemoteClient.Pairing pairing = null;
+            String err = null;
+            try {
+                byte[][] id = atvIdentity();
+                pairing = AtvRemoteClient.beginPairing(ip, id[0], id[1]);
+            } catch (Exception e) { err = e.getMessage(); }
+            final AtvRemoteClient.Pairing fp = pairing;
+            final String fe = err;
+            onUi(() -> {
+                if (fe != null || fp == null) {
+                    atvLog("code pairing failed: " + fe);
+                    status.setText("Code pairing failed: " + fe
+                            + " Check the TV is on, same Wi-Fi (not guest), "
+                            + "and the IP in TV Settings → Network. Some "
+                            + "sets need Settings → Apps → Android TV Remote "
+                            + "Service enabled.");
+                    return;
+                }
+                status.setText("Code should be on the TV now.");
+                EditText codeIn = new EditText(this); styleInput(codeIn);
+                codeIn.setHint("6-character code, e.g. A1B2C3");
+                codeIn.setSingleLine(true); codeIn.setTextSize(20);
+                codeIn.setAllCaps(true);
+                codeIn.setPadding(dp(18), dp(14), dp(18), dp(14));
+                AlertDialog d = themedDialog()
+                        .setTitle("Enter the code on your TV")
+                        .setMessage("Type the 6 characters shown on the TV. "
+                                + "No developer options needed.")
+                        .setView(codeIn)
+                        .setPositiveButton("Pair", (dd, w) -> {
+                            String code = codeIn.getText().toString();
+                            status.setText("Pairing…");
+                            bg(() -> {
+                                String e2 = null;
+                                try { AtvRemoteClient.finishPairing(fp, code); }
+                                catch (Exception e) { e2 = e.getMessage(); fp.close(); }
+                                final String fe2 = e2;
+                                onUi(() -> {
+                                    if (fe2 == null) {
+                                        atvLog("code pairing success " + ip);
+                                        onDone.run();
+                                    } else {
+                                        atvLog("code pairing submit failed: " + fe2);
+                                        status.setText("Pairing failed: " + fe2
+                                                + " Tap Pair with TV code to "
+                                                + "get a fresh code.");
+                                    }
+                                });
+                            });
+                        })
+                        .setNegativeButton("Cancel", (dd, w) -> fp.close())
+                        .create();
+                d.setOnShowListener(dd -> styleOledDialog(d));
+                d.show();
+            });
+        });
+    }
+    /** Shareable diagnostics: blaster, phone, saved TVs, pairing log.
+     *  No secrets, no pairing codes. */
+    void shareDiagnostics(String context) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("Couch Commander ").append(currentVersionName())
+                .append(" diagnostics\n");
+        sb.append("Context: ").append(context).append("\n");
+        sb.append("Phone: ").append(android.os.Build.MANUFACTURER).append(" ")
+                .append(android.os.Build.MODEL).append(" (Android ")
+                .append(android.os.Build.VERSION.RELEASE).append(")\n");
+        sb.append("IR blaster: ").append(hasIr() ? "detected"
+                : findDongle() != null ? "USB dongle" : "NOT detected")
+                .append("\n");
+        sb.append("Phone IP: ").append(localIpv4()).append("\n");
+        for (JSONObject r : saved) {
+            JSONObject sm = "Smart TV".equals(r.optString("type"))
+                    ? r.optJSONObject("smart") : linkedSmart(r);
+            sb.append("Device: ").append(r.optString("name"))
+                    .append(" [").append(r.optString("type")).append("] ")
+                    .append(r.optString("brand")).append(" ")
+                    .append(r.optString("model"));
+            if (sm != null) sb.append(" smart=").append(sm.optString("platform"))
+                    .append("@").append(sm.optString("ip"))
+                    .append(" transport=").append(sm.optString("transport", "adb"));
+            sb.append("\n");
+            sb.append(powerDebugLine(devKey(r), r.optString("name"))).append("\n");
+        }
+        String log = prefs.getString("atv_remote_log", "");
+        if (!log.isEmpty()) sb.append("\nAndroid TV Remote log:\n")
+                .append(log).append("\n");
+        String adbSteps = prefs.getString("adb_auth_steps", "");
+        if (!adbSteps.isEmpty()) sb.append("\nADB log:\n")
+                .append(adbSteps).append("\n");
+        Intent share = new Intent(Intent.ACTION_SEND);
+        share.setType("text/plain");
+        share.putExtra(Intent.EXTRA_SUBJECT, "Couch Commander diagnostics");
+        share.putExtra(Intent.EXTRA_TEXT, sb.toString());
+        try { startActivity(Intent.createChooser(share, "Share diagnostics")); }
+        catch (Exception e) { toast("No app to share with"); }
+    }
     void pairTv(JSONObject smart) throws Exception {
         String platform = smart.optString("platform"), ip = smart.optString("ip");
         switch (platform) {
@@ -10083,6 +10341,13 @@ tintSeek(temp, BLUE, BLUE);
                 break;
             }
             default: {
+                if (isRemoteTransport(smart)) {
+                    byte[][] id = atvIdentity();
+                    Integer st = AtvRemoteClient.probeStarted(ip, id[0], id[1]);
+                    if (st == null) throw new Exception("paired TV not answering "
+                            + "on 6466 -- same Wi-Fi? TV on? Re-pair with TV code.");
+                    break;
+                }
                 String out = adbShell(ip, "echo couchcommander");
                 if (!out.contains("couchcommander")) {
                     boolean remoteSvc = portOpen(ip, 6466, 400)
@@ -10093,7 +10358,8 @@ tintSeek(temp, BLUE, BLUE);
                         ? "TV found at " + ip + " (Android TV service answering) but "
                           + "ADB debugging is off. On the TV: Settings → System → "
                           + "About → tap Build 7 times → Developer options → "
-                          + "USB/Network debugging ON, then pair again and accept Allow."
+                          + "USB/Network debugging ON, then pair again and accept Allow. "
+                          + "Or use Pair with TV code (no debugging)."
                         : "Nothing answered at " + ip + ". Check the TV is on, on the "
                           + "same Wi-Fi (not guest), the IP in TV Settings → Network, "
                           + "and enable network debugging (Developer options).");
@@ -10131,6 +10397,7 @@ tintSeek(temp, BLUE, BLUE);
                     break;
                 }
                 default: {
+                    if (isRemoteTransport(smart)) break;
                     String out = adbShell(ip, "cat /sys/class/net/wlan0/address; "
                             + "cat /sys/class/net/eth0/address; ip link show wlan0; "
                             + "ip link show eth0");
@@ -10215,6 +10482,19 @@ tintSeek(temp, BLUE, BLUE);
                 break;
             }
             default: {
+                if (isRemoteTransport(smart)) {
+                    byte[][] id = atvIdentity();
+                    String link = svc != null && title != null
+                            && svc.searchUrl != null
+                            ? String.format(svc.searchUrl,
+                                    StreamingProtocol.enc(title))
+                            : svc != null ? "market://launch?id="
+                                    + svc.androidPackage
+                            : "https://www.google.com/search?q="
+                                    + StreamingProtocol.enc(title == null ? "" : title);
+                    AtvRemoteClient.sendAppLink(ip, id[0], id[1], link);
+                    break;
+                }
                 String cmd = svc == null
                         ? StreamingProtocol.adbGlobalSearchCommand(title)
                         : title == null ? StreamingProtocol.adbLaunchCommand(svc)

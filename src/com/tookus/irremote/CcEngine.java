@@ -924,6 +924,19 @@ final class CcEngine {
         } finally { track.release(); }
     }
 
+    byte[][] atvIdentity() throws Exception {
+        String combined = loadSecret("atv_remote_identity");
+        if (combined.contains(".")) {
+            String[] parts = combined.split("\\.", 2);
+            return new byte[][]{Base64.decode(parts[0], Base64.NO_WRAP),
+                    Base64.decode(parts[1], Base64.NO_WRAP)};
+        }
+        throw new Exception("TV not code-paired yet -- open Couch Commander "
+                + "and pair with TV code first");
+    }
+    boolean isRemoteTransport(JSONObject smart) {
+        return smart != null && "remote".equals(smart.optString("transport"));
+    }
     void smartTvKeyBlocking(JSONObject smart, String action) throws Exception {
         String platform = smart.optString("platform"), ip = smart.optString("ip");
         switch (platform) {
@@ -952,9 +965,14 @@ final class CcEngine {
                 break;
             }
             default: {
-                String cmd = SmartTvProtocol.adbKeyCommand(action);
-                if (cmd == null) throw new Exception("no keyevent for " + action);
-                adbShell(ip, cmd);
+                int code = SmartTvProtocol.adbKeyCode(action);
+                if (code < 0) throw new Exception("no keyevent for " + action);
+                if (isRemoteTransport(smart)) {
+                    byte[][] id = atvIdentity();
+                    AtvRemoteClient.sendKey(ip, id[0], id[1], code);
+                } else {
+                    adbShell(ip, SmartTvProtocol.adbKeyCommand(action));
+                }
             }
         }
     }
@@ -1211,6 +1229,10 @@ final class CcEngine {
                     return null;
                 }
                 default: {
+                    if (isRemoteTransport(smart)) {
+                        byte[][] id = atvIdentity();
+                        return AtvRemoteClient.probeStarted(ip, id[0], id[1]);
+                    }
                     String out;
                     try { out = adbShell(ip,
                             "dumpsys power | grep -i mWakefulness"); }

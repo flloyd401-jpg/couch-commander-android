@@ -1,5 +1,7 @@
 # Couch Commander - Universal Remote
 
+Latest: v7.24 -- wizard Power first then Vol+/Vol-; Android/Google TV code pairing (Android TV Remote protocol 6467/6466, no debugging needed) for sets like Hauser that ignore IR; Share diagnostics.
+
 Universal IR remote for HONOR Magic8 Pro (any Android phone with an IR blaster).
 UI modeled on HONOR Smart Remote / MagicOS (light theme, #256FFF accent, device
 grid, brand search, test-key wizard) with original code and artwork.
