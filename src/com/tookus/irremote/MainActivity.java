@@ -328,7 +328,7 @@ public class MainActivity extends Activity {
     // so a tester can prove which output/carrier actually transmitted.
     String lastIrDiag = "";
     int lastCarrierUsed = 0;
-    List<JSONObject> db = new ArrayList<>();
+    // IR database is lazy via IrDb (v7.48) -- never loaded at startup.
     List<JSONObject> saved = new ArrayList<>();
     List<JSONObject> lights = new ArrayList<>(); // saved Govee smart lights
     // User-created rooms (Google Home-style): {id,name,icon,members[]}.
@@ -434,8 +434,16 @@ public class MainActivity extends Activity {
         prefs = getSharedPreferences("remotes", MODE_PRIVATE);
         installCrashCapture(); // v7.39/v7.40: also installed in CcApplication
         try { irOutputMode(); } catch (Throwable ignored) {} // heal stale USB pref
-        applySettings();
-        loadDb(); loadSaved(); loadLights(); loadRooms();
+        // v7.48: NO code-database load here. The 61 MB / 22,501-remote
+        // database parsed whole in onCreate OOM-crashed fresh installs
+        // on opening. IrDb loads a small index lazily (background) when
+        // brand search first opens; home needs no database at all.
+        // Each fresh-install load is guarded so empty prefs can never
+        // take the first frame down either.
+        try { applySettings(); } catch (Throwable ignored) {}
+        try { loadSaved(); } catch (Throwable ignored) {}
+        try { loadLights(); } catch (Throwable ignored) {}
+        try { loadRooms(); } catch (Throwable ignored) {}
         try { ensureMemberIds(); } catch (Throwable ignored) {}
         if (Build.VERSION.SDK_INT >= 33) {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
@@ -578,19 +586,32 @@ public class MainActivity extends Activity {
     @Override public void onBackPressed() { handleBack(); }
 
     // ---------- data ----------
-    void loadDb() {
-        try {
-            InputStream raw;
-            try { raw = new GZIPInputStream(getAssets().open("irdb.json.gz")); }
-            catch (Exception e) { raw = getAssets().open("irdb.json"); }
-            ByteArrayOutputStream bos = new ByteArrayOutputStream();
-            byte[] chunk = new byte[65536]; int n;
-            while ((n = raw.read(chunk)) > 0) bos.write(chunk, 0, n);
-            raw.close();
-            JSONArray arr = new JSONObject(new String(bos.toByteArray(), StandardCharsets.UTF_8)).getJSONArray("remotes");
-            for (int i = 0; i < arr.length(); i++) db.add(arr.getJSONObject(i));
-        } catch (Exception e) { toast("Code database failed to load"); }
+    /** Kick off the background index load once; cb runs on UI. */
+    void ensureDbIndex(Runnable cb) {
+        if (IrDb.indexOrNull() != null) { if (cb != null) cb.run(); return; }
+        new Thread(() -> {
+            IrDb.loadIndex(getApplicationContext());
+            if (cb != null) runOnUiThread(cb);
+        }).start();
     }
+
+    /** Materialize entries (background) then start the wizard. */
+    void startWizardFromEntries(String type, List<IrDb.Entry> entries) {
+        if (entries.isEmpty()) { toast("No code sets to test"); return; }
+        toast("Loading code sets\u2026");
+        new Thread(() -> {
+            List<JSONObject> remotes = IrDb.materialize(
+                    getApplicationContext(), entries);
+            runOnUiThread(() -> {
+                if (remotes.isEmpty())
+                    toast("Code database could not be read"
+                            + (IrDb.loadError() == null ? ""
+                               : " (" + IrDb.loadError() + ")"));
+                else startWizard(type, remotes, 0);
+            });
+        }).start();
+    }
+
     void loadSaved() {
         saved.clear();
         try {
@@ -2814,8 +2835,8 @@ public class MainActivity extends Activity {
         boolean irReady = hasIr() || findDongle() != null;
         int smartTvCount = 0;
         for (JSONObject r : saved) if ("Smart TV".equals(r.optString("type"))) smartTvCount++;
-        TextView sub = text(hasIr() ? "● IR blaster ready  •  " + String.format(java.util.Locale.US, "%,d", db.size()) + " remotes in database"
-                : findDongle() != null ? "● USB IR dongle ready  •  " + String.format(java.util.Locale.US, "%,d", db.size()) + " remotes in database"
+        TextView sub = text(hasIr() ? "● IR blaster ready  •  " + String.format(java.util.Locale.US, "%,d", IrDb.remoteCount) + " remotes in database"
+                : findDongle() != null ? "● USB IR dongle ready  •  " + String.format(java.util.Locale.US, "%,d", IrDb.remoteCount) + " remotes in database"
                 : smartTvCount > 0 ? "● Smart TV control ready (no IR blaster needed)"
                 : "○ No IR blaster — Smart TVs & lights still work", 14,
                 (irReady || smartTvCount > 0) ? GREEN : RED, false);
@@ -5760,7 +5781,7 @@ public class MainActivity extends Activity {
         // Updates from GitHub releases (UpdateProtocol.REPO_SLUG).
         LinearLayout updates = settingCard(l, "UPDATES");
         updates.addView(text("Current version: " + currentVersionName(), 17, INK, false));
-        updates.addView(text("What's new in 7.47:\n\u2022 Update installs through Android directly, with the real reason if it fails.\n\u2022 Downloads verified byte-for-byte before installing.", 14, SUB, false), lp(-1, -2, 10));
+        updates.addView(text("What's new in 7.48:\n\u2022 Fixed crash on opening after a fresh install.\n\u2022 Code database now loads only when you search for a brand.", 14, SUB, false), lp(-1, -2, 10));
         updates.addView(text("New versions are published as GitHub releases ("
                 + UpdateProtocol.REPO_SLUG + "). Downloading an update "
                 + "installs it over this copy — your devices and settings stay.",
@@ -5896,7 +5917,7 @@ public class MainActivity extends Activity {
         LinearLayout about = settingCard(l, "ABOUT");
         about.addView(text("Couch Commander - Universal Remote "
                 + currentVersionName(), 17, INK, false));
-        about.addView(text(String.format(java.util.Locale.US, "%,d", db.size()) + " remotes in built-in database  •  " + saved.size() + " saved devices  •  " + lights.size() + " smart lights", 13, SUB, false), lp(-1, -2, 4));
+        about.addView(text(String.format(java.util.Locale.US, "%,d", IrDb.remoteCount) + " remotes in built-in database  •  " + saved.size() + " saved devices  •  " + lights.size() + " smart lights", 13, SUB, false), lp(-1, -2, 4));
         Button reset = btn("Reset appearance to defaults", CHIP, RED, 99);
         reset.setOnClickListener(v -> {
             prefs.edit().remove("theme").remove("accent").remove("density").remove("animations").apply();
@@ -5912,7 +5933,7 @@ public class MainActivity extends Activity {
                     .getPackageInfo(getPackageName(), 0).versionName;
             if (v != null && !v.isEmpty()) return v;
         } catch (Exception ignored) {}
-        return "7.47";
+        return "7.48";
     }
     int currentVersionCode() {
         try {
@@ -6923,7 +6944,7 @@ public class MainActivity extends Activity {
             + "You get a full network remote — D-pad, volume, channels, playback, keyboard — plus "
             + "streaming launch/search. This works on any Android, blaster or not.\n\n"
             + "IR devices: 1. Add device → pick the type (TV, soundbar, AC, fan, anything IR).\n\n"
-            + "2. Search the brand. Codes come from a built-in database of " + String.format(java.util.Locale.US, "%,d", db.size())
+            + "2. Search the brand. Codes come from a built-in database of " + String.format(java.util.Locale.US, "%,d", IrDb.remoteCount)
             + " remotes, plus online search for more.\n\n"
             + "3. Test wizard: point the top of your phone at the device. We send Power, "
             + "then volume/temp, mute and input from each code set and ask if it responded. "
@@ -7069,44 +7090,54 @@ public class MainActivity extends Activity {
         Runnable refresh = () -> {
             results.removeAllViews();
             String q = search.getText().toString().trim().toLowerCase(Locale.US);
-            List<JSONObject> matches = new ArrayList<>();
-            for (JSONObject r : db) {
-                if (!type.equals("Other") && !r.optString("type").equals(type)) continue;
-                if (q.isEmpty() || r.optString("brand").toLowerCase(Locale.US).contains(q)
-                        || r.optString("model").toLowerCase(Locale.US).contains(q)) matches.add(r);
+            // v7.48: search the lightweight index, never the full
+            // database. Full remotes materialize only for the wizard.
+            List<IrDb.Entry> index = IrDb.indexOrNull();
+            if (index == null) {
+                results.addView(text(IrDb.loadError() == null
+                        ? "Loading code database\u2026"
+                        : "Code database failed to load (" + IrDb.loadError() + ")",
+                        14, SUB, false), lp(-1, -2, 14));
+                return;
             }
-            Collections.sort(matches, (a, b) -> a.optString("brand").toLowerCase(Locale.US)
-                .compareTo(b.optString("brand").toLowerCase(Locale.US)));
-            results.addView(text(matches.size() + " code sets" + (q.isEmpty() ? "" : " for “" + q + "”"), 14, SUB, false), lp(-1, -2, 14));
+            List<IrDb.Entry> matches = new ArrayList<>();
+            for (IrDb.Entry r : index) {
+                if (!type.equals("Other") && !r.type.equals(type)) continue;
+                if (q.isEmpty() || r.brand.toLowerCase(Locale.US).contains(q)
+                        || r.model.toLowerCase(Locale.US).contains(q)) matches.add(r);
+            }
+            Collections.sort(matches, (a, b) -> a.brand.toLowerCase(Locale.US)
+                .compareTo(b.brand.toLowerCase(Locale.US)));
+            results.addView(text(matches.size() + " code sets" + (q.isEmpty() ? "" : " for \u201c" + q + "\u201d"), 14, SUB, false), lp(-1, -2, 14));
             // Group hint: test all sets for a brand in wizard
             if (!q.isEmpty() && !matches.isEmpty()) {
                 Button testAll = btn("Test all " + matches.size() + " matching code sets", BLUE, onAccent(), 99);
-                testAll.setOnClickListener(v -> startWizard(type, matches, 0));
+                testAll.setOnClickListener(v -> startWizardFromEntries(type, matches));
                 results.addView(testAll, lp(-1, dp(54), 10));
             }
             int shown = 0;
-            for (JSONObject r : matches) {
-                if (++shown > 60) { results.addView(text("…keep typing to narrow down", 14, SUB, false), lp(-1, -2, 10)); break; }
+            for (IrDb.Entry r : matches) {
+                if (++shown > 60) { results.addView(text("\u2026keep typing to narrow down", 14, SUB, false), lp(-1, -2, 10)); break; }
                 LinearLayout card = row(); card.setGravity(Gravity.CENTER_VERTICAL);
                 card.setBackground(round(CARD, 20)); card.setPadding(dp(18), dp(14), dp(14), dp(14));
                 LinearLayout mid = new LinearLayout(this); mid.setOrientation(LinearLayout.VERTICAL);
-                mid.addView(text(r.optString("brand"), 17, INK, true));
-                mid.addView(text(r.optString("model") + "  •  " + r.optJSONObject("buttons").length() + " buttons", 13, SUB, false));
+                mid.addView(text(r.brand, 17, INK, true));
+                mid.addView(text(r.model + "  \u2022  " + r.buttons + " buttons", 13, SUB, false));
                 mid.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
                 card.addView(mid);
                 Button test = btn("Test", BLUE, onAccent(), 99);
-                List<JSONObject> single = new ArrayList<>(Collections.singletonList(r));
+                List<IrDb.Entry> single = new ArrayList<>(Collections.singletonList(r));
                 // wizard can continue into other sets of same brand if this fails
-                for (JSONObject o : matches) if (o != r && o.optString("brand").equalsIgnoreCase(r.optString("brand"))) single.add(o);
-                test.setOnClickListener(v -> startWizard(type, single, 0));
+                for (IrDb.Entry o : matches) if (o != r && o.brand.equalsIgnoreCase(r.brand)) single.add(o);
+                test.setOnClickListener(v -> startWizardFromEntries(type, single));
                 card.addView(test);
                 results.addView(card, lp(-1, -2, 10));
             }
             if (!q.isEmpty()) {
-                Button harmony = btn("Harmony archive: search “" + q + "” models (278k devices)", BLUE, onAccent(), 99);
+                Button harmony = btn("Harmony archive: search \u201c" + q + "\u201d models (278k devices)", BLUE, onAccent(), 99);
                 harmony.setOnClickListener(v -> onlineHarmony(type, q, results));
                 results.addView(harmony, lp(-1, dp(56), 10));
-                Button online = btn("Search online database for “" + q + "”", CHIP, accentInk(), 99);
+                Button online = btn("Search online database for \u201c" + q + "\u201d", CHIP, accentInk(), 99);
                 online.setOnClickListener(v -> onlineSearch(type, q, results));
                 results.addView(online, lp(-1, dp(52), 16));
             }
@@ -7118,6 +7149,7 @@ public class MainActivity extends Activity {
         });
         refresh.run();
         setContentView(scroll(l));
+        ensureDbIndex(refresh);
     }
 
     // Online: Flipper-IRDB on GitHub (contents API + raw .ir files)

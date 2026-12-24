@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.tookus.irremote" android:versionCode="90" android:versionName="7.47">
+    package="com.tookus.irremote" android:versionCode="91" android:versionName="7.48">
     <uses-sdk android:minSdkVersion="19" android:targetSdkVersion="34"/>
     <uses-permission android:name="android.permission.TRANSMIT_IR"/>
     <uses-permission android:name="android.permission.INTERNET"/>
@@ -33,7 +33,7 @@
     <uses-feature android:name="android.hardware.usb.host" android:required="false"/>
     <application android:name=".CcApplication" android:label="Couch Commander" android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round" android:theme="@style/AppTheme"
-        android:allowBackup="true" android:enableOnBackInvokedCallback="true" android:usesCleartextTraffic="true">
+        android:allowBackup="true" android:largeHeap="true" android:enableOnBackInvokedCallback="true" android:usesCleartextTraffic="true">
         <activity android:name=".MainActivity" android:exported="true"
             android:launchMode="singleTop"
             android:configChanges="orientation|screenSize|keyboardHidden">
