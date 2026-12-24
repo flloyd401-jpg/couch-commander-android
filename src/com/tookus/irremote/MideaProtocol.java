@@ -462,19 +462,60 @@ public final class MideaProtocol {
         for (int i = 0; i < 16; i++) x[i] = (byte) (h[i] ^ h[i + 16]);
         return hex(x);
     }
-    /** masUrl from a router reply -> API base (query stripped). */
+    /** masUrl from a router reply -> API base, kept intact like
+     * the reference (midea-local keeps masUrl as-is and only
+     * update_query(alias=...) per call): a regional masUrl may
+     * carry meaningful query parts, so nothing is stripped
+     * except a trailing slash on the path portion. apiUrl()
+     * sets/replaces the alias query parameter per endpoint. */
     public static String apiBaseFromMasUrl(String masUrl) {
         if (masUrl == null) return "";
         String x = masUrl.trim();
         int q = x.indexOf('?');
-        if (q >= 0) x = x.substring(0, q);
-        while (x.endsWith("/")) x = x.substring(0, x.length() - 1);
-        return x;
+        String path = q >= 0 ? x.substring(0, q) : x;
+        String rest = q >= 0 ? x.substring(q) : "";
+        while (path.endsWith("/") && !path.endsWith("://"))
+            path = path.substring(0, path.length() - 1);
+        return path + rest;
     }
+    /** base (possibly a masUrl with its own query) + endpoint as
+     * the alias query parameter, set/replaced in place: other
+     * query parameters are preserved verbatim and in order, an
+     * existing alias (empty or not) is replaced rather than
+     * duplicated, and a fragment, if any, stays last. */
     public static String apiUrl(String base, String endpoint) {
         String b = (base == null || base.isEmpty())
-                ? DEFAULT_API_BASE : base;
-        return b + "?alias=" + endpoint;
+                ? DEFAULT_API_BASE : base.trim();
+        String fragment = "";
+        int hash = b.indexOf('#');
+        if (hash >= 0) {
+            fragment = b.substring(hash);
+            b = b.substring(0, hash);
+        }
+        int q = b.indexOf('?');
+        String path = q >= 0 ? b.substring(0, q) : b;
+        String query = q >= 0 ? b.substring(q + 1) : "";
+        StringBuilder out = new StringBuilder(path);
+        boolean aliasDone = false;
+        if (!query.isEmpty()) {
+            for (String param : query.split("&", -1)) {
+                if (param.isEmpty()) continue;
+                String key = param;
+                int eq = param.indexOf('=');
+                if (eq >= 0) key = param.substring(0, eq);
+                if ("alias".equals(key)) {
+                    if (aliasDone) continue;
+                    param = "alias=" + endpoint;
+                    aliasDone = true;
+                }
+                out.append(out.indexOf("?") < 0 ? '?' : '&')
+                        .append(param);
+            }
+        }
+        if (!aliasDone)
+            out.append(out.indexOf("?") < 0 ? '?' : '&')
+                    .append("alias=").append(endpoint);
+        return out.append(fragment).toString();
     }
     /** First string value for a JSON key, or "". Small scanner for
      * flat fields (masUrl/code/msg); structured replies are parsed
@@ -581,6 +622,20 @@ public final class MideaProtocol {
                         + "(3004)" + tail + ". Scan Wi-Fi again so "
                         + "the humidifier's device id is fresh, then "
                         + "re-link.";
+            case 40002:
+                // The login itself succeeded (the SmartHome app
+                // even reports "logged in elsewhere"); Midea
+                // allows one session at a time, so the app
+                // signing back in invalidated ours before the
+                // next cloud call. Never blame the credentials.
+                return "Your MSmartHome session was replaced "
+                        + "(40002)" + tail + ". Midea allows one "
+                        + "sign-in at a time, so the SmartHome "
+                        + "app signing back in invalidated this "
+                        + "one — your email/password were "
+                        + "accepted. Close the SmartHome app, or "
+                        + "leave it closed/alone, while linking, "
+                        + "then try again.";
             case 9999:
                 return "Midea's cloud is busy (9999)" + tail
                         + ". Wait a minute and try again.";

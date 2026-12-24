@@ -3,7 +3,9 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Arrays;
 
-/** v7.50 Midea MSmartHome sign-in + local LAN control.
+/** v7.50 Midea MSmartHome sign-in + local LAN control;
+ * v7.51 40002 session-replaced message + masUrl query
+ * preservation.
  * Pure-protocol host test: cloud vectors computed independently
  * (python hashlib/hmac + openssl AES), synthetic discovery /
  * AA / PacketBuilder / 8370 frames. No network, no real
@@ -116,14 +118,82 @@ public class TestMidea {
                 .equals("25d8ff4ffafe028be370dfae1772e081"));
 
         // cloud JSON helpers / errors
-        check("masUrl base", MideaProtocol.apiBaseFromMasUrl(
-                "https://example.com/mas/v5/app/proxy?alias=/x")
-                .equals("https://example.com/mas/v5/app/proxy"));
+        // v7.51: masUrl kept intact (reference keeps it as-is
+        // and update_query(alias=) per call); only a trailing
+        // path slash is dropped, query parts are preserved.
+        check("masUrl base keeps query", MideaProtocol
+                .apiBaseFromMasUrl("https://example.com/mas/v5"
+                        + "/app/proxy?alias=/x")
+                .equals("https://example.com/mas/v5/app/proxy"
+                        + "?alias=/x"));
+        check("masUrl base no query + trailing slash",
+                MideaProtocol.apiBaseFromMasUrl(
+                        "https://example.com/proxy/")
+                        .equals("https://example.com/proxy"));
+        check("masUrl base slash before query", MideaProtocol
+                .apiBaseFromMasUrl(
+                        "https://example.com/proxy/?alias=")
+                .equals("https://example.com/proxy?alias="));
+        check("masUrl base keeps other params", MideaProtocol
+                .apiBaseFromMasUrl("https://example.com/proxy"
+                        + "?region=us&alias=")
+                .equals("https://example.com/proxy"
+                        + "?region=us&alias="));
+        check("masUrl base empty/null", MideaProtocol
+                .apiBaseFromMasUrl("").equals("")
+                && MideaProtocol.apiBaseFromMasUrl(null)
+                        .equals(""));
         check("apiUrl", MideaProtocol.apiUrl(
                 "https://example.com/proxy",
                 "/v1/iot/secure/getToken").equals(
                 "https://example.com/proxy?alias="
                         + "/v1/iot/secure/getToken"));
+        check("apiUrl empty alias replaced", MideaProtocol
+                .apiUrl("https://example.com/proxy?alias=",
+                        "/mj/user/login").equals(
+                        "https://example.com/proxy?alias="
+                                + "/mj/user/login"));
+        check("apiUrl existing alias replaced, not duplicated",
+                MideaProtocol.apiUrl("https://example.com/proxy"
+                        + "?alias=/old/endpoint",
+                        "/v1/appliance/user/list/get").equals(
+                        "https://example.com/proxy?alias="
+                                + "/v1/appliance/user/list/get"));
+        check("apiUrl other params preserved around alias",
+                MideaProtocol.apiUrl("https://example.com/proxy"
+                        + "?region=us&alias=/old&v=2",
+                        "/v1/iot/secure/getToken").equals(
+                        "https://example.com/proxy?region=us"
+                                + "&alias=/v1/iot/secure/getToken"
+                                + "&v=2"));
+        check("apiUrl alias appended after other params",
+                MideaProtocol.apiUrl("https://example.com/proxy"
+                        + "?region=us",
+                        "/v1/user/login/id/get").equals(
+                        "https://example.com/proxy?region=us"
+                                + "&alias=/v1/user/login/id/get"));
+        check("apiUrl bare question mark", MideaProtocol.apiUrl(
+                "https://example.com/proxy?",
+                "/mj/user/login").equals(
+                "https://example.com/proxy?alias=/mj/user/login"));
+        check("apiUrl trailing ampersand", MideaProtocol.apiUrl(
+                "https://example.com/proxy?region=us&",
+                "/mj/user/login").equals(
+                "https://example.com/proxy?region=us"
+                        + "&alias=/mj/user/login"));
+        check("apiUrl duplicate alias collapsed", MideaProtocol
+                .apiUrl("https://example.com/proxy"
+                        + "?alias=/a&alias=/b",
+                        "/mj/user/login").equals(
+                        "https://example.com/proxy?alias="
+                                + "/mj/user/login"));
+        check("apiUrl default base", MideaProtocol.apiUrl("",
+                "/mj/user/login").equals(
+                MideaProtocol.DEFAULT_API_BASE
+                        + "?alias=/mj/user/login")
+                && MideaProtocol.apiUrl(null, "/mj/user/login")
+                        .equals(MideaProtocol.DEFAULT_API_BASE
+                                + "?alias=/mj/user/login"));
         check("jsonStringField masUrl", MideaProtocol
                 .jsonStringField("{\"code\":0,\"data\":"
                         + "{\"masUrl\":\"https://h/p?alias=/a\"}}",
@@ -148,6 +218,24 @@ public class TestMidea {
                 .cloudErrorMessage(3004, "").contains("3004")
                 && MideaProtocol.cloudErrorMessage(9999, "")
                         .contains("busy"));
+        // v7.51: 40002 = session replaced (login succeeded,
+        // SmartHome app signed back in). Honest message, and
+        // never "check email/password" -- credentials were
+        // accepted.
+        String msg40002 = MideaProtocol.cloudErrorMessage(40002,
+                "user token not exist");
+        check("cloud error 40002 session replaced",
+                msg40002.contains("session was replaced")
+                && msg40002.contains("40002")
+                && msg40002.contains("one sign-in at a time")
+                && msg40002.contains("SmartHome app")
+                && msg40002.contains("email/password were "
+                        + "accepted")
+                && msg40002.contains("user token not exist"));
+        check("cloud error 40002 does not blame credentials",
+                !msg40002.contains("Check the email/password")
+                && !msg40002.toLowerCase().contains(
+                        "sign-in failed"));
         check("normalizeType", MideaProtocol.normalizeType("fd")
                 .equals("FD")
                 && MideaProtocol.normalizeType("0x00A1")

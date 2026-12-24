@@ -4719,7 +4719,12 @@ public class MainActivity extends Activity {
                 + "encrypted, so control is local after this. "
                 + "If the humidifier isn't in that app yet, "
                 + "pair it there first; a Google Home link "
-                + "alone isn't enough.", 14, SUB, false));
+                + "alone isn't enough. Midea allows one "
+                + "sign-in at a time, so close the SmartHome "
+                + "app, or leave it alone, while this links — "
+                + "it may say the account was logged in "
+                + "elsewhere, and that's expected.", 14, SUB,
+                false));
         EditText email = setupInput("MSmartHome email", false);
         email.setInputType(InputType.TYPE_CLASS_TEXT
                 | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
@@ -4802,6 +4807,79 @@ public class MainActivity extends Activity {
         byte[] aesIv;
     }
     interface MideaCall { String run() throws Exception; }
+    interface MideaStage<T> { T run() throws Exception; }
+    /** Post-login cloud call answered 40002: our session was
+     * replaced. Midea allows one sign-in at a time, so a
+     * successful /mj/user/login kicks the SmartHome app -- and
+     * the app signing itself back in (background refresh or
+     * the user opening it) invalidates our accessToken before
+     * the appliance list / getToken lands. The credentials
+     * were right; the fix is a fresh login and an immediate
+     * retry of just the failed stage. Stage-labelled so a
+     * final failure says where it died. */
+    static final class MideaSessionExpired extends Exception {
+        final String stage;
+        MideaSessionExpired(String stage, String msg) {
+            super(MideaProtocol.cloudErrorMessage(40002, msg)
+                    + " (Failed at: " + stage + ", after "
+                    + MIDEA_SESSION_ATTEMPTS + " attempts.)");
+            this.stage = stage;
+        }
+    }
+    /** Total attempts per post-login stage (initial + fresh
+     * re-logins), with short backoff before each re-login so
+     * the SmartHome app can settle before we sign in again
+     * and immediately re-run the stage. */
+    static final int MIDEA_SESSION_ATTEMPTS = 3;
+    void mideaRelogin(MideaCloud s, String account,
+                      String password, int attempt, String stage)
+            throws Exception {
+        try {
+            Thread.sleep(attempt <= 2 ? 600L : 1200L);
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+            throw new Exception("MSmartHome linking was "
+                    + "interrupted while recovering the session "
+                    + "at: " + stage + ". Try again with the "
+                    + "SmartHome app closed.");
+        }
+        MideaCloud fresh;
+        try {
+            fresh = mideaCloudLogin(account, password);
+        } catch (Exception e) {
+            String m = e.getMessage() == null
+                    ? "re-sign-in failed" : e.getMessage();
+            throw new Exception(m + " (While re-signing in to "
+                    + "recover the session at: " + stage + ".)");
+        }
+        // Same session object, fresh loginId-derived token:
+        // callers holding s (list/link loops, tried-token set,
+        // collected errors) keep their place; nothing local
+        // is re-linked or re-stored.
+        s.account = fresh.account;
+        s.apiBase = fresh.apiBase;
+        s.uid = fresh.uid;
+        s.accessToken = fresh.accessToken;
+        s.aesKey = fresh.aesKey;
+        s.aesIv = fresh.aesIv;
+    }
+    /** Run one post-login stage; on 40002, transparently
+     * re-login (credentials held only in memory for this
+     * linking attempt, never stored/logged) and retry only
+     * that stage, up to MIDEA_SESSION_ATTEMPTS total. */
+    <T> T mideaWithSessionRetry(MideaCloud s, String account,
+            String password, String stage, MideaStage<T> call)
+            throws Exception {
+        for (int attempt = 1; ; attempt++) {
+            try {
+                return call.run();
+            } catch (MideaSessionExpired e) {
+                if (attempt >= MIDEA_SESSION_ATTEMPTS) throw e;
+                mideaRelogin(s, account, password, attempt + 1,
+                        stage);
+            }
+        }
+    }
 
     Map<String, String> mideaHeaders(String body, MideaCloud s) {
         String random = Long.toString(
@@ -4891,6 +4969,16 @@ public class MainActivity extends Activity {
     String mideaCloudPost(MideaCloud s, String endpoint,
                           String extraJson) throws Exception {
         return mideaCloudPost(s, endpoint, extraJson, true, "\"1\"");
+    }
+    /** Post-login check: 40002 becomes MideaSessionExpired so
+     * the stage can re-login and retry; anything else is the
+     * usual plain-language error. */
+    JSONObject mideaCheck(String body, String stage)
+            throws Exception {
+        if (MideaProtocol.errorCode(body) == 40002)
+            throw new MideaSessionExpired(stage,
+                    MideaProtocol.errorMsg(body));
+        return mideaCheck(body);
     }
     JSONObject mideaCheck(String body) throws Exception {
         int code = MideaProtocol.errorCode(body);
@@ -4990,7 +5078,8 @@ public class MainActivity extends Activity {
             throws Exception {
         String body = mideaCloudPost(s,
                 "/v1/appliance/user/list/get", "");
-        JSONObject json = mideaCheck(body);
+        JSONObject json = mideaCheck(body,
+                "listing your MSmartHome appliances");
         JSONObject data = json.optJSONObject("data");
         JSONArray list = data == null ? null
                 : data.optJSONArray("list");
@@ -5061,10 +5150,15 @@ public class MainActivity extends Activity {
     }
     /** getToken for one udpid + applianceCode. Returns
      * {token,key,udpId} rows, udpId matches first. Errors are
-     * collected (code/message only, never token values). */
+     * collected (code/message only, never token values) --
+     * except 40002, which throws MideaSessionExpired so the
+     * caller re-logs in and retries this exact call instead
+     * of collecting a dead-session error and trying the
+     * remaining codes against it. */
     List<String[]> mideaGetToken(MideaCloud s, String udpid,
                                  String applianceCode,
-                                 List<String> errors) {
+                                 List<String> errors)
+            throws Exception {
         List<String[]> out = new ArrayList<>();
         try {
             String extra = ",\"udpid\":\"" + udpid + "\""
@@ -5074,6 +5168,11 @@ public class MainActivity extends Activity {
             String body = mideaCloudPost(s,
                     "/v1/iot/secure/getToken", extra);
             int code = MideaProtocol.errorCode(body);
+            if (code == 40002)
+                throw new MideaSessionExpired(
+                        "fetching the humidifier token "
+                                + "(getToken)",
+                        MideaProtocol.errorMsg(body));
             if (code != 0) {
                 String m = MideaProtocol.cloudErrorMessage(code,
                         MideaProtocol.errorMsg(body));
@@ -5108,6 +5207,8 @@ public class MainActivity extends Activity {
             if (out.isEmpty())
                 errors.add("Midea returned a token in a shape "
                         + "Couch Commander couldn't use.");
+        } catch (MideaSessionExpired e) {
+            throw e;
         } catch (Exception e) {
             errors.add(e.getMessage() == null
                     ? "getToken failed" : e.getMessage());
@@ -5132,6 +5233,7 @@ public class MainActivity extends Activity {
     /** Fetch token/key candidates and verify each against the
      * humidifier locally; first success wins and is stored. */
     MideaProtocol.State mideaLinkDevice(MideaCloud s,
+            String account, String password,
             List<JSONObject> appliances, JSONObject d)
             throws Exception {
         int type = mideaTypeOf(d);
@@ -5176,8 +5278,21 @@ public class MainActivity extends Activity {
             for (int method = 1; method <= 2; method++) {
                 String udpid = MideaProtocol.udpid(deviceId,
                         method);
-                List<String[]> rows = mideaGetToken(s, udpid, code,
-                        errors);
+                final String codeFinal = code;
+                final String udpidFinal = udpid;
+                // Cloud id first (proven); LAN id stays last
+                // in codes -- it answered 3201 for some users,
+                // so no LAN-first fast path. A 40002 here
+                // re-logs in and retries this same getToken;
+                // tried/errors/candidate order are preserved,
+                // so no token is re-tried locally and nothing
+                // is stored twice.
+                List<String[]> rows = mideaWithSessionRetry(s,
+                        account, password,
+                        "fetching the humidifier token "
+                                + "(getToken)",
+                        () -> mideaGetToken(s, udpidFinal,
+                                codeFinal, errors));
                 for (String[] row : rows) {
                     if (!tried.add(row[0] + "|" + row[1]))
                         continue;
@@ -5235,12 +5350,13 @@ public class MainActivity extends Activity {
     }
     String mideaSignInAndLink(String account, String password,
                               JSONObject device) throws Exception {
-        MideaCloud s = mideaCloudLogin(account, password);
-        prefs.edit().putString("midea_email", account).apply();
-        List<JSONObject> appliances = mideaListAppliances(s);
-        String summary = mideaApplianceSummary(appliances);
-        prefs.edit().putString("midea_cloud_summary", summary)
-                .apply();
+        // Everything local happens before sign-in: once
+        // /mj/user/login succeeds the SmartHome app is kicked
+        // and may sign itself back in at any moment (40002),
+        // so the appliance list and getToken run immediately
+        // after login with nothing in between. The password
+        // lives only in this call's memory, for the possible
+        // re-logins; it is never stored or logged.
         List<JSONObject> targets = new ArrayList<>();
         if (device != null) {
             targets.add(device);
@@ -5250,6 +5366,15 @@ public class MainActivity extends Activity {
                 if ("midea".equals(d.optString("kind")))
                     targets.add(d);
         }
+        MideaCloud s = mideaCloudLogin(account, password);
+        prefs.edit().putString("midea_email", account).apply();
+        List<JSONObject> appliances = mideaWithSessionRetry(s,
+                account, password,
+                "listing your MSmartHome appliances",
+                () -> mideaListAppliances(s));
+        String summary = mideaApplianceSummary(appliances);
+        prefs.edit().putString("midea_cloud_summary", summary)
+                .apply();
         if (targets.isEmpty())
             return "Signed in to MSmartHome as " + account + ". "
                     + summary + " No humidifier has been found "
@@ -5268,8 +5393,8 @@ public class MainActivity extends Activity {
                 continue;
             }
             try {
-                MideaProtocol.State st =
-                        mideaLinkDevice(s, appliances, d);
+                MideaProtocol.State st = mideaLinkDevice(s,
+                        account, password, appliances, d);
                 String name = d.optString("name").isEmpty()
                         ? "Midea humidifier" : d.optString("name");
                 messages.add("Linked " + name + " locally — "
@@ -7072,7 +7197,7 @@ public class MainActivity extends Activity {
         // Updates from GitHub releases (UpdateProtocol.REPO_SLUG).
         LinearLayout updates = settingCard(l, "UPDATES");
         updates.addView(text("Current version: " + currentVersionName(), 17, INK, false));
-        updates.addView(text("What's new in 7.50:\n\u2022 Sign in to MSmartHome on the humidifier card to fetch its local token/key.\n\u2022 Control the Midea humidifier/dehumidifier locally: power, humidity, fan and live status.", 14, SUB, false), lp(-1, -2, 10));
+        updates.addView(text("What's new in 7.51:\n\u2022 MSmartHome linking recovers automatically if the SmartHome app signs back in mid-link (40002).\n\u2022 Clearer guidance for Midea's one-sign-in-at-a-time clash: leave SmartHome closed while linking.", 14, SUB, false), lp(-1, -2, 10));
         updates.addView(text("New versions are published as GitHub releases ("
                 + UpdateProtocol.REPO_SLUG + "). Downloading an update "
                 + "installs it over this copy — your devices and settings stay.",
@@ -7224,7 +7349,7 @@ public class MainActivity extends Activity {
                     .getPackageInfo(getPackageName(), 0).versionName;
             if (v != null && !v.isEmpty()) return v;
         } catch (Exception ignored) {}
-        return "7.50";
+        return "7.51";
     }
     int currentVersionCode() {
         try {
