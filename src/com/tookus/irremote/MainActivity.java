@@ -3375,6 +3375,9 @@ public class MainActivity extends Activity {
         // Updates from GitHub releases (UpdateProtocol.REPO_SLUG).
         LinearLayout updates = settingCard(l, "UPDATES");
         updates.addView(text("Current version: " + currentVersionName(), 17, INK, false));
+        updates.addView(text("What's new in 7.18: in-app update test build "
+                + "\u2014 if you're reading this after tapping Download & install "
+                + "from 7.17, auto-update worked.", 13, SUB, false), lp(-1, -2, 4));
         updates.addView(text("New versions are published as GitHub releases ("
                 + UpdateProtocol.REPO_SLUG + "). Downloading an update "
                 + "installs it over this copy — your devices and settings stay.",
@@ -3495,7 +3498,7 @@ public class MainActivity extends Activity {
                     .getPackageInfo(getPackageName(), 0).versionName;
             if (v != null && !v.isEmpty()) return v;
         } catch (Exception ignored) {}
-        return "7.16";
+        return "7.18";
     }
     String lastCheckedText() {
         long at = prefs.getLong("update_last_checked", 0);

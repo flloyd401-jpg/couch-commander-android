@@ -12,6 +12,7 @@ public class TestUpdate {
         check("normalize plain", UpdateProtocol.normalizeVersion("7.1").equals("7.1"));
         check("normalize null", UpdateProtocol.normalizeVersion(null).equals(""));
         check("newer minor", UpdateProtocol.isNewer("v7.2","7.1"));
+        check("v7.18 update test newer than v7.17", UpdateProtocol.isNewer("v7.18","7.17"));
         check("newer patch", UpdateProtocol.isNewer("v7.1.1","7.1"));
         check("same not newer", !UpdateProtocol.isNewer("v7.1","7.1"));
         check("same padded not newer", !UpdateProtocol.isNewer("v7.1.0","7.1"));

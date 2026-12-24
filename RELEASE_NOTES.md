@@ -1,6 +1,8 @@
-# Couch Commander Android v7.17
+# Couch Commander Android v7.18
 
 Universal remote for Android: 8,230 built-in IR remotes (1,669 brands) plus online Harmony archive search, Smart TVs over Wi-Fi (Roku, LG webOS, Samsung, Fire TV, Android/Google TV - no IR blaster needed), 7 smart-light brands with segment painting and 14 animated themes, streaming launch/search, rooms with inline controls, home-screen widgets (zero polling), OLED/light/dark themes with RGB accent wheel, USB-C/audio IR dongles. Runs on Android 4.4+.
+
+New in 7.18: in-app update test build. No feature changes — this release exists so the built-in updater can be tested end to end from v7.17: auto-check about 40 seconds after launch (Settings > Updates > Check automatically, on by default) or Settings > Updates > Check for updates, then Download & install. After updating, Settings > Updates shows Current version: 7.18 and a What's new in 7.18 line confirming the update landed. Devices and settings stay put.
 
 New in 7.17: the What's on / TV screen grab card moved from the top of the TV pad to the bottom, below the controls, streaming (and connection) sections, on both the Smart TV pad and IR pads linked to a Smart TV. Grab/Refresh, tap-to-enlarge, and the Smart TV pad's auto-grab on open all work the same; the controls are just first now.
 
