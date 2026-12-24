@@ -160,12 +160,16 @@ public final class GoogleHomeProtocol {
                     StreamingProtocol.cleanInstanceName(instance));
             String ci = txt.get("ci");
             boolean bulb = "5".equals(ci);
+            boolean humid = "22".equals(ci) || "23".equals(ci);
             String detail = bulb ? "HomeKit light bulb"
                     : "7".equals(ci) ? "HomeKit outlet"
                     : "8".equals(ci) ? "HomeKit switch"
+                    : "22".equals(ci) ? "HomeKit humidifier"
+                    : "23".equals(ci) ? "HomeKit dehumidifier"
+                    : "19".equals(ci) ? "HomeKit air purifier"
                     : "HomeKit accessory";
             if (txt.get("id") != null) detail += " • " + txt.get("id");
-            return new String[]{bulb ? "light" : "hap", name,
+            return new String[]{bulb ? "light" : humid ? "humidifier" : "hap", name,
                     "HomeKit", detail, fqdn};
         }
         if (service.contains("_hue")) {
@@ -305,6 +309,12 @@ public final class GoogleHomeProtocol {
      *  named janda) still lay out as TVs, not speakers. */
     public static String castCategory(String kind, String name,
                                       String model, String detail) {
+        if ("humidifier".equals(kind)) return "humidifier";
+        if (MideaProtocol.looksLikeHumidifier(
+                (name == null ? "" : name) + " "
+                + (model == null ? "" : model) + " "
+                + (detail == null ? "" : detail)))
+            return "humidifier";
         if ("light".equals(kind)) return "light";
         if (kind != null && kind.startsWith("matter")) return "matter";
         String d = detail == null ? "" : detail;

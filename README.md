@@ -1,6 +1,6 @@
 # Couch Commander - Universal Remote
 
-Latest: v7.44 -- every remote category: 35 new device types (humidifier to robot vacuum to VCR to bidet), all brands, searchable Add list. 22,501 built-in IR remotes / 3,009 brands / 489,463 button codes. Runs on Android 4.4+.
+Latest: v7.45 -- smart humidifiers & dehumidifiers in Google Home section: Midea/Comfee LAN discovery (UDP 6445/20086, type FD/A1), HomeKit/Matter/Tuya name detection, honest V3 token/cloud-only limits. Includes v7.44 every remote category. 22,501 built-in IR remotes / 3,009 brands / 489,463 button codes. Runs on Android 4.4+.
 
 Universal IR remote for HONOR Magic8 Pro (any Android phone with an IR blaster).
 UI modeled on HONOR Smart Remote / MagicOS (light theme, #256FFF accent, device

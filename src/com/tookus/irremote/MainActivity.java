@@ -3061,7 +3061,7 @@ public class MainActivity extends Activity {
         heroHead.addView(heroText);
         hero.addView(heroHead, lp(-1, -2, 14));
         // Summary pills, like Google Home's status chips.
-        int lightsN = 0, tvsN = 0, spkN = 0, matterN = 0;
+        int lightsN = 0, tvsN = 0, spkN = 0, matterN = 0, humidN = 0;
         for (JSONObject d : googleHomeDevices) {
             String cat = GoogleHomeProtocol.castCategory(
                     d.optString("kind"), d.optString("name"),
@@ -3071,12 +3071,14 @@ public class MainActivity extends Activity {
             else if (cat.equals("speaker") || cat.equals("group")
                     || cat.equals("display")) spkN++;
             else if (cat.equals("matter")) matterN++;
+            else if (cat.equals("humidifier")) humidN++;
         }
         LinearLayout pills = row();
         String[][] pillData = {
                 {lightsN + " lights", null},
                 {tvsN + " TVs", null},
                 {spkN + " speakers", null},
+                {humidN + " humidifiers", null},
                 {matterN + " Matter", null}};
         for (String[] pd : pillData) {
             TextView pill = ghPill(pd[0], CHIP, INK);
@@ -3145,6 +3147,7 @@ public class MainActivity extends Activity {
             // Grouped by what they are (v7.30), Google Home
             // section titles with count pills (v7.34).
             String[][] sections = {
+                    {"humidifier", "Humidifiers & dehumidifiers"},
                     {"light", "Lights & bulbs"},
                     {"tv", "TVs & streamers"},
                     {"speaker", "Speakers"},
@@ -3254,7 +3257,7 @@ public class MainActivity extends Activity {
         // v7.34 Google Home mix: tinted circular icon + status pill.
         LinearLayout head = row();
         head.setGravity(Gravity.CENTER_VERTICAL);
-        String iconKind = tv ? "tv" : "display".equals(cat) ? "tv"
+        String iconKind = "humidifier".equals(cat) ? "fan" : tv ? "tv" : "display".equals(cat) ? "tv"
                 : "matter".equals(cat) || "light".equals(cat)
                 ? "light" : "speaker";
         int catColor = ghCategoryColor(cat);
@@ -3309,14 +3312,18 @@ public class MainActivity extends Activity {
                 ghPill(pillLabel, pillBg, pillFg));
         card.addView(head);
         boolean light = "light".equals(cat);
-        TextView status = text(cast ? (tv
+        TextView status = text("humidifier".equals(cat)
+                ? humidifierHint(d)
+                : cast ? (tv
                 ? "Tap What's on to see what the TV is playing"
                 : "Tap Status to ask it what's on")
                 : light ? googleHomeLightHint(d)
                 : "Visible on Wi-Fi — control in Google Home app",
                 13, SUB, false);
         card.addView(status, lp(-1, -2, 10));
-        if (light) {
+        if ("humidifier".equals(cat)) {
+            addHumidifierControls(card, d, status);
+        } else if (light) {
             addGoogleHomeLightControls(card, d, status);
         } else if (cast && tv) {
             // TV layout: Play/Pause is the big control, what's-on
@@ -4630,6 +4637,8 @@ public class MainActivity extends Activity {
             bulbThreads.add(goveeT); goveeT.start();
             Thread tuyaT = new Thread(() -> discoverTuya(found));
             bulbThreads.add(tuyaT); tuyaT.start();
+            Thread mideaT = new Thread(() -> discoverMidea(found));
+            bulbThreads.add(mideaT); mideaT.start();
             // v7.32: EcoSmart/Hubspace bulbs never answer locally
             // (Afero is cloud-only), so a scan also refreshes the
             // signed-in Hubspace account's bulbs into the list.
@@ -4666,6 +4675,98 @@ public class MainActivity extends Activity {
                 rebuildKeepingScroll(this::showGoogleHome);
             });
         }).start();
+    }
+
+    String humidifierHint(JSONObject d) {
+        if ("midea".equals(d.optString("kind")))
+            return "Found on your Wi-Fi by Midea LAN discovery ("
+                    + d.optString("detail") + "). "
+                    + ("3".equals(d.optString("protocol"))
+                    ? "Protocol V3 needs the per-device token/key "
+                    + "Midea's cloud issues to your MSmartHome "
+                    + "account before local control unlocks — "
+                    + "until then control it in Google Home / "
+                    + "MSmartHome. No token is guessed."
+                    : "Protocol V2 — local control route; "
+                    + "Google Home still controls it too.");
+        return "Smart humidifier/dehumidifier seen on Wi-Fi. "
+                + "Brands with a real local route are controlled "
+                + "here when found; cloud-only ones (many Levoit/"
+                + "VeSync, Coway, Honeywell, Dreo, Govee humidifiers) "
+                + "stay in Google Home / their own app — Google "
+                + "gives no whole-home sign-in API.";
+    }
+    void addHumidifierControls(LinearLayout card, JSONObject d,
+                               TextView status) {
+        LinearLayout r = row();
+        Button open = btn("Control in Google Home app",
+                GH_BLUE, Color.WHITE, 99);
+        open.setOnClickListener(v -> openGoogleHomeApp());
+        r.addView(open, new LinearLayout.LayoutParams(0, dp(50), 1));
+        Button ir = btn("Add IR remote", CHIP, INK, 99);
+        LinearLayout.LayoutParams ip =
+                new LinearLayout.LayoutParams(0, dp(50), 1);
+        ip.leftMargin = dp(8); ir.setLayoutParams(ip);
+        ir.setOnClickListener(v -> showBrandSearch(
+                d.optString("detail").toLowerCase(
+                        java.util.Locale.US).contains("dehumid")
+                        ? "Dehumidifier" : "Humidifier"));
+        r.addView(ir);
+        card.addView(r, lp(-1, -2, 12));
+        card.addView(text("Also searched: Midea/Comfee LAN, "
+                + "HomeKit, Matter, Tuya/Smart Life, Xiaomi miio. "
+                + "If yours only lives in Google Home and never "
+                + "answers locally, it won't appear — that's the "
+                + "cloud-only limit, stated plainly.",
+                12, SUB, false), lp(-1, -2, 8));
+    }
+    void discoverMidea(Map<String, JSONObject> found) {
+        try (DatagramSocket sock = new DatagramSocket()) {
+            sock.setBroadcast(true); sock.setSoTimeout(400);
+            byte[] msg = MideaProtocol.broadcastMessage();
+            String own = localIpv4();
+            java.util.Set<String> targets = new HashSet<>();
+            targets.add("255.255.255.255");
+            if (own != null && own.contains("."))
+                targets.add(own.substring(0,
+                        own.lastIndexOf('.') + 1) + "255");
+            long deadline = System.currentTimeMillis() + 4500;
+            int sends = 0; byte[] buf = new byte[2048];
+            while (System.currentTimeMillis() < deadline) {
+                if (sends < 2) {
+                    for (String t : targets)
+                        for (int port : new int[]{6445, 20086})
+                            try { sock.send(new DatagramPacket(
+                                    msg, msg.length,
+                                    InetAddress.getByName(t), port));
+                            } catch (Exception ignored) {}
+                    sends++;
+                }
+                try {
+                    DatagramPacket p = new DatagramPacket(buf, buf.length);
+                    sock.receive(p);
+                    String[] hit = MideaProtocol.parseDiscovery(
+                            p.getData(), p.getLength());
+                    if (hit == null) continue;
+                    int type = Integer.parseInt(hit[0], 16);
+                    if (!MideaProtocol.isHumidifierType(type)
+                            && type != 0xFC) continue;
+                    JSONObject o = new JSONObject();
+                    o.put("kind", "midea");
+                    o.put("name", "Midea " + hit[1]);
+                    o.put("model", hit[2]);
+                    o.put("brand", "Midea");
+                    o.put("detail", hit[1] + " • Midea LAN V"
+                            + hit[3] + " • port " + hit[4]);
+                    o.put("protocol", hit[3]);
+                    o.put("ip", p.getAddress().getHostAddress());
+                    synchronized (found) {
+                        found.put("midea|" + o.optString("ip")
+                                + "|" + hit[0], o);
+                    }
+                } catch (Exception timeout) {}
+            }
+        } catch (Exception ignored) {}
     }
     void mergeGoogleHome(Map<String, JSONObject> found, String[] hit,
                          String ip) {
@@ -5645,7 +5746,7 @@ public class MainActivity extends Activity {
         // Updates from GitHub releases (UpdateProtocol.REPO_SLUG).
         LinearLayout updates = settingCard(l, "UPDATES");
         updates.addView(text("Current version: " + currentVersionName(), 17, INK, false));
-        updates.addView(text("What's new in 7.44:\n\u2022 Every remote category: 35 new types, all brands.\n\u2022 22,501 remotes / 3,009 brands built in.", 14, SUB, false), lp(-1, -2, 10));
+        updates.addView(text("What's new in 7.45:\n\u2022 Smart humidifiers & dehumidifiers in Google Home (Midea LAN found).\n\u2022 22,501 remotes / 3,009 brands built in.", 14, SUB, false), lp(-1, -2, 10));
         updates.addView(text("New versions are published as GitHub releases ("
                 + UpdateProtocol.REPO_SLUG + "). Downloading an update "
                 + "installs it over this copy — your devices and settings stay.",
