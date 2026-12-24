@@ -60,6 +60,20 @@ public final class SmartTvProtocol {
         }
     }
 
+    /** Roku device-info <power-mode> -> 1 on, 0 off/standby, -1 unknown.
+     *  STRICT (v7.9): only PowerOn is on. Ready / DisplayOff / Headless /
+     *  Suspend etc. are standby even though ECP still answers queries --
+     *  treating reachable/Ready as on made the Bedroom card show On while
+     *  the TV was off, so a tap sent PowerOff instead of waking it.
+     *  Missing/empty power-mode is unknown, never assumed on. */
+    public static int rokuPowerMode(String pm) {
+        if (pm == null) return -1;
+        String v = pm.trim();
+        if (v.equalsIgnoreCase("PowerOn")) return 1;
+        if (v.isEmpty()) return -1;
+        return 0;
+    }
+
     // ---------- Samsung Tizen KEY_ names ----------
     public static String samsungKey(String action) {
         switch (action) {

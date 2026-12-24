@@ -161,7 +161,8 @@ final class CcEngine {
         JSONObject smart = dev.optJSONObject("smart");
         if (smart == null) throw new Exception("TV not linked yet — open the app to link it");
         if (action.equals("power")) {
-            boolean assumedOn = smart.optBoolean("on", true);
+            Integer fst = probeSmartOn(smart);
+            boolean assumedOn = fst != null && fst == 1;
             smartTvPowerBlocking(smart, assumedOn);
             smart.put("on", !assumedOn);
             List<JSONObject> all = saved();
@@ -216,7 +217,8 @@ final class CcEngine {
             }
             JSONObject smart = linkedSmartOf(dev);
             if (smart != null) {
-                boolean assumedOn = smart.optBoolean("on", true);
+                Integer fst = probeSmartOn(smart);
+                boolean assumedOn = fst != null && fst == 1;
                 try {
                     smartTvPowerBlocking(smart, assumedOn);
                     smart.put("on", !assumedOn);
@@ -839,8 +841,17 @@ final class CcEngine {
     }
 
     void wolBurst(JSONObject smart) {
-        byte[] pkt = SmartTvProtocol.wolPacket(smart.optString("mac"));
-        if (pkt == null) return;
+        java.util.List<byte[]> pkts = new java.util.ArrayList<>();
+        java.util.LinkedHashSet<String> macs = new java.util.LinkedHashSet<>();
+        for (String k : new String[]{"mac", "wifiMac", "ethMac"}) {
+            String m = smart.optString(k);
+            if (!m.isEmpty()) macs.add(m.toUpperCase(java.util.Locale.US));
+        }
+        for (String m : macs) {
+            byte[] pkt = SmartTvProtocol.wolPacket(m);
+            if (pkt != null) pkts.add(pkt);
+        }
+        if (pkts.isEmpty()) return;
         String ip = smart.optString("ip");
         java.util.List<String> targets = new java.util.ArrayList<>();
         targets.add("255.255.255.255");
@@ -851,7 +862,8 @@ final class CcEngine {
         for (int round = 0; round < 3; round++) {
             for (String t : targets)
                 for (int port : new int[]{9, 7})
-                    try { udpSend(t, port, pkt); } catch (Exception ignored) {}
+                    for (byte[] pkt : pkts)
+                        try { udpSend(t, port, pkt); } catch (Exception ignored) {}
             if (round < 2) try { Thread.sleep(350); } catch (Exception ignored) {}
         }
     }
@@ -865,18 +877,21 @@ final class CcEngine {
                     HttpRes res = httpFast("GET",
                             "http://" + ip + ":8060/query/device-info");
                     if (res.code != 200) return null;
-                    String mac = xmlTag(res.body, "wifi-mac");
-                    if (mac.isEmpty()) mac = xmlTag(res.body, "ethernet-mac");
+                    String wmac = xmlTag(res.body, "wifi-mac");
+                    String emac = xmlTag(res.body, "ethernet-mac");
+                    String mac = !wmac.isEmpty() ? wmac : emac;
                     try {
+                        if (!wmac.isEmpty()) smart.put("wifiMac", wmac);
+                        if (!emac.isEmpty()) smart.put("ethMac", emac);
                         if (!mac.isEmpty()) smart.put("mac", mac);
                         String serial = xmlTag(res.body, "serial-number");
                         if (!serial.isEmpty()) smart.put("serial", serial);
                         String nm = xmlTag(res.body, "user-device-name");
                         if (!nm.isEmpty()) smart.put("tvName", nm);
                     } catch (Exception ignored) {}
-                    String pm = xmlTag(res.body, "power-mode");
-                    if (pm.isEmpty()) return 1;
-                    return pm.equalsIgnoreCase("PowerOn") ? 1 : 0;
+                    int mapped = SmartTvProtocol.rokuPowerMode(
+                            xmlTag(res.body, "power-mode"));
+                    return mapped < 0 ? null : mapped;
                 }
                 case "samsung": {
                     HttpRes res = httpFast("GET", "http://" + ip + ":8001/api/v2/");

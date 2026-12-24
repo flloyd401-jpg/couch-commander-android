@@ -21,6 +21,11 @@ public class TestSmartTv {
         }
         check("roku select", "Select".equals(SmartTvProtocol.rokuKey("ok")));
         check("roku poweron", "PowerOn".equals(SmartTvProtocol.rokuKey("poweron")));
+        check("roku PowerOn=on", SmartTvProtocol.rokuPowerMode("PowerOn") == 1);
+        check("roku Ready=off", SmartTvProtocol.rokuPowerMode("Ready") == 0);
+        check("roku DisplayOff=off", SmartTvProtocol.rokuPowerMode("DisplayOff") == 0);
+        check("roku empty=unknown", SmartTvProtocol.rokuPowerMode("") == -1);
+        check("roku null=unknown", SmartTvProtocol.rokuPowerMode(null) == -1);
         check("roku digit", "Lit_5".equals(SmartTvProtocol.rokuKey("digit5")));
         check("samsung enter", "KEY_ENTER".equals(SmartTvProtocol.samsungKey("ok")));
         check("samsung return", "KEY_RETURN".equals(SmartTvProtocol.samsungKey("back")));

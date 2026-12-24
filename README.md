@@ -414,3 +414,14 @@ otherwise IR fallback fires. Every stage is logged in Settings >
 Power state check, which also has a per-TV "Wake test" button.
 Widgets run the same sequence. If wake still fails, the log says
 why; on Roku also set Control by mobile apps to Permissive.
+
+## Strict Roku state + fresh-probe toggle (v7.9)
+Roku `power-mode` mapping is strict: only `PowerOn` is on;
+`Ready`/`DisplayOff` are off even though ECP still answers, and a
+missing power-mode is unknown, never assumed on. Smart cards go to
+Checking on every recheck (no stale definite state retained), and a
+power tap probes fresh first -- confirmed on turns off, off or
+no-reply wakes -- so a stale "On" can never send PowerOff to a TV
+that is already off. WoL goes to both Wi-Fi and ethernet MACs; wake
+adds ECP Power toggle for Hisense sets that ignore PowerOn in Ready.
+Settings > Power state check can share the full diagnostics log.

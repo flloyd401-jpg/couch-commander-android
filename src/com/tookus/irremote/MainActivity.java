@@ -599,27 +599,39 @@ public class MainActivity extends Activity {
      *  still isn't on after a verify re-probe. turnOn null = toggle
      *  from the last network answer. */
     void linkedPower(JSONObject remote, Boolean turnOn) {
-        Integer cur = powerStateCache.get(devKey(remote));
-        boolean target = turnOn != null ? turnOn : !(cur != null && cur == 1);
-        toast((target ? "Waking " : "Turning off ")
-                + remote.optString("name") + "…");
-        if (cur == null || cur < 0) setPowerState(devKey(remote), -1);
+        // v7.9: a toggle tap must NOT trust the cached card state --
+        // stale "On" (TV turned off since) sent PowerOff instead of
+        // waking. Probe fresh in bg: confirmed On -> off; Off or no
+        // reply -> wake (discrete PowerOn/WoL are harmless if on).
+        setPowerState(devKey(remote), -1);
         JSONObject lt = linkTargetLight(remote);
         JSONObject smart = linkedSmart(remote);
         bg(() -> {
+            boolean target;
+            if (turnOn != null) target = turnOn;
+            else if (lt != null) {
+                Integer st = probeLightPower(lt, devKey(remote));
+                target = !(st != null && st == 1);
+            } else if (smart != null) {
+                Integer st = probeSmartOn(smart);
+                target = !(st != null && st == 1);
+            } else target = true;
+            final boolean ftarget = target;
+            onUi(() -> toast((ftarget ? "Waking " : "Turning off ")
+                    + remote.optString("name") + "…"));
             String err = null;
             try {
                 if (lt != null) {
                     final String[] e = {null};
                     final java.util.concurrent.CountDownLatch latch =
                             new java.util.concurrent.CountDownLatch(1);
-                    smartSend(lt, "power", target ? 1 : 0, 0, 0, err2 -> {
+                    smartSend(lt, "power", ftarget ? 1 : 0, 0, 0, err2 -> {
                         e[0] = err2; latch.countDown();
                     });
                     latch.await(8, java.util.concurrent.TimeUnit.SECONDS);
                     if (e[0] != null) throw new Exception(e[0]);
                 } else if (smart != null && !smart.optString("ip").isEmpty()) {
-                    smartTvPowerBlocking(smart, !target);
+                    smartTvPowerBlocking(smart, !ftarget);
                 } else throw new Exception("no network link");
             } catch (Exception e) { err = e.getMessage(); }
             final String fe = err;
@@ -633,7 +645,7 @@ public class MainActivity extends Activity {
                             : "Power: " + fe);
                 }
                 ui.postDelayed(() -> refreshPowerStates(false), 2500);
-                if (target && fe == null) {
+                if (ftarget && fe == null) {
                     // Verify: if still not on, one IR blast as backup.
                     ui.postDelayed(() -> {
                         Integer st = powerStateCache.get(devKey(remote));
@@ -2678,8 +2690,10 @@ public class MainActivity extends Activity {
                             + " (last Power toggle; no readback)");
                 continue;
             }
-            Integer prev = powerStateCache.get(b.key);
-            if (prev == null || prev < 0) setPowerState(b.key, -1);
+            // v7.9: never retain a stale definite state while checking.
+            // A retained "On" for a TV that had since turned off made
+            // the next tap send PowerOff instead of waking it.
+            setPowerState(b.key, -1);
             smart.add(b);
         }
         remaining.set(smart.size());
@@ -2778,15 +2792,21 @@ public class MainActivity extends Activity {
                         return null;
                     }
                     String pm = xmlTag(res.body, "power-mode");
-                    if (pm.isEmpty()) {
-                        powerProbeDebug.put(key, "Roku " + ip + ": reachable, no power-mode (on)");
-                        return 1;
+                    int mapped = SmartTvProtocol.rokuPowerMode(pm);
+                    if (mapped < 0) {
+                        powerProbeDebug.put(key, "Roku " + ip
+                                + ": reachable, no power-mode (unknown, not assumed on)");
+                        return null;
                     }
-                    boolean on = pm.equalsIgnoreCase("PowerOn");
-                    String mac = xmlTag(res.body, "wifi-mac");
-                    if (mac.isEmpty()) mac = xmlTag(res.body, "ethernet-mac");
-                    if (!mac.isEmpty()) try { smart.put("mac", mac); }
-                        catch (Exception ignored) {}
+                    boolean on = mapped == 1;
+                    String wmac = xmlTag(res.body, "wifi-mac");
+                    String emac = xmlTag(res.body, "ethernet-mac");
+                    try {
+                        if (!wmac.isEmpty()) smart.put("wifiMac", wmac);
+                        if (!emac.isEmpty()) smart.put("ethMac", emac);
+                        String mac = !wmac.isEmpty() ? wmac : emac;
+                        if (!mac.isEmpty()) smart.put("mac", mac);
+                    } catch (Exception ignored) {}
                     powerProbeDebug.put(key, "Roku " + ip + ": power-mode=" + pm);
                     try { smart.put("on", on); } catch (Exception ignored) {}
                     persistSaved();
@@ -3277,6 +3297,27 @@ public class MainActivity extends Activity {
             ui.postDelayed(() -> rebuildKeepingScroll(this::showSettings), 2500);
         });
         powerCard.addView(powerRefresh, lp(-1, -2, 14));
+        Button shareDiag = btn("Share power diagnostics", CHIP, INK, 99);
+        shareDiag.setMinHeight(dp(52));
+        shareDiag.setOnClickListener(v -> {
+            StringBuilder sb = new StringBuilder();
+            sb.append("Couch Commander ").append(currentVersionName())
+                    .append(" power diagnostics\n");
+            for (JSONObject r : saved)
+                sb.append(powerDebugLine(devKey(r), r.optString("name"))).append("\n");
+            for (JSONObject r : lights)
+                sb.append(powerDebugLine(lightKey(r), r.optString("name"))).append("\n");
+            for (java.util.Map.Entry<String, String> e : wakeDebug.entrySet())
+                sb.append("\nWake log ").append(e.getKey()).append(":\n")
+                        .append(e.getValue()).append("\n");
+            Intent share = new Intent(Intent.ACTION_SEND);
+            share.setType("text/plain");
+            share.putExtra(Intent.EXTRA_SUBJECT, "Couch Commander power diagnostics");
+            share.putExtra(Intent.EXTRA_TEXT, sb.toString());
+            try { startActivity(Intent.createChooser(share, "Share diagnostics")); }
+            catch (Exception e) { toast("No app to share with"); }
+        });
+        powerCard.addView(shareDiag, lp(-1, -2, 10));
         // Wake test (v7.8): run the aggressive wake sequence on demand
         // and show every stage, so a TV that won't wake from another
         // room is diagnosable instead of a mystery.
@@ -3326,7 +3367,7 @@ public class MainActivity extends Activity {
                     .getPackageInfo(getPackageName(), 0).versionName;
             if (v != null && !v.isEmpty()) return v;
         } catch (Exception ignored) {}
-        return "7.8";
+        return "7.9";
     }
     String lastCheckedText() {
         long at = prefs.getLong("update_last_checked", 0);
@@ -8127,10 +8168,12 @@ tintSeek(temp, BLUE, BLUE);
         JSONObject r = saved.get(idx);
         JSONObject smart = r.optJSONObject("smart");
         if (smart == null) { showLinkTv(idx); return; }
-        boolean assumedOn = smart.optBoolean("on", true);
-        toast(assumedOn ? "Turning off " + r.optString("name") + "…"
-                : "Waking " + r.optString("name") + "…");
         bg(() -> {
+            // Fresh probe decides (v7.9): persisted "on" goes stale.
+            Integer fst = probeSmartOn(smart);
+            boolean assumedOn = fst != null && fst == 1;
+            onUi(() -> toast(assumedOn ? "Turning off " + r.optString("name") + "…"
+                    : "Waking " + r.optString("name") + "…"));
             String err = null;
             try {
                 smartTvPowerBlocking(smart, assumedOn);
@@ -8191,9 +8234,21 @@ tintSeek(temp, BLUE, BLUE);
     /** Repeated magic packets: global + subnet broadcast + unicast,
      *  ports 9 and 7 (some TV NICs only listen on one). */
     void wolBurst(JSONObject smart, List<String> log, String when) {
-        String mac = smart.optString("mac"), ip = smart.optString("ip");
-        byte[] pkt = SmartTvProtocol.wolPacket(mac);
-        if (pkt == null) {
+        String ip = smart.optString("ip");
+        // WoL to BOTH interfaces: a TV on Wi-Fi ignores magic packets
+        // for its ethernet MAC and vice versa.
+        java.util.LinkedHashSet<String> macs = new java.util.LinkedHashSet<>();
+        for (String k : new String[]{"mac", "wifiMac", "ethMac"}) {
+            String m = smart.optString(k);
+            if (!m.isEmpty()) macs.add(m.toUpperCase(Locale.US));
+        }
+        List<byte[]> pkts = new ArrayList<>();
+        for (String m : macs) {
+            byte[] pkt = SmartTvProtocol.wolPacket(m);
+            if (pkt != null) pkts.add(pkt);
+        }
+        String mac = String.join("+", macs);
+        if (pkts.isEmpty()) {
             wakeLog(smart, log, when + " WoL skipped: no MAC saved "
                     + "(open the TV pad once while it's on to learn it)");
             return;
@@ -8210,8 +8265,9 @@ tintSeek(temp, BLUE, BLUE);
             for (int round = 0; round < 3; round++) {
                 for (String t : targets)
                     for (int port : new int[]{9, 7})
-                        try { udpSend(t, port, pkt); sent++; }
-                        catch (Exception ignored) {}
+                        for (byte[] pkt : pkts)
+                            try { udpSend(t, port, pkt); sent++; }
+                            catch (Exception ignored) {}
                 if (round < 2) Thread.sleep(350);
             }
         } catch (Exception ignored) {
@@ -8258,18 +8314,21 @@ tintSeek(temp, BLUE, BLUE);
                     HttpRes res = httpFast("GET",
                             "http://" + ip + ":8060/query/device-info");
                     if (res.code != 200) return null;
-                    String mac = xmlTag(res.body, "wifi-mac");
-                    if (mac.isEmpty()) mac = xmlTag(res.body, "ethernet-mac");
+                    String wmac = xmlTag(res.body, "wifi-mac");
+                    String emac = xmlTag(res.body, "ethernet-mac");
+                    String mac = !wmac.isEmpty() ? wmac : emac;
                     try {
+                        if (!wmac.isEmpty()) smart.put("wifiMac", wmac);
+                        if (!emac.isEmpty()) smart.put("ethMac", emac);
                         if (!mac.isEmpty()) smart.put("mac", mac);
                         String serial = xmlTag(res.body, "serial-number");
                         if (!serial.isEmpty()) smart.put("serial", serial);
                         String nm = xmlTag(res.body, "user-device-name");
                         if (!nm.isEmpty()) smart.put("tvName", nm);
                     } catch (Exception ignored) {}
-                    String pm = xmlTag(res.body, "power-mode");
-                    if (pm.isEmpty()) return 1;
-                    return pm.equalsIgnoreCase("PowerOn") ? 1 : 0;
+                    int mapped = SmartTvProtocol.rokuPowerMode(
+                            xmlTag(res.body, "power-mode"));
+                    return mapped < 0 ? null : mapped;
                 }
                 case "samsung": {
                     HttpRes res = httpFast("GET", "http://" + ip + ":8001/api/v2/");
@@ -8387,6 +8446,15 @@ tintSeek(temp, BLUE, BLUE);
                 String ip = smart.optString("ip");
                 rokuEcp(smart, log, "keypress/PowerOn",
                         StreamingProtocol.rokuKeyUrl(ip, "PowerOn"));
+                // Some Hisense Roku TVs ignore PowerOn in Ready but
+                // honour the Power toggle -- safe here: wake only runs
+                // after a probe said off/no-reply, and we re-probe.
+                if (round >= 2) {
+                    Integer chk = probeSmartOn(smart);
+                    if (chk == null || chk == 0)
+                        rokuEcp(smart, log, "keypress/Power (toggle, confirmed not on)",
+                                StreamingProtocol.rokuKeyUrl(ip, "Power"));
+                }
                 try { Thread.sleep(700); } catch (Exception ignored) {}
                 rokuEcp(smart, log, "keypress/Home",
                         StreamingProtocol.rokuKeyUrl(ip, "Home"));
