@@ -1846,7 +1846,7 @@ final class CcEngine {
                         adbOut.write(StreamingProtocol.adbPacket(StreamingProtocol.ADB_AUTH, 3, 0,
                                 StreamingProtocol.adbPublicKeyPayload(
                                         rsa.getModulus(), rsa.getPublicExponent(),
-                                        "couchcommander@phone")));
+                                        StreamingProtocol.ADB_KEY_NAME)));
                         sentPublicKey = true;
                         lastAdbPublicKeySent = true;
                         sentSignature = false; // sign again if adbd re-challenges
@@ -1854,7 +1854,8 @@ final class CcEngine {
                         adbAuthStep((pubkeyFirst
                                 ? "public key sent first (AUTH type 3) to trigger Allow prompt"
                                 : "signature not recognized — public key sent (AUTH type 3)")
-                                + ", MD5 " + StreamingProtocol.adbMd5Fingerprint(
+                                + ", 722-byte key " + StreamingProtocol.ADB_KEY_NAME
+                                        + ", MD5 " + StreamingProtocol.adbMd5Fingerprint(
                                         rsa.getModulus(), rsa.getPublicExponent())
                                 + ", Allow prompt expected on the TV");
                         adbAuthLog("public key sent \u2014 Allow prompt "
@@ -1904,6 +1905,25 @@ final class CcEngine {
                 // that sends the public key first.
                 if (sentSignature && !sentPublicKey && !pubkeyFirst)
                     throw new AdbAuthRetry(String.valueOf(e.getMessage()));
+                if (sentPublicKey) {
+                    // Key went out, TV never answered: prompt not
+                    // shown/answered on the TV (debugging is on -- it
+                    // answered AUTH). Say that, not "turn debugging on".
+                    boolean timedOut = e instanceof java.net.SocketTimeoutException;
+                    String md5 = StreamingProtocol.adbMd5Fingerprint(
+                            ((java.security.interfaces.RSAPublicKey) kp.getPublic())
+                                    .getModulus(),
+                            ((java.security.interfaces.RSAPublicKey) kp.getPublic())
+                                    .getPublicExponent());
+                    adbAuthStep("public key sent but TV "
+                            + (timedOut ? "never answered (60s)"
+                                        : "closed the connection")
+                            + " -- Allow prompt not shown/answered on TV");
+                    adbAuthLog("public key sent, Allow prompt not "
+                            + "shown/answered on the TV");
+                    throw new Exception(StreamingProtocol
+                            .adbPromptNotAnswered(timedOut, md5));
+                }
                 throw e;
             }
             adbSock.setSoTimeout(20000);

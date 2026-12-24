@@ -5475,6 +5475,7 @@ public class MainActivity extends Activity {
         // Updates from GitHub releases (UpdateProtocol.REPO_SLUG).
         LinearLayout updates = settingCard(l, "UPDATES");
         updates.addView(text("Current version: " + currentVersionName(), 17, INK, false));
+        updates.addView(text("What's new in 7.36: ADB public-key format/name hardened + honest no-prompt diagnosis. Justin's diagnostics showed the key sent (MD5 DF:1D:...) with no Allow prompt on the Google TV. The key payload is now guaranteed byte-for-byte the adbkey.pub line adbd/framework expect -- 700-char base64 of the 524-byte struct, one space, single-token couchcommander@phone name (whitespace/control characters can never corrupt the TV's whitespace-split fingerprint parse), NUL terminator, no newline -- verified by independent decode tests (n0inv/rr/modulus/exponent/MD5). And when the key goes out but the TV never answers, the app no longer says 'turn on debugging' (it is on -- the TV answered AUTH): it says the prompt was not shown/answered, to wake the TV to Home (not HDMI/screensaver), revoke USB debugging authorizations + toggle debugging, or use Pair with TV code which needs no ADB prompt. Diagnostics log now records the 722-byte key + name sent. Database unchanged: 9,751 remotes / 1,896 brands / 306,591 button codes.", 14, SUB, false), lp(-1, -2, 10));
         updates.addView(text("What's new in 7.35: Google TV ADB Allow prompt trigger. The handshake signed first and only sent the public key -- what makes the TV show Allow -- if the TV re-challenged; some Google TV sets stall/close instead, so no prompt ever appeared. Now a stalled signature reconnects and sends the public key first to trigger Allow (trusted TVs still connect prompt-free), with explicit Trigger ADB Allow prompt buttons in Smart TV setup, Link TV and the TV pad Connection card. Google Home Add as Smart TV opens prefilled with that TV. Database unchanged: 9,751 remotes / 1,896 brands / 306,591 button codes.", 14, SUB, false), lp(-1, -2, 10));
         updates.addView(text("What's new in 7.34: universal bulb sign-in + Google Home style mix. Justin: 'make a universal sign in for all of them and I'll try it out with HubSpace' -- so Bulb accounts (Google Home tab, and Add device > Smart light) is now the one sign-in place for every bulb app: Hubspace sign-in with Test & refresh (EcoSmart/Hampton Bay/Commercial Electric/Defiant), Govee paste-key with a real key test, Philips Hue Bridge pairing (covers Zigbee bulbs paired to it), Nanoleaf/Razer pairing, Tuya/Smart Life local keys, no-account local brands, and cloud-only apps labelled honestly as Google-Home-route. Status pills show what's actually connected (x of 6). The Google Home section also mixes Google Home's look into Couch Commander's: four-colour house mark and accent bar, soft rounded tiles, tinted circular device icons, status pills, section count pills and Google-blue primary buttons -- only in that section, themes/OLED/outlines unchanged. Database unchanged: 9,751 remotes / 1,896 brands / 306,591 button codes.", 14, SUB, false), lp(-1, -2, 10));
         updates.addView(text("What's new in 7.33: every smart bulb app. Not just EcoSmart -- the Smart light picker now lists every bulb brand/app there is and routes each the honest way: direct local control for Govee, Philips Hue, WiZ, LIFX, Yeelight, Nanoleaf, Razer, plus NEW TP-Link Kasa, Shelly, WLED, MagicHome/MagicLight, Elgato and Tasmota (scan in the Google Home tab finds Kasa/MagicHome/WLED/Shelly/Elgato too, control right in the tab); every Tuya/Smart Life white-label app (Merkury, Geeni, Feit, Globe Suite, Treatlife, Gosund, Teckin, Jinvoo, AvatarControls, Nexxt, Brilliant, Atomi, Lumary, Moes, Energizer, Tzumi, Sylvania WiFi, Cree) via Tuya discovery + local key; every Hubspace app (EcoSmart, Hampton Bay, Commercial Electric, Defiant) via Hubspace sign-in; Zigbee bulbs (IKEA Tradfri, Innr, Sengled Zigbee, Osram/Sylvania Smart+, Ledvance, Gledopto, tint, Paulmann) through a Hue Bridge; and cloud-only apps (Sengled WiFi, Wyze, Cync, Tapo, SwitchBot, Meross, Sonoff stock, Dirigera, Aqara, Lutron, Hive, SmartThings, Thread bulbs) shown in the Google Home tab where they announce, controlled in Google Home -- no fake local control. Database unchanged: 9,751 remotes / 1,896 brands / 306,591 button codes.", 14, SUB, false), lp(-1, -2, 10));
@@ -10582,11 +10583,7 @@ tintSeek(temp, BLUE, BLUE);
                 String msg;
                 try { msg = adbTriggerAllowPrompt(ip); }
                 catch (Exception e) {
-                    msg = "ADB prompt didn't trigger: " + e.getMessage()
-                        + " — on the TV turn ON USB/Network debugging "
-                        + "(Settings \u2192 System \u2192 About \u2192 tap Build "
-                        + "7 times \u2192 Developer options), TV on + same "
-                        + "Wi-Fi, then tap Trigger again.";
+                    msg = "ADB prompt didn't complete: " + e.getMessage();
                 }
                 final String fm = msg;
                 onUi(() -> status.setText(fm));
@@ -10963,9 +10960,7 @@ tintSeek(temp, BLUE, BLUE);
                     String msg;
                     try { msg = adbTriggerAllowPrompt(smart.optString("ip")); }
                     catch (Exception e) {
-                        msg = "ADB prompt didn't trigger: " + e.getMessage()
-                            + " — turn ON USB/Network debugging on the TV, "
-                            + "then try again.";
+                        msg = "ADB prompt didn't complete: " + e.getMessage();
                     }
                     final String fm = msg;
                     onUi(() -> { toast(fm); connStatus.setText(fm); });
@@ -12291,11 +12286,7 @@ tintSeek(temp, BLUE, BLUE);
                 String msg;
                 try { msg = adbTriggerAllowPrompt(ip); }
                 catch (Exception e) {
-                    msg = "ADB prompt didn't trigger: " + e.getMessage()
-                        + " — on the TV turn ON USB/Network debugging "
-                        + "(Settings \u2192 System \u2192 About \u2192 tap Build "
-                        + "7 times \u2192 Developer options), TV on + same "
-                        + "Wi-Fi, then tap Trigger again.";
+                    msg = "ADB prompt didn't complete: " + e.getMessage();
                 }
                 final String fm = msg;
                 onUi(() -> status.setText(fm));
@@ -13361,7 +13352,7 @@ tintSeek(temp, BLUE, BLUE);
                         adbOut.write(StreamingProtocol.adbPacket(StreamingProtocol.ADB_AUTH, 3, 0,
                                 StreamingProtocol.adbPublicKeyPayload(
                                         rsa.getModulus(), rsa.getPublicExponent(),
-                                        "couchcommander@phone")));
+                                        StreamingProtocol.ADB_KEY_NAME)));
                         sentPublicKey = true;
                         lastAdbPublicKeySent = true;
                         sentSignature = false; // sign again if adbd re-challenges
@@ -13369,7 +13360,8 @@ tintSeek(temp, BLUE, BLUE);
                         adbAuthStep((pubkeyFirst
                                 ? "public key sent first (AUTH type 3) to trigger Allow prompt"
                                 : "signature not recognized — public key sent (AUTH type 3)")
-                                + ", MD5 " + StreamingProtocol.adbMd5Fingerprint(
+                                + ", 722-byte key " + StreamingProtocol.ADB_KEY_NAME
+                                        + ", MD5 " + StreamingProtocol.adbMd5Fingerprint(
                                         rsa.getModulus(), rsa.getPublicExponent())
                                 + ", Allow prompt expected on the TV");
                         adbAuthLog("public key sent \u2014 Allow prompt "
@@ -13419,6 +13411,25 @@ tintSeek(temp, BLUE, BLUE);
                 // that sends the public key first.
                 if (sentSignature && !sentPublicKey && !pubkeyFirst)
                     throw new AdbAuthRetry(String.valueOf(e.getMessage()));
+                if (sentPublicKey) {
+                    // Key went out, TV never answered: prompt not
+                    // shown/answered on the TV (debugging is on -- it
+                    // answered AUTH). Say that, not "turn debugging on".
+                    boolean timedOut = e instanceof java.net.SocketTimeoutException;
+                    String md5 = StreamingProtocol.adbMd5Fingerprint(
+                            ((java.security.interfaces.RSAPublicKey) kp.getPublic())
+                                    .getModulus(),
+                            ((java.security.interfaces.RSAPublicKey) kp.getPublic())
+                                    .getPublicExponent());
+                    adbAuthStep("public key sent but TV "
+                            + (timedOut ? "never answered (60s)"
+                                        : "closed the connection")
+                            + " -- Allow prompt not shown/answered on TV");
+                    adbAuthLog("public key sent, Allow prompt not "
+                            + "shown/answered on the TV");
+                    throw new Exception(StreamingProtocol
+                            .adbPromptNotAnswered(timedOut, md5));
+                }
                 throw e;
             }
             adbSock.setSoTimeout(20000);

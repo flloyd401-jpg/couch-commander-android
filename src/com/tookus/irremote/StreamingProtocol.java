@@ -266,9 +266,51 @@ public final class StreamingProtocol {
         writeLe(raw, exponent.intValue());
         return raw.toByteArray();
     }
+    /** Key identity sent after the base64 blob, exactly like adbkey.pub's
+     *  trailing "user@host". One token, no whitespace: adbd forwards the
+     *  whole string to the TV framework, which splits on whitespace and
+     *  base64-decodes field 0 to fingerprint the key -- a name with a
+     *  space/newline in it would corrupt that parse and the Allow prompt
+     *  would never show. */
+    public static final String ADB_KEY_NAME = "couchcommander@phone";
+    /** Sanitize a key name to a single ASCII user@host token. */
+    public static String adbKeyName(String name) {
+        if (name == null) return ADB_KEY_NAME;
+        String s = name.trim().replaceAll("[^A-Za-z0-9._@-]", "_");
+        // collapse repeated @ so it stays user@host, not user@@host
+        while (s.contains("@@")) s = s.replace("@@", "@");
+        if (s.startsWith("@")) s = "couchcommander" + s;
+        if (s.endsWith("@") || s.isEmpty()) s = ADB_KEY_NAME;
+        if (!s.contains("@")) s = s + "@phone";
+        if (s.length() > 64) s = s.substring(0, 64);
+        return s;
+    }
+    /** AUTH type-3 payload, byte-for-byte the adbkey.pub line + NUL:
+     *  700-char base64 of the 524-byte struct, ONE space, user@host, NUL.
+     *  No newline (that would split the stored adb_keys line). */
     public static byte[] adbPublicKeyPayload(BigInteger modulus, BigInteger exponent, String name) {
         String b64 = b64(adbPublicKeyBinary(modulus, exponent));
-        return (b64 + " " + name + "\0").getBytes(StandardCharsets.UTF_8);
+        return (b64 + " " + adbKeyName(name) + "\0")
+                .getBytes(StandardCharsets.US_ASCII);
+    }
+    /** Diagnosis when the public key went out but the TV never answered:
+     *  debugging IS on (it answered AUTH and took the key), so "turn on
+     *  debugging" is the wrong advice -- the prompt was not shown or not
+     *  answered on the TV. Some Google TV sets never surface the legacy
+     *  5555 Allow dialog for a new key; the TV-code pairing bypasses it. */
+    public static String adbPromptNotAnswered(boolean timedOut, String md5) {
+        return "public key sent to the TV (MD5 " + md5 + ") but the TV "
+            + (timedOut ? "never answered in 60s -- the Allow prompt was "
+                    + "not shown or not tapped"
+                    : "closed the connection -- the Allow prompt was "
+                    + "denied or could not be shown")
+            + ". Wake the TV to its Home screen (not an HDMI input or "
+            + "screensaver), then Trigger again and tap Allow / Always "
+            + "allow. If no prompt ever appears: on the TV, Developer "
+            + "options > Revoke USB debugging authorizations, toggle "
+            + "USB/Network debugging off/on, retry -- or use Pair "
+            + "Android TV with TV code (no debugging), which needs no "
+            + "ADB Allow prompt at all.";
     }
     /** Fingerprint exactly as the TV's "Allow USB debugging?" dialog shows
      *  it: MD5 of the decoded 524-byte binary key struct (NOT of the

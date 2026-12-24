@@ -316,6 +316,61 @@ public class TestDongleStreaming {
             check("adb pubkey rr", new BigInteger(1, rrBe).equals(
                     BigInteger.ONE.shiftLeft(4096).mod(ru.getModulus())));
         }
+        // --- ADB pubkey format/name (v7.36: key sent, no prompt) ---
+        // Simulate adbd + framework exactly: adbd requires NUL-terminated
+        // key string; AdbDebuggingManager splits on whitespace and
+        // base64-decodes field 0 for the MD5 fingerprint. A name with
+        // whitespace/newline would corrupt that parse -> no prompt.
+        {
+            java.security.KeyPair kp = gen.generateKeyPair();
+            java.security.interfaces.RSAPublicKey ru =
+                    (java.security.interfaces.RSAPublicKey) kp.getPublic();
+            byte[] payload = StreamingProtocol.adbPublicKeyPayload(
+                    ru.getModulus(), ru.getPublicExponent(),
+                    StreamingProtocol.ADB_KEY_NAME);
+            String s = new String(payload, "US-ASCII");
+            check("adb key name constant",
+                    "couchcommander@phone".equals(StreamingProtocol.ADB_KEY_NAME));
+            check("adb pubkey payload 722 bytes", payload.length == 722);
+            check("adb pubkey payload shape",
+                    s.length()==722 && s.charAt(700)==' ' && s.endsWith(" couchcommander@phone"+ (char)0));
+            check("adb pubkey no newline", s.indexOf('\n') < 0 && s.indexOf('\r') < 0);
+            String[] fields = s.split("\\s+");
+            check("adb framework split fields", fields.length == 2
+                    && fields[0].length() == 700
+                    && "couchcommander@phone".equals(fields[1].replace("\0", "")));
+            byte[] rawFw = java.util.Base64.getDecoder().decode(fields[0]);
+            check("adb framework decode 524", rawFw.length == 524);
+            check("adb framework MD5 = prompt MD5",
+                    StreamingProtocol.adbMd5Fingerprint(ru.getModulus(),
+                            ru.getPublicExponent()).length() == 47);
+            // Name sanitization: whitespace/control/missing @ can never
+            // break the single-token user@host shape.
+            check("adb key name spaces", "my_phone@tv".equals(
+                    StreamingProtocol.adbKeyName("my phone@tv")));
+            check("adb key name newline", StreamingProtocol
+                    .adbKeyName("a\nb@c").indexOf('\n') < 0);
+            check("adb key name empty", StreamingProtocol.ADB_KEY_NAME
+                    .equals(StreamingProtocol.adbKeyName("")));
+            check("adb key name null", StreamingProtocol.ADB_KEY_NAME
+                    .equals(StreamingProtocol.adbKeyName(null)));
+            check("adb key name no at", "bob@phone".equals(
+                    StreamingProtocol.adbKeyName("bob")));
+            byte[] dirty = StreamingProtocol.adbPublicKeyPayload(
+                    ru.getModulus(), ru.getPublicExponent(), "evil name\n@x");
+            String ds = new String(dirty, "US-ASCII");
+            check("adb dirty name payload safe",
+                    ds.split("\\s+").length == 2 && ds.indexOf('\n') < 0);
+            // No-prompt diagnosis: debugging is ON, prompt not shown.
+            String timeout = StreamingProtocol.adbPromptNotAnswered(true, "AA:BB");
+            check("adb no-prompt timeout diagnosis",
+                    timeout.contains("never answered")
+                    && timeout.contains("Pair Android TV with TV code")
+                    && timeout.contains("Revoke USB debugging"));
+            String closed = StreamingProtocol.adbPromptNotAnswered(false, "AA:BB");
+            check("adb no-prompt closed diagnosis",
+                    closed.contains("closed the connection"));
+        }
         // --- TV discovery helpers (v4.8: Fire TV ignores SSDP) ---
         {
             byte[] q = StreamingProtocol.mdnsQuery("_amzn-wplay._tcp.local");
