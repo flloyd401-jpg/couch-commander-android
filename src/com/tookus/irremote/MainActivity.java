@@ -5746,7 +5746,7 @@ public class MainActivity extends Activity {
         // Updates from GitHub releases (UpdateProtocol.REPO_SLUG).
         LinearLayout updates = settingCard(l, "UPDATES");
         updates.addView(text("Current version: " + currentVersionName(), 17, INK, false));
-        updates.addView(text("What's new in 7.45:\n\u2022 Smart humidifiers & dehumidifiers in Google Home (Midea LAN found).\n\u2022 22,501 remotes / 3,009 brands built in.", 14, SUB, false), lp(-1, -2, 10));
+        updates.addView(text("What's new in 7.46:\n\u2022 Update install verified before opening (fixes App not installed).\n\u2022 22,501 remotes / 3,009 brands built in.", 14, SUB, false), lp(-1, -2, 10));
         updates.addView(text("New versions are published as GitHub releases ("
                 + UpdateProtocol.REPO_SLUG + "). Downloading an update "
                 + "installs it over this copy — your devices and settings stay.",
@@ -5898,7 +5898,7 @@ public class MainActivity extends Activity {
                     .getPackageInfo(getPackageName(), 0).versionName;
             if (v != null && !v.isEmpty()) return v;
         } catch (Exception ignored) {}
-        return "7.41";
+        return "7.46";
     }
     String lastCheckedText() {
         long at = prefs.getLong("update_last_checked", 0);
@@ -6221,9 +6221,9 @@ public class MainActivity extends Activity {
             String error = null;
             HttpURLConnection conn = null;
             try {
-                File dir = new File(getCacheDir(), "updates");
+                File dir = new File(getFilesDir(), "updates");
                 if (!dir.isDirectory() && !dir.mkdirs()) {
-                    dir = new File(getFilesDir(), "updates");
+                    dir = new File(getCacheDir(), "updates");
                     if (!dir.isDirectory() && !dir.mkdirs())
                         throw new Exception("no storage for the download");
                 }
@@ -6311,6 +6311,55 @@ public class MainActivity extends Activity {
         return String.format(Locale.US, "%.1f MB", bytes / 1048576.0);
     }
     void installApk(final File apk) {
+        // Verify the downloaded APK parses, is this app, is newer, and
+        // is signed with the same certificate before handing it to the
+        // installer -- otherwise Android only says "App not installed".
+        if (apk != null && apk.isFile()) {
+            try {
+                android.content.pm.PackageManager pm = getPackageManager();
+                int flags = Build.VERSION.SDK_INT >= 28
+                        ? android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
+                        : android.content.pm.PackageManager.GET_SIGNATURES;
+                android.content.pm.PackageInfo arc =
+                        pm.getPackageArchiveInfo(apk.getAbsolutePath(), flags);
+                android.content.pm.PackageInfo cur =
+                        pm.getPackageInfo(getPackageName(), flags);
+                String why = null;
+                if (arc == null) why = "downloaded file is not a valid APK";
+                else if (!getPackageName().equals(arc.packageName))
+                    why = "wrong app in download (" + arc.packageName + ")";
+                else if (arc.versionCode <= cur.versionCode)
+                    why = "download is not newer (v" + arc.versionName + ")";
+                else {
+                    java.security.MessageDigest md =
+                            java.security.MessageDigest.getInstance("SHA-256");
+                    byte[] a = null, b = null;
+                    if (Build.VERSION.SDK_INT >= 28
+                            && arc.signingInfo != null
+                            && cur.signingInfo != null) {
+                        a = md.digest(arc.signingInfo
+                                .getApkContentsSigners()[0].toByteArray());
+                        b = md.digest(cur.signingInfo
+                                .getApkContentsSigners()[0].toByteArray());
+                    } else if (arc.signatures != null
+                            && cur.signatures != null
+                            && arc.signatures.length > 0
+                            && cur.signatures.length > 0) {
+                        a = md.digest(arc.signatures[0].toByteArray());
+                        b = md.digest(cur.signatures[0].toByteArray());
+                    }
+                    if (a != null && b != null
+                            && !java.util.Arrays.equals(a, b))
+                        why = "signing certificate does not match";
+                }
+                if (why != null) {
+                    apk.delete();
+                    toast("Update not installed: " + why
+                            + " \u2014 download it again");
+                    return;
+                }
+            } catch (Exception ignored) {}
+        }
         if (apk == null || !apk.isFile()) {
             toast("Update file is missing \u2014 download it again");
             return;
