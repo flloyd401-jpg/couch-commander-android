@@ -3,6 +3,8 @@ package com.tookus.irremote;
 import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.SharedPreferences;
@@ -390,6 +392,7 @@ public class MainActivity extends Activity {
             registerReceiver(usbReceiver, new IntentFilter(USB_PERM_ACTION), Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(usbReceiver, new IntentFilter(USB_PERM_ACTION));
         prefs = getSharedPreferences("remotes", MODE_PRIVATE);
+        installCrashCapture(); // v7.39: offer to report a crash next launch
         irOutputMode(); // v7.27: heal stale USB pref before first send
         applySettings();
         loadDb(); loadSaved(); loadLights(); loadRooms(); ensureMemberIds();
@@ -401,6 +404,7 @@ public class MainActivity extends Activity {
         showHome();
         handleWidgetIntent(getIntent());
         scheduleAutoUpdateCheck();
+        ui.postDelayed(this::checkPendingCrashReport, 700);
     }
 
     @Override protected void onResume() {
@@ -5478,7 +5482,7 @@ public class MainActivity extends Activity {
         // Updates from GitHub releases (UpdateProtocol.REPO_SLUG).
         LinearLayout updates = settingCard(l, "UPDATES");
         updates.addView(text("Current version: " + currentVersionName(), 17, INK, false));
-        updates.addView(text("What's new in 7.37:\n\u2022 Updates shows only the latest version, short.\n\u2022 ADB Allow-prompt fix included for Android/Google TVs.", 14, SUB, false), lp(-1, -2, 10));
+        updates.addView(text("What's new in 7.39:\n\u2022 Report an issue: one tap opens GitHub with diagnostics filled in \u2014 just tap Submit.\n\u2022 If the app crashes, it offers to send the crash report next launch.", 14, SUB, false), lp(-1, -2, 10));
         updates.addView(text("New versions are published as GitHub releases ("
                 + UpdateProtocol.REPO_SLUG + "). Downloading an update "
                 + "installs it over this copy — your devices and settings stay.",
@@ -5583,6 +5587,18 @@ public class MainActivity extends Activity {
                 powerCard.addView(text("Power log — " + r.optString("name")
                         + ":\n" + wl, 12, SUB, false), lp(-1, -2, 6));
         }
+        // v7.39 Report an issue: prominent, right before About.
+        LinearLayout reportCard = settingCard(l, "REPORT AN ISSUE");
+        reportCard.addView(text("Something not working? Tell us what happened "
+                + "and Couch Commander fills in a GitHub issue with full "
+                + "diagnostics attached \u2014 it opens GitHub with "
+                + "everything filled in, you just tap Submit (sign in to "
+                + "GitHub once if it asks). Nothing is sent until you do.",
+                14, SUB, false));
+        Button reportBtn = btn("Report an issue", BLUE, onAccent(), 99);
+        reportBtn.setMinHeight(dp(54));
+        reportBtn.setOnClickListener(v -> reportIssue("Settings"));
+        reportCard.addView(reportBtn, lp(-1, -2, 14));
         LinearLayout about = settingCard(l, "ABOUT");
         about.addView(text("Couch Commander - Universal Remote "
                 + currentVersionName(), 17, INK, false));
@@ -5602,7 +5618,7 @@ public class MainActivity extends Activity {
                     .getPackageInfo(getPackageName(), 0).versionName;
             if (v != null && !v.isEmpty()) return v;
         } catch (Exception ignored) {}
-        return "7.37";
+        return "7.39";
     }
     String lastCheckedText() {
         long at = prefs.getLong("update_last_checked", 0);
@@ -6954,11 +6970,15 @@ public class MainActivity extends Activity {
         network.setTextSize(16);
         network.setOnClickListener(v -> showSmartTvSetup());
         l.addView(network, lp(-1, dp(58), 12));
+        final String wizCtx = "Wizard: " + type + ", " + cands.size()
+                + " code sets tested, brand="
+                + (cands.isEmpty() ? "?" : cands.get(0).optString("brand"))
+                + ", none responded to " + fn;
+        Button reportWiz = btn("Report this on GitHub", BLUE, onAccent(), 99);
+        reportWiz.setOnClickListener(v -> reportIssue(wizCtx));
+        l.addView(reportWiz, lp(-1, dp(54), 12));
         Button share = btn("Share diagnostics", CHIP, INK, 99);
-        share.setOnClickListener(v -> shareDiagnostics(
-                "Wizard: " + type + ", " + cands.size() + " code sets tested, "
-                + "brand=" + (cands.isEmpty() ? "?" : cands.get(0).optString("brand"))
-                + ", none responded to " + fn));
+        share.setOnClickListener(v -> shareDiagnostics(wizCtx));
         l.addView(share, lp(-1, dp(54), 12));
         Button online = btn("Search online database", CHIP, INK, 99); online.setTextSize(17);
         online.setOnClickListener(v -> showBrandSearch(type));
@@ -10607,6 +10627,10 @@ tintSeek(temp, BLUE, BLUE);
             });
         });
         l.addView(adbPrompt, lp(-1, dp(56), 12));
+        Button reportSetup = btn("Report an issue on GitHub", BLUE, onAccent(), 99);
+        reportSetup.setTextSize(15);
+        reportSetup.setOnClickListener(v -> reportIssue("Smart TV setup screen"));
+        l.addView(reportSetup, lp(-1, dp(50), 10));
         Button shareSetup = btn("Share diagnostics", Color.TRANSPARENT, accentInk(), 99);
         shareSetup.setTextSize(14);
         shareSetup.setOnClickListener(v -> shareDiagnostics("Smart TV setup screen"));
@@ -12759,8 +12783,9 @@ tintSeek(temp, BLUE, BLUE);
         });
     }
     /** Shareable diagnostics: blaster, phone, saved TVs, pairing log.
-     *  No secrets, no pairing codes. */
-    void shareDiagnostics(String context) {
+     *  No secrets, no pairing codes. Shared by Share diagnostics and
+     *  Report an issue (v7.39) so both attach the exact same text. */
+    String diagnosticsText(String context) {
         StringBuilder sb = new StringBuilder();
         sb.append("Couch Commander ").append(currentVersionName())
                 .append(" diagnostics\n");
@@ -12799,12 +12824,159 @@ tintSeek(temp, BLUE, BLUE);
         String adbSteps = prefs.getString("adb_auth_steps", "");
         if (!adbSteps.isEmpty()) sb.append("\nADB log:\n")
                 .append(adbSteps).append("\n");
+        return sb.toString();
+    }
+    void shareDiagnostics(String context) {
         Intent share = new Intent(Intent.ACTION_SEND);
         share.setType("text/plain");
         share.putExtra(Intent.EXTRA_SUBJECT, "Couch Commander diagnostics");
-        share.putExtra(Intent.EXTRA_TEXT, sb.toString());
+        share.putExtra(Intent.EXTRA_TEXT, diagnosticsText(context));
         try { startActivity(Intent.createChooser(share, "Share diagnostics")); }
         catch (Exception e) { toast("No app to share with"); }
+    }
+
+    // ---------- Report an issue (v7.39) ----------
+    // One tap to a prefilled GitHub issue. Deliberately NOT filed via
+    // the GitHub API: that needs a token, and a token baked into the
+    // APK could be extracted by anyone (spam/abuse, then revocation).
+    // The app fills in title + description + full diagnostics and
+    // opens GitHub; the user reviews and taps Submit there.
+    void reportIssue(String context) { reportIssue(context, ""); }
+    void reportIssue(final String context, String prefill) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(22), dp(14), dp(22), dp(4));
+        final EditText et = new EditText(this); styleInput(et);
+        et.setHint("What happened? (e.g. Hauser TV still doesn't respond, try 12)");
+        et.setText(prefill == null ? "" : prefill);
+        et.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        et.setMinLines(4); et.setGravity(Gravity.TOP);
+        et.setTextSize(16); et.setBackground(round(CHIP, 14));
+        et.setPadding(dp(16), dp(14), dp(16), dp(14));
+        box.addView(et, new LinearLayout.LayoutParams(-1, -2));
+        TextView note = text("Diagnostics are auto-attached (app version, "
+                + "phone, blaster, saved device names + LAN IPs, recent "
+                + "logs). Review before submitting \u2014 nothing is sent "
+                + "until you tap Submit on GitHub, and you'll need to be "
+                + "signed in to GitHub (once).", 13, SUB, false);
+        box.addView(note, lp(-1, -2, 12));
+        final AlertDialog[] holder = new AlertDialog[1];
+        Button open = btn("Open GitHub issue", BLUE, onAccent(), 99);
+        open.setMinHeight(dp(52));
+        open.setOnClickListener(v -> {
+            String url = ReportProtocol.issueUrl(
+                    et.getText().toString(), diagnosticsText(context),
+                    currentVersionName());
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+                toast("GitHub opened with everything filled in \u2014 tap Submit");
+                if (holder[0] != null) holder[0].dismiss();
+            } catch (Exception e) {
+                copyReport(et.getText().toString(), context);
+                toast("No browser found \u2014 report copied instead");
+            }
+        });
+        box.addView(open, lp(-1, -2, 14));
+        LinearLayout rowBtns = row();
+        Button copy = btn("Copy report", CHIP, INK, 99);
+        copy.setLayoutParams(new LinearLayout.LayoutParams(0, dp(50), 1));
+        copy.setOnClickListener(v -> {
+            copyReport(et.getText().toString(), context);
+            toast("Report copied \u2014 paste it into a GitHub issue");
+        });
+        Button shareBtn = btn("Share instead", CHIP, INK, 99);
+        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(0, dp(50), 1);
+        sp.leftMargin = dp(12); shareBtn.setLayoutParams(sp);
+        shareBtn.setOnClickListener(v -> {
+            Intent share = new Intent(Intent.ACTION_SEND);
+            share.setType("text/plain");
+            share.putExtra(Intent.EXTRA_SUBJECT, ReportProtocol.titleFor(
+                    et.getText().toString(), currentVersionName()));
+            share.putExtra(Intent.EXTRA_TEXT, ReportProtocol.reportText(
+                    et.getText().toString(), diagnosticsText(context),
+                    currentVersionName()));
+            try {
+                startActivity(Intent.createChooser(share, "Share issue report"));
+                if (holder[0] != null) holder[0].dismiss();
+            } catch (Exception e) { toast("No app to share with"); }
+        });
+        rowBtns.addView(copy); rowBtns.addView(shareBtn);
+        box.addView(rowBtns, lp(-1, -2, 10));
+        AlertDialog dialog = themedDialog().setTitle("Report an issue")
+            .setView(box).setNegativeButton("Cancel", null).create();
+        holder[0] = dialog;
+        dialog.setOnShowListener(d -> {
+            styleOledDialog(dialog); styleDialogButtons(dialog, false);
+        });
+        dialog.show();
+    }
+    void copyReport(String description, String context) {
+        try {
+            ClipboardManager cm = (ClipboardManager)
+                    getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText(
+                    "Couch Commander issue report",
+                    ReportProtocol.reportText(description,
+                            diagnosticsText(context), currentVersionName())));
+        } catch (Exception ignored) {}
+    }
+
+    // ---------- Crash capture (v7.39) ----------
+    private static boolean crashCaptureInstalled;
+    void installCrashCapture() {
+        if (crashCaptureInstalled) return;
+        crashCaptureInstalled = true;
+        final Thread.UncaughtExceptionHandler previous =
+                Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((thread, error) -> {
+            try {
+                String trace = android.util.Log.getStackTraceString(error);
+                if (trace.length() > 4000) trace = trace.substring(0, 4000);
+                // commit(), not apply(): the process is about to die.
+                getSharedPreferences("remotes", MODE_PRIVATE).edit()
+                    .putString("pending_crash_report", trace)
+                    .putString("pending_crash_version", currentVersionName())
+                    .putLong("pending_crash_at", System.currentTimeMillis())
+                    .commit();
+            } catch (Exception ignored) {}
+            if (previous != null) previous.uncaughtException(thread, error);
+            else {
+                android.os.Process.killProcess(android.os.Process.myPid());
+                System.exit(10);
+            }
+        });
+    }
+    void checkPendingCrashReport() {
+        if (prefs == null || activityGone()) return;
+        final String trace = prefs.getString("pending_crash_report", "");
+        if (trace.isEmpty()) return;
+        final String crashedVersion =
+                prefs.getString("pending_crash_version", currentVersionName());
+        Runnable clear = () -> prefs.edit()
+                .remove("pending_crash_report")
+                .remove("pending_crash_version")
+                .remove("pending_crash_at").apply();
+        AlertDialog dialog = themedDialog()
+            .setTitle("Couch Commander crashed last time")
+            .setMessage("Send the report? It opens GitHub with the crash "
+                    + "and diagnostics filled in \u2014 review it, then tap "
+                    + "Submit. Nothing is sent until you do.")
+            .setPositiveButton("Report", (d, w) -> {
+                clear.run();
+                reportIssue("Crash report (v" + crashedVersion + ")",
+                        "Couch Commander crashed last time (v"
+                        + crashedVersion + ").\n\nWhat I was doing: "
+                        + "\n\nCrash:\n" + trace);
+            })
+            .setNegativeButton("Dismiss", (d, w) -> clear.run())
+            .create();
+        dialog.setOnCancelListener(d -> clear.run());
+        dialog.setOnShowListener(d -> {
+            styleOledDialog(dialog); styleDialogButtons(dialog, false);
+        });
+        dialog.show();
     }
     void pairTv(JSONObject smart) throws Exception {
         String platform = smart.optString("platform"), ip = smart.optString("ip");

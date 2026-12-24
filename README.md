@@ -1,6 +1,6 @@
 # Couch Commander - Universal Remote
 
-Latest: v7.38 -- Govee themes stay on: a keepalive service streams the theme until you stop it (they used to revert after about a minute). 9,751 built-in IR remotes / 1,896 brands / 306,591 button codes.
+Latest: v7.39 -- Report an issue: one tap (Settings, wizard end, Smart TV setup, or after a crash) opens a GitHub issue with your description + full diagnostics already filled in -- just review and tap Submit. 9,751 built-in IR remotes / 1,896 brands / 306,591 button codes. Runs on Android 4.4+.
 
 Universal IR remote for HONOR Magic8 Pro (any Android phone with an IR blaster).
 UI modeled on HONOR Smart Remote / MagicOS (light theme, #256FFF accent, device
