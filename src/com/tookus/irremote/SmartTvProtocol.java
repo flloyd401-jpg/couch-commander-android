@@ -74,10 +74,10 @@ public final class SmartTvProtocol {
         return 0;
     }
 
-    /** Roku /query/active-app parsing (v7.11). Bedroom Hisense diag:
-     *  power-mode=PowerOn while the panel was dark -- the set was in
-     *  screensaver/blank, so PowerOn alone is NOT "on". Returns
-     *  "id|name|screensaverFlag", "" when no app element (blank). */
+    /** Roku /query/active-app parsing (v7.11). Returns
+     *  "id|name|screensaverFlag", "" when no app element (blank).
+     *  Justin rule (v7.19, Vita parity): a visible screensaver is
+     *  On and controllable; a blank/power-saver panel is Off. */
     public static String rokuActiveApp(String xml) {
         if (xml == null) return "";
         boolean saver = Pattern.compile("<screensaver[\\s>]",
@@ -110,39 +110,52 @@ public final class SmartTvProtocol {
     public static boolean rokuScreensaver(String activeApp) {
         return activeApp != null && activeApp.endsWith("|1");
     }
-    /** Full Roku state: 1 truly on (PowerOn + real app), 0 off /
-     *  standby / PowerOn-but-screensaver-or-blank (wakeable), -1
-     *  unknown. activeXml null = query unavailable, fall back to
-     *  power-mode alone; empty/blank active-app = panel dark. */
+    /** Parsed active-app is a dark panel: blank/none, or an app
+     *  literally reporting power-saver/blank. A screensaver is NOT
+     *  blank -- it is visible on screen (v7.19). */
+    public static boolean rokuBlankApp(String activeApp) {
+        if (activeApp == null || activeApp.isEmpty()) return true;
+        if (rokuScreensaver(activeApp)) return false;
+        String[] parts = activeApp.split("\\|", -1);
+        if (parts.length < 2) return true;
+        String id = parts[0].trim().toLowerCase(Locale.US);
+        String name = parts[1].trim().toLowerCase(Locale.US);
+        if (id.isEmpty() && name.isEmpty()) return true;
+        return id.contains("power saver") || id.contains("blank")
+                || name.contains("power saver") || name.contains("blank");
+    }
+    /** Full Roku state (v7.19, Vita parity): 1 on = PowerOn with a
+     *  real app/Home/input OR a visible screensaver; 0 off =
+     *  Ready/DisplayOff/Headless/Suspend (screen off, even though
+     *  ECP still replies -- never false-On) or PowerOn with a
+     *  blank/power-saver active-app (dark panel); -1 unknown.
+     *  activeXml null = query unavailable, fall back to power-mode
+     *  alone. */
     public static int rokuState(String pm, String activeXml) {
         int base = rokuPowerMode(pm);
         if (base != 1) return base;
         if (activeXml == null) return 1;
         String app = rokuActiveApp(activeXml);
-        if (app.isEmpty() || rokuScreensaver(app)) return 0;
-        String[] parts = app.split("\\|", -1);
-        if (parts.length < 2 || (parts[0].trim().isEmpty()
-                && parts[1].trim().isEmpty())) return 0;
-        return 1;
+        if (rokuScreensaver(app)) return 1;
+        return rokuBlankApp(app) ? 0 : 1;
     }
 
-    /** Roku power-OFF verification (v7.12). activeApp is the parsed
-     *  rokuActiveApp() string: null = active-app query failed,
-     *  "" = blank/none. Off is CONFIRMED when power-mode leaves
-     *  PowerOn (Ready / DisplayOff / Headless / Suspend ...) OR the
-     *  panel goes dark under PowerOn (screensaver/blank active-app --
-     *  how Hisense Roku TVs often answer PowerOff). Still-on needs
-     *  PowerOn + a real app; anything else is unknown, and the Power
-     *  toggle fallback must NOT fire on unknown (toggling a set that
-     *  is actually in Ready would wake it). */
+    /** Roku power-OFF verification (v7.12, screensaver rule v7.19).
+     *  activeApp is the parsed rokuActiveApp() string: null =
+     *  active-app query failed, "" = blank/none. Off is CONFIRMED
+     *  when power-mode leaves PowerOn (Ready / DisplayOff /
+     *  Headless / Suspend ...) OR the panel goes blank/power-saver
+     *  under PowerOn. A visible screensaver is still On, so it does
+     *  NOT confirm off. Still-on is PowerOn + real app or
+     *  screensaver; anything else is unknown, and the Power toggle
+     *  fallback must NOT fire on unknown (toggling a set that is
+     *  actually in Ready would wake it). */
     public static boolean rokuOffConfirmed(String pm, String activeApp) {
         if (pm == null || pm.trim().isEmpty()) return false;
         if (!pm.trim().equalsIgnoreCase("PowerOn")) return true;
         if (activeApp == null) return false; // query failed: unproven
-        if (activeApp.isEmpty() || rokuScreensaver(activeApp)) return true;
-        String[] parts = activeApp.split("\\|", -1);
-        return parts.length < 2
-                || (parts[0].trim().isEmpty() && parts[1].trim().isEmpty());
+        if (rokuScreensaver(activeApp)) return false;
+        return rokuBlankApp(activeApp);
     }
     public static boolean rokuStillOn(String pm, String activeApp) {
         return pm != null && pm.trim().equalsIgnoreCase("PowerOn")

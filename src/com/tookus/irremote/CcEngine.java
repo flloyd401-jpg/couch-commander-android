@@ -331,7 +331,7 @@ final class CcEngine {
 
     /** Room power: explicit target state (v7.12). Room OFF always
      *  runs the verified off path for Smart/linked TVs -- cached
-     *  "off" can be a PowerOn screensaver set, and a toggle would
+     *  "off" can be a PowerOn blank-panel set, and a toggle would
      *  wake it. Pure IR toggles only when assumed state differs. */
     void roomPower(String roomId, boolean turnOn) throws Exception {
         JSONObject room = roomById(roomId);
@@ -1033,7 +1033,7 @@ final class CcEngine {
     }
     String rokuStateLine(JSONObject smart, Integer st) {
         return (st == null ? "no reply"
-                : st == 1 ? "ON (real app)" : "off/standby/screensaver")
+                : st == 1 ? "ON (app/screensaver)" : "off/standby/blank")
                 + " power-mode=" + smart.optString("lastPowerMode")
                 + " active-app=" + (smart.optString("lastActiveApp").isEmpty()
                         ? "(blank/none)" : smart.optString("lastActiveApp"));
@@ -1075,7 +1075,7 @@ final class CcEngine {
     }
     /** Verified Roku power OFF (v7.12, mirror of MainActivity):
      *  fresh probe -> keypress/PowerOff -> verify Ready/DisplayOff/
-     *  screensaver -> retry -> Power toggle only if still confirmed
+     *  blank -> retry -> Power toggle only if still confirmed
      *  on -> verify. Throws unconfirmed so IR fallback can run,
      *  after every network attempt is logged. */
     void rokuPowerOffBlocking(JSONObject smart) throws Exception {
@@ -1122,7 +1122,7 @@ final class CcEngine {
                     + "still on (toggling Ready/unknown could wake it)");
         }
         powerLog(smart, log, "Power OFF FAILED: no Ready/DisplayOff/"
-                + "screensaver confirmation. Last: "
+                + "blank-panel confirmation. Last: "
                 + rokuStateLine(smart, st)
                 + ". Check Control by mobile apps = Permissive.");
         throw new Exception("Roku didn't confirm off — see power "
@@ -1288,7 +1288,7 @@ final class CcEngine {
 
     boolean wakeTvAggressive(JSONObject smart) {
         // Mirror of MainActivity: never early-return on Roku
-        // PowerOn (screensaver/blank panel); always WoL + Home +
+        // PowerOn (blank panel; screensaver exits via Home); WoL + Home +
         // PowerOn only (v7.13: no launch/<input> -- it switched the
         // TV to HDMI 1 on every wake), confirm via active-app.
         String platform = smart.optString("platform");

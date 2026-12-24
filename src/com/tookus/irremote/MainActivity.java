@@ -2078,7 +2078,7 @@ public class MainActivity extends Activity {
                 boolean knownOn = cur != null && cur >= 0 ? cur == 1
                         : smart == null || smart.optBoolean("on", true);
                 // Explicit room OFF always runs the verified off path
-                // (v7.12): cache/screensaver reads "off" while the set
+                // (v7.12): stale cache reads "off" while the set
                 // is still PowerOn, and a toggle would wake it.
                 if (!turnOn) { smartTvPower(idx, null, false); delay = 3500; }
                 else if (!knownOn) { smartTvPower(idx, null, true); delay = 1400; }
@@ -2922,7 +2922,7 @@ public class MainActivity extends Activity {
                             + rokuDiagSuffix(smart)
                             + (on ? " state=on"
                                : "PowerOn".equalsIgnoreCase(pm)
-                                 ? " state=off (screensaver/blank, wakeable)"
+                                 ? " state=off (blank/power-saver panel, wakeable)"
                                  : " state=off"));
                     try { smart.put("on", on); } catch (Exception ignored) {}
                     persistSaved();
@@ -3375,9 +3375,9 @@ public class MainActivity extends Activity {
         // Updates from GitHub releases (UpdateProtocol.REPO_SLUG).
         LinearLayout updates = settingCard(l, "UPDATES");
         updates.addView(text("Current version: " + currentVersionName(), 17, INK, false));
-        updates.addView(text("What's new in 7.18: in-app update test build "
-                + "\u2014 if you're reading this after tapping Download & install "
-                + "from 7.17, auto-update worked.", 13, SUB, false), lp(-1, -2, 4));
+        updates.addView(text("What's new in 7.19: Roku power fix -- a visible screensaver now reads On (green, controllable) and a screen-off / standby Roku reads Off (red), matching the Vita edition. "
+                + "Blank/power-saver panels still read Off/wakeable.",
+                13, SUB, false), lp(-1, -2, 4));
         updates.addView(text("New versions are published as GitHub releases ("
                 + UpdateProtocol.REPO_SLUG + "). Downloading an update "
                 + "installs it over this copy — your devices and settings stay.",
@@ -3498,7 +3498,7 @@ public class MainActivity extends Activity {
                     .getPackageInfo(getPackageName(), 0).versionName;
             if (v != null && !v.isEmpty()) return v;
         } catch (Exception ignored) {}
-        return "7.18";
+        return "7.19";
     }
     String lastCheckedText() {
         long at = prefs.getLong("update_last_checked", 0);
@@ -8597,7 +8597,7 @@ tintSeek(temp, BLUE, BLUE);
     }
     /** target null = toggle from a fresh probe (home/pad); explicit
      *  target (room on/off) never flips: room OFF on a screensaver
-     *  Roku must run the off path, not wake it (v7.12). */
+     *  Roku (visible = On since v7.19) runs the off path. */
     void smartTvPower(int idx, TextView status, Boolean target) {
         JSONObject r = saved.get(idx);
         JSONObject smart = r.optJSONObject("smart");
@@ -8712,13 +8712,14 @@ tintSeek(temp, BLUE, BLUE);
     }
     String rokuStateLine(JSONObject smart, Integer st) {
         return (st == null ? "no reply"
-                : st == 1 ? "ON (real app)" : "off/standby/screensaver")
+                : st == 1 ? "ON (app/screensaver)" : "off/standby/blank")
                 + " power-mode=" + smart.optString("lastPowerMode")
                 + " active-app=" + (smart.optString("lastActiveApp").isEmpty()
                         ? "(blank/none)" : smart.optString("lastActiveApp"));
     }
     /** Poll after an off key: confirmed when power-mode leaves PowerOn
-     *  (Ready/DisplayOff/...) or active-app goes screensaver/blank.
+     *  (Ready/DisplayOff/...) or active-app goes blank/power-saver.
+     *  A visible screensaver is still On (v7.19), not off.
      *  Two straight no-replies after a reachable baseline also count
      *  (set dropped off the network); no-reply from an unreachable
      *  baseline proves nothing. */
@@ -8751,7 +8752,7 @@ tintSeek(temp, BLUE, BLUE);
      *  ignore). Fresh probe -> ECP keypress/PowerOff -> verify
      *  power-mode/active-app change -> retry PowerOff -> verify ->
      *  keypress/Power toggle ONLY if still confirmed on (PowerOn +
-     *  real app; toggling Ready/unknown would wake it) -> verify.
+     *  real app/screensaver; toggling Ready/unknown wakes) -> verify.
      *  Throws when unconfirmed so linked/widget callers fall back to
      *  IR, after every network attempt is in the diagnostics log. */
     void rokuPowerOffBlocking(JSONObject smart) throws Exception {
@@ -8803,7 +8804,7 @@ tintSeek(temp, BLUE, BLUE);
                     + "still on (toggling Ready/unknown could wake it)");
         }
         wakeLog(smart, log, "Power OFF FAILED: no Ready/DisplayOff/"
-                + "screensaver confirmation. Last: "
+                + "blank-panel confirmation. Last: "
                 + rokuStateLine(smart, st)
                 + ". Check Control by mobile apps = Permissive.");
         throw new Exception("Roku didn't confirm off — see Settings > "
@@ -8883,8 +8884,8 @@ tintSeek(temp, BLUE, BLUE);
     }
 
 
-    /** Roku /query/active-app body, or null if unavailable (v7.11:
-     *  PowerOn + screensaver/blank = panel dark, wakeable). Stores
+    /** Roku /query/active-app body, or null if unavailable (v7.19:
+     *  PowerOn + screensaver = On visible; blank = dark/wakeable). Stores
      *  lastPowerMode/lastActiveApp on smart for diagnostics/wake. */
     String rokuActiveAppXml(String ip) {
         try {
@@ -9026,7 +9027,7 @@ tintSeek(temp, BLUE, BLUE);
 
     /** Aggressive wake with per-stage diagnostics (v7.11). Roku:
      *  NEVER early-return on power-mode=PowerOn -- Bedroom diag showed
-     *  PowerOn with a dark panel (screensaver/blank), and the old
+     *  PowerOn with a dark/blank panel, and the old
      *  early return / toggle-to-off path meant wake keys never ran.
      *  Always send WoL + Home + PowerOn only -- NEVER launch an input
      *  (launch/tvinput.hdmi1 switched the TV to HDMI 1 on every wake,
@@ -9046,7 +9047,7 @@ tintSeek(temp, BLUE, BLUE);
         String basePm = smart.optString("lastPowerMode");
         wakeLog(smart, log, "Probe saved IP: "
                 + (st == null ? "no reply"
-                   : st == 1 ? "ON (real app)" : "off/standby/screensaver")
+                   : st == 1 ? "ON (app/screensaver)" : "off/standby/blank")
                 + (roku ? " power-mode=" + basePm
                         + " active-app=" + (baseApp.isEmpty()
                                 ? "(blank/none)" : baseApp) : ""));
@@ -9109,7 +9110,7 @@ tintSeek(temp, BLUE, BLUE);
                 st = probeSmartOn(smart);
                 wakeLog(smart, log, "Probe: "
                         + (st == null ? "no reply"
-                           : st == 1 ? "ON (real app)" : "off/standby/screensaver")
+                           : st == 1 ? "ON (app/screensaver)" : "off/standby/blank")
                         + (roku ? " power-mode="
                                 + smart.optString("lastPowerMode")
                                 + " active-app="
@@ -9134,7 +9135,8 @@ tintSeek(temp, BLUE, BLUE);
     }
     /** Roku wake is confirmed when the probe says truly on:
      *  power-mode=PowerOn AND active-app is a real (non-screensaver)
-     *  app. v7.13: no active-app CHANGE is required -- that change
+     *  app -- wake-to-Home confirmation, stricter than display On
+     *  (screensaver = On for display, v7.19). v7.13: no active-app CHANGE is required -- that change
      *  used to be forced by launch/tvinput.hdmi1, which also switched
      *  the TV to HDMI 1 on every wake. Home/PowerOn alone wake the
      *  panel; if the set was already on a real app, st==1 is proof.

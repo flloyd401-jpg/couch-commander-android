@@ -1,6 +1,8 @@
-# Couch Commander Android v7.18
+# Couch Commander Android v7.19
 
 Universal remote for Android: 8,230 built-in IR remotes (1,669 brands) plus online Harmony archive search, Smart TVs over Wi-Fi (Roku, LG webOS, Samsung, Fire TV, Android/Google TV - no IR blaster needed), 7 smart-light brands with segment painting and 14 animated themes, streaming launch/search, rooms with inline controls, home-screen widgets (zero polling), OLED/light/dark themes with RGB accent wheel, USB-C/audio IR dongles. Runs on Android 4.4+.
+
+New in 7.19: Roku power fix, matching the Vita edition. A Roku showing a visible screensaver now reads On (green) -- it is on and controllable, and tapping power turns it off. A screen-off / standby Roku (power-mode Ready/DisplayOff/Headless/Suspend) reads Off (red) even though it still answers on the network, so no more false On. PowerOn with a blank/power-saver panel still reads Off/wakeable. Power-off verification now treats a visible screensaver as still on (retries, then the confirmed-still-on Power toggle), while blank/power-saver or leaving PowerOn confirms off. Wake still confirms on a real app/Home after Home + PowerOn.
 
 New in 7.18: in-app update test build. No feature changes — this release exists so the built-in updater can be tested end to end from v7.17: auto-check about 40 seconds after launch (Settings > Updates > Check automatically, on by default) or Settings > Updates > Check for updates, then Download & install. After updating, Settings > Updates shows Current version: 7.18 and a What's new in 7.18 line confirming the update landed. Devices and settings stay put.
 

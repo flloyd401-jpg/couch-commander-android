@@ -28,15 +28,17 @@ grid, brand search, test-key wizard) with original code and artwork.
 - **All buttons** shows every button in the code set. Long-press a device on
   the home screen to rename/delete. Red power button on each home card blasts Power without opening the remote. Gear (top right) opens Settings: Light/Dark/OLED (true black, battery-saving on OLED screens)/System theme, full RGB accent color wheel (drag anywhere with live preview + clear selection marker; color commits app-wide when you lift your finger, brightness slider likewise, hex/RGB readout, preset quick picks, reset to default blue; auto contrast text), button size (Compact/Comfortable/Large), haptic feedback and button sound toggles — all saved and applied instantly.
 
-## In-app update test (v7.18)
-v7.18 is a test build for the built-in GitHub updater (already in
-the app): auto-check about 40 seconds after launch when Settings >
-Updates > Check automatically is on (default), or check manually in
-Settings > Updates. The prompt shows what's new in the newest and
-previous releases; Download & install downloads the release APK and
-opens the Android installer (allow installs from Couch Commander if
-asked). Settings > Updates shows the current version and a
-What's new in 7.18 confirmation line after a successful update.
+## Roku power state (v7.19)
+Roku power is read from device-info power-mode plus active-app,
+matching the Vita edition: PowerOn with a real app/Home/input or a
+visible screensaver = On (green, controllable; power tap turns it
+off); Ready/DisplayOff/Headless/Suspend = Off (red) even though
+ECP still replies, so a screen-off Roku never shows false On;
+PowerOn with a blank/power-saver active-app = Off/wakeable.
+Power-off verification treats a visible screensaver as still on;
+wake confirmation still requires a real app/Home after Home +
+PowerOn. Settings > Updates shows the current version and a
+What's new in 7.19 line.
 
 ## LAN first for known Smart TVs (v7.16)
 Linked IR remotes (and embedded smart links) send every command

@@ -28,10 +28,23 @@ public class TestSmartTv {
         check("roku null=unknown", SmartTvProtocol.rokuPowerMode(null) == -1);
         check("roku PowerOn+app=on", SmartTvProtocol.rokuState("PowerOn",
                 "<active-app><app id=\"tvinput.hdmi1\" type=\"tvin\">HDMI 1</app></active-app>") == 1);
-        check("roku PowerOn+saver=wakeable", SmartTvProtocol.rokuState("PowerOn",
-                "<active-app><app id=\"123\">Roku</app><screensaver id=\"9\">Clock</screensaver></active-app>") == 0);
+        // v7.19 Justin rule / Vita parity: visible screensaver = On,
+        // screen off (non-PowerOn) = Off even though ECP replies,
+        // blank/power-saver panel = Off/wakeable.
+        check("roku PowerOn+saver=on", SmartTvProtocol.rokuState("PowerOn",
+                "<active-app><app id=\"123\">Roku</app><screensaver id=\"9\">Clock</screensaver></active-app>") == 1);
+        check("roku PowerOn+saver-only=on", SmartTvProtocol.rokuState("PowerOn",
+                "<active-app><screensaver>Clock</screensaver></active-app>") == 1);
+        check("roku Ready+saver=off screen off", SmartTvProtocol.rokuState("Ready",
+                "<active-app><screensaver>Clock</screensaver></active-app>") == 0);
+        check("roku DisplayOff+saver=off", SmartTvProtocol.rokuState("DisplayOff",
+                "<active-app><screensaver>Clock</screensaver></active-app>") == 0);
         check("roku PowerOn+blank=wakeable", SmartTvProtocol.rokuState("PowerOn",
                 "<active-app></active-app>") == 0);
+        check("roku PowerOn+power saver app=off", SmartTvProtocol.rokuState("PowerOn",
+                "<active-app><app id=\"powersaver\">Power Saver</app></active-app>") == 0);
+        check("roku PowerOn+blank app=off", SmartTvProtocol.rokuState("PowerOn",
+                "<active-app><app id=\"blank\">Blank</app></active-app>") == 0);
         check("roku PowerOn+noquery=on", SmartTvProtocol.rokuState("PowerOn", null) == 1);
         check("roku Ready+app=off", SmartTvProtocol.rokuState("Ready",
                 "<active-app><app id=\"home\">Home</app></active-app>") == 0);
@@ -46,7 +59,8 @@ public class TestSmartTv {
         // v7.12 off verification: parsed active-app (null=query failed)
         check("off Ready confirmed", SmartTvProtocol.rokuOffState("Ready", "home|Home|0") == 0);
         check("off DisplayOff confirmed", SmartTvProtocol.rokuOffState("DisplayOff", "") == 0);
-        check("off PowerOn+saver confirmed", SmartTvProtocol.rokuOffState("PowerOn", "|Screensaver|1") == 0);
+        check("off PowerOn+saver still on", SmartTvProtocol.rokuOffState("PowerOn", "|Screensaver|1") == 1);
+        check("off PowerOn+power saver confirmed", SmartTvProtocol.rokuOffState("PowerOn", "powersaver|Power Saver|0") == 0);
         check("off PowerOn+blank confirmed", SmartTvProtocol.rokuOffState("PowerOn", "") == 0);
         check("off PowerOn+real still on", SmartTvProtocol.rokuOffState("PowerOn", "tvinput.hdmi1|HDMI 1|0") == 1);
         check("off PowerOn+noquery unknown", SmartTvProtocol.rokuOffState("PowerOn", null) == -1);
@@ -54,7 +68,8 @@ public class TestSmartTv {
         check("off null pm unknown", SmartTvProtocol.rokuOffState(null, null) == -1);
         check("toggle only still-on", SmartTvProtocol.rokuStillOn("PowerOn", "12|Netflix|0")
                 && !SmartTvProtocol.rokuStillOn("Ready", "12|Netflix|0")
-                && !SmartTvProtocol.rokuStillOn("PowerOn", "|Screensaver|1")
+                && SmartTvProtocol.rokuStillOn("PowerOn", "|Screensaver|1")
+                && !SmartTvProtocol.rokuStillOn("Ready", "|Screensaver|1")
                 && !SmartTvProtocol.rokuStillOn("PowerOn", null)
                 && !SmartTvProtocol.rokuStillOn("", ""));
         check("samsung enter", "KEY_ENTER".equals(SmartTvProtocol.samsungKey("ok")));
@@ -122,6 +137,46 @@ public class TestSmartTv {
                 SmartTvProtocol.networkActionToIrFunction("poweroff")));
         check("net->ir none", SmartTvProtocol
                 .networkActionToIrFunction("bright50") == null);
+
+        // LAN-first routing (v7.16)
+        check("lan roku vol", "volup".equals(
+                SmartTvProtocol.lanAction("roku", "Vol+")));
+        check("lan fire ok", "ok".equals(
+                SmartTvProtocol.lanAction("firetv", "OK")));
+        check("lan lg mute", "mute".equals(
+                SmartTvProtocol.lanAction("lg", "Mute")));
+        check("lan samsung input", "input".equals(
+                SmartTvProtocol.lanAction("samsung", "Input")));
+        check("lan next->ff", "ff".equals(
+                SmartTvProtocol.lanAction("roku", "Next")));
+        check("lan prev->rew", "rew".equals(
+                SmartTvProtocol.lanAction("androidtv", "Prev")));
+        check("lan digit pad", "digit3".equals(
+                SmartTvProtocol.lanAction("firetv", "3")));
+        check("lan digit name", "digit0".equals(
+                SmartTvProtocol.lanAction("lg", "digit0")));
+        check("lan bass none", SmartTvProtocol
+                .lanAction("roku", "Bass+") == null);
+        check("lan fan none", SmartTvProtocol
+                .lanAction("firetv", "Fan Speed") == null);
+        check("lan unknown platform key check", SmartTvProtocol
+                .lanAction("", "Vol+") == null);
+        check("lan null fn", SmartTvProtocol
+                .lanAction("roku", null) == null);
+        check("canon vol_up", "Vol+".equals(
+                SmartTvProtocol.canonicalIrFunction("VOL_UP")));
+        check("canon channeldown", "Ch-".equals(
+                SmartTvProtocol.canonicalIrFunction("ChannelDown")));
+        check("canon key3", "3".equals(
+                SmartTvProtocol.canonicalIrFunction("KEY_3")));
+        check("canon playpause", "Play".equals(
+                SmartTvProtocol.canonicalIrFunction("Play/Pause")));
+        check("canon source", "Input".equals(
+                SmartTvProtocol.canonicalIrFunction("Source")));
+        check("canon bass none", SmartTvProtocol
+                .canonicalIrFunction("Bass_Up") == null);
+        check("canon null", SmartTvProtocol
+                .canonicalIrFunction(null) == null);
 
         // screen grab support (v7.15)
         check("grab fire image", SmartTvProtocol.screenGrabSupport("firetv") == 2);
