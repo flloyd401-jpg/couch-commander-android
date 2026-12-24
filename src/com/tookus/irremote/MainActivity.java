@@ -1571,6 +1571,7 @@ public class MainActivity extends Activity {
         head.addView(titles);
 
         IconView gear = new IconView(this, "gear", INK, Color.TRANSPARENT, 99, null);
+        gear.iconScale = 0.36f; // proper gear, a touch larger than default icons
         LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(
                 dpRaw(TextFit.GEAR_DP), dpRaw(TextFit.GEAR_DP));
         gp.gravity = Gravity.TOP; gp.topMargin = dpRaw(2);
@@ -5587,7 +5588,7 @@ public class MainActivity extends Activity {
         // Updates from GitHub releases (UpdateProtocol.REPO_SLUG).
         LinearLayout updates = settingCard(l, "UPDATES");
         updates.addView(text("Current version: " + currentVersionName(), 17, INK, false));
-        updates.addView(text("What's new in 7.41:\n\u2022 Google Home section redone: new house mark, room-style tiles.\n\u2022 Checking never sticks, bulb brands searchable, power log collapses.", 14, SUB, false), lp(-1, -2, 10));
+        updates.addView(text("What's new in 7.42:\n\u2022 Settings gear redrawn as a proper gear.\n\u2022 Google Home redo and polish from 7.41 included.", 14, SUB, false), lp(-1, -2, 10));
         updates.addView(text("New versions are published as GitHub releases ("
                 + UpdateProtocol.REPO_SLUG + "). Downloading an update "
                 + "installs it over this copy — your devices and settings stay.",
@@ -10113,12 +10114,32 @@ tintSeek(temp, BLUE, BLUE);
                     cv.drawArc(new RectF(cx-s*0.8f,cy-s*0.62f,cx+s*0.8f,cy+s*0.98f),-52,284,false,p);
                     line(cv,cx,cy-s*0.95f,cx,cy-s*0.05f); break;
                 case "gear": {
-                    stroke(sw*1.7f); cv.drawCircle(cx,cy,s*0.56f,p);
-                    stroke(sw*2.1f);
-                    for (int i=0;i<8;i++){ double a=i*Math.PI/4;
-                        line(cv,cx+(float)Math.cos(a)*s*0.68f,cy+(float)Math.sin(a)*s*0.68f,
-                                cx+(float)Math.cos(a)*s*0.94f,cy+(float)Math.sin(a)*s*0.94f); }
-                    stroke(sw); cv.drawCircle(cx,cy,s*0.24f,p);
+                    // Proper filled settings gear: 8 trapezoidal teeth on a
+                    // solid body with a punched centre hole (even-odd), tooth
+                    // centred at top. The old circle + 8 spoke-lines read as
+                    // a weird sun/asterisk, not a gear (Justin, Dec 24).
+                    Path gear = new Path();
+                    gear.setFillType(Path.FillType.EVEN_ODD);
+                    double pitch = Math.PI / 4; // 8 teeth
+                    float rOut = s * 0.96f, rRoot = s * 0.74f;
+                    // per-tooth outline: root arc, flank up, tip, flank down
+                    double[][] prof = {{0.00,0},{0.15,0},{0.30,0},{0.42,1},{0.62,1},{0.74,0},{0.87,0}};
+                    for (int i = 0; i < 8; i++) {
+                        double a0 = -Math.PI/2 - 0.52 * pitch + i * pitch;
+                        for (double[] pt : prof) {
+                            double a = a0 + pt[0] * pitch;
+                            float r = pt[1] > 0 ? rOut : rRoot;
+                            float x = cx + (float) Math.cos(a) * r;
+                            float y = cy + (float) Math.sin(a) * r;
+                            if (i == 0 && pt[0] == 0.00) gear.moveTo(x, y);
+                            else gear.lineTo(x, y);
+                        }
+                    }
+                    gear.close();
+                    gear.addCircle(cx, cy, s * 0.33f, Path.Direction.CW);
+                    fill(); cv.drawPath(gear, p);
+                    // thin same-colour stroke rounds the tooth corners
+                    stroke(Math.max(1f, s * 0.05f)); cv.drawPath(gear, p);
                     break; }
                 case "mute": case "speaker": {
                     fill(); Path sp=new Path();
