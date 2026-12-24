@@ -811,16 +811,41 @@ final class CcEngine {
         return null;
     }
 
-    void transmitAny(IrEncoder.Signal sig) throws Exception {
-        String mode = prefs.getString("ir_output", "auto");
-        if (mode.equals("audio1") || mode.equals("audio2")) { transmitAudio(sig, mode.equals("audio2")); return; }
-        if (mode.equals("usb")) { transmitUsb(sig); return; }
-        if (mode.equals("builtin")) {
-            if (!hasIr()) throw new Exception("No IR blaster found on this phone");
-            transmitCompat(sig); return;
+    /** v7.27: heal a stale/invalid ir_output pref. Stored "usb" on a
+     *  phone with a built-in blaster and no dongle plugged in (the
+     *  Honor 400 Pro tester bug) resets to Auto so the built-in
+     *  emitter is used; explicit USB with a dongle present is kept. */
+    String irOutputMode() {
+        String raw = prefs.getString("ir_output", "auto");
+        boolean builtin = hasIr(), dongle = findDongle() != null;
+        if (DongleProtocol.irOutputNeedsMigration(raw, builtin, dongle)) {
+            prefs.edit().putString("ir_output", "auto").apply();
+            return "auto";
         }
-        if (hasIr()) { transmitCompat(sig); return; }
-        if (findDongle() != null) { transmitUsb(sig); return; }
+        return DongleProtocol.normalizeIrOutput(raw);
+    }
+    void transmitAny(IrEncoder.Signal sig) throws Exception {
+        String mode = irOutputMode();
+        String out = DongleProtocol.resolveIrOutput(mode, hasIr(),
+                findDongle() != null, ir != null);
+        if (out.equals("audio1") || out.equals("audio2")) {
+            transmitAudio(sig, out.equals("audio2")); return;
+        }
+        if (out.equals("usb")) { transmitUsb(sig); return; }
+        if (out.equals("builtin")) {
+            try { transmitCompat(sig); return; }
+            catch (Exception e) {
+                // Auto + hasIrEmitter() false-negative: only now may a
+                // plugged-in dongle take over. Never USB while the
+                // built-in path works.
+                if (mode.equals("auto") && !hasIr() && findDongle() != null) {
+                    transmitUsb(sig); return;
+                }
+                if (!hasIr()) throw new Exception(
+                        "No IR blaster found on this phone");
+                throw e;
+            }
+        }
         throw new Exception("No IR blaster or USB dongle found — see Settings, IR output");
     }
 

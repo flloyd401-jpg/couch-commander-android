@@ -378,6 +378,7 @@ public class MainActivity extends Activity {
             registerReceiver(usbReceiver, new IntentFilter(USB_PERM_ACTION), Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(usbReceiver, new IntentFilter(USB_PERM_ACTION));
         prefs = getSharedPreferences("remotes", MODE_PRIVATE);
+        irOutputMode(); // v7.27: heal stale USB pref before first send
         applySettings();
         loadDb(); loadSaved(); loadLights(); loadRooms(); ensureMemberIds();
         if (Build.VERSION.SDK_INT >= 33) {
@@ -3292,14 +3293,18 @@ public class MainActivity extends Activity {
         toggleRow(feedback, "Animations", "Screen transitions and subtle motion. Off = instant, and your phone's reduced-motion setting is always respected", animations, "animations");
         LinearLayout irOut = settingCard(l, "IR OUTPUT");
         irOut.addView(text("Send IR through", 17, INK, false));
-        irOut.addView(text("Auto uses the built-in blaster, then a USB dongle. "
+        irOut.addView(text("Auto always uses the built-in blaster when this phone has one "
+                + "(USB is only a fallback with no built-in emitter). "
                 + "Audio modes drive a 3.5mm/USB-audio IR LED adapter — set media volume to max.",
                 13, SUB, false), lp(-1, -2, 4));
+        irOut.addView(text(hasIr() ? "● Built-in IR blaster detected — Auto sends through it"
+                : "○ No built-in IR blaster detected on this phone",
+                14, hasIr() ? GREEN : SUB, true), lp(-1, -2, 8));
         LinearLayout irWrap = new LinearLayout(this); irWrap.setOrientation(LinearLayout.VERTICAL);
         irOut.addView(irWrap, lp(-1, -2, 14));
         segmented(irWrap, new String[]{"Auto", "Built-in", "USB", "Audio 1", "Audio 2"},
                 new String[]{"auto", "builtin", "usb", "audio1", "audio2"},
-                prefs.getString("ir_output", "auto"), "ir_output");
+                irOutputMode(), "ir_output");
         irOut.addView(text(dongleStatus(), 14, SUB, false), lp(-1, -2, 14));
         Button dongleBtn = btn("Grant USB permission / re-check", CHIP, INK, 99);
         dongleBtn.setOnClickListener(v -> { requestDonglePermission(); rebuildKeepingScroll(this::showSettings); });
@@ -3389,6 +3394,7 @@ public class MainActivity extends Activity {
         // Updates from GitHub releases (UpdateProtocol.REPO_SLUG).
         LinearLayout updates = settingCard(l, "UPDATES");
         updates.addView(text("Current version: " + currentVersionName(), 17, INK, false));
+        updates.addView(text("What's new in 7.27: CRITICAL IR output fix. A tester on an Honor 400 Pro (built-in blaster) got 'No supported USB IR dongle plugged in' -- a stale USB output setting was overriding the phone's own emitter. Auto now always prefers the built-in blaster and never uses USB while one is present, a stored USB setting with no dongle plugged in migrates back to Auto on launch, invalid output values reset to Auto, and Settings shows whether the built-in blaster is detected. Explicit USB still works when a dongle is actually plugged in. Includes 7.26 Hauser = Smart Tech sets. Database unchanged: 9,739 remotes / 1,896 brands / 306,073 button codes.", 14, SUB, false), lp(-1, -2, 10));
         updates.addView(text("What's new in 7.26: Hauser = Smart Tech. A tester found his Hauser 32 LE 650US (Android 11) answers to the Smart Tech brand in Honor Smart Remote, so Hauser try 1 is now the Smart Tech set (Express Luck shared-remote family: Nevir-type first, then CX-616/Kogan, OK RC5, Schneider, Vestel RC5, Manta, Hyundai), ahead of the previous 88 sets (92 total). Smart Tech also ships as its own brand with 12 TV sets. Database: 9,739 remotes / 1,896 brands / 306,073 button codes. Honest limit: no published Smart Tech codes exist, so these are shared-remote clones -- report which try number answers.",
                 13, SUB, false), lp(-1, -2, 4));
         updates.addView(text("New versions are published as GitHub releases ("
@@ -3514,7 +3520,7 @@ public class MainActivity extends Activity {
                     .getPackageInfo(getPackageName(), 0).versionName;
             if (v != null && !v.isEmpty()) return v;
         } catch (Exception ignored) {}
-        return "7.26";
+        return "7.27";
     }
     String lastCheckedText() {
         long at = prefs.getLong("update_last_checked", 0);
@@ -4010,7 +4016,7 @@ public class MainActivity extends Activity {
             set.put("haptics", prefs.getBoolean("haptics", true));
             set.put("sound", prefs.getBoolean("sound", false));
             set.put("animations", prefs.getBoolean("animations", true));
-            set.put("ir_output", prefs.getString("ir_output", "auto"));
+            set.put("ir_output", irOutputMode());
             root.put("settings", set);
             // strip tokens/keys (Hue/Nanoleaf light tokens etc.) — never export secrets
             return BackupProtocol.stripSecrets(root.toString(2));
@@ -4185,7 +4191,8 @@ public class MainActivity extends Activity {
                 if (set.has("haptics")) e.putBoolean("haptics", set.optBoolean("haptics"));
                 if (set.has("sound")) e.putBoolean("sound", set.optBoolean("sound"));
                 if (set.has("animations")) e.putBoolean("animations", set.optBoolean("animations", true));
-                if (set.has("ir_output")) e.putString("ir_output", set.optString("ir_output"));
+                if (set.has("ir_output")) e.putString("ir_output",
+                        DongleProtocol.normalizeIrOutput(set.optString("ir_output")));
                 e.apply();
             }
             persistSaved(); persistLights(); persistRooms(); applySettings();
@@ -7910,16 +7917,41 @@ tintSeek(temp, BLUE, BLUE);
                 new Intent(USB_PERM_ACTION).setPackage(getPackageName()), flags);
         usbManager.requestPermission(d, pi);
     }
-    void transmitAny(IrEncoder.Signal sig) throws Exception {
-        String mode = prefs.getString("ir_output", "auto");
-        if (mode.equals("audio1") || mode.equals("audio2")) { transmitAudio(sig, mode.equals("audio2")); return; }
-        if (mode.equals("usb")) { transmitUsb(sig); return; }
-        if (mode.equals("builtin")) {
-            if (!hasIr()) throw new Exception("No IR blaster found on this phone");
-            transmitCompat(sig); return;
+    /** v7.27: heal a stale/invalid ir_output pref. Stored "usb" on a
+     *  phone with a built-in blaster and no dongle plugged in (the
+     *  Honor 400 Pro tester bug) resets to Auto so the built-in
+     *  emitter is used; explicit USB with a dongle present is kept. */
+    String irOutputMode() {
+        String raw = prefs.getString("ir_output", "auto");
+        boolean builtin = hasIr(), dongle = findDongle() != null;
+        if (DongleProtocol.irOutputNeedsMigration(raw, builtin, dongle)) {
+            prefs.edit().putString("ir_output", "auto").apply();
+            return "auto";
         }
-        if (hasIr()) { transmitCompat(sig); return; }
-        if (findDongle() != null) { transmitUsb(sig); return; }
+        return DongleProtocol.normalizeIrOutput(raw);
+    }
+    void transmitAny(IrEncoder.Signal sig) throws Exception {
+        String mode = irOutputMode();
+        String out = DongleProtocol.resolveIrOutput(mode, hasIr(),
+                findDongle() != null, ir != null);
+        if (out.equals("audio1") || out.equals("audio2")) {
+            transmitAudio(sig, out.equals("audio2")); return;
+        }
+        if (out.equals("usb")) { transmitUsb(sig); return; }
+        if (out.equals("builtin")) {
+            try { transmitCompat(sig); return; }
+            catch (Exception e) {
+                // Auto + hasIrEmitter() false-negative: only now may a
+                // plugged-in dongle take over. Never USB while the
+                // built-in path works.
+                if (mode.equals("auto") && !hasIr() && findDongle() != null) {
+                    transmitUsb(sig); return;
+                }
+                if (!hasIr()) throw new Exception(
+                        "No IR blaster found on this phone");
+                throw e;
+            }
+        }
         throw new Exception("No IR blaster or USB dongle found — see Settings, IR output");
     }
     void transmitUsb(IrEncoder.Signal sig) throws Exception {
@@ -10291,6 +10323,11 @@ tintSeek(temp, BLUE, BLUE);
                 .append(android.os.Build.VERSION.RELEASE).append(")\n");
         sb.append("IR blaster: ").append(hasIr() ? "detected"
                 : findDongle() != null ? "USB dongle" : "NOT detected")
+                .append("\n");
+        sb.append("IR output: setting=").append(irOutputMode())
+                .append(" effective=").append(DongleProtocol.resolveIrOutput(
+                        irOutputMode(), hasIr(), findDongle() != null, ir != null))
+                .append(" dongle=").append(findDongle() != null)
                 .append("\n");
         sb.append("Phone IP: ").append(localIpv4()).append("\n");
         for (JSONObject r : saved) {

@@ -1,6 +1,6 @@
 # Couch Commander - Universal Remote
 
-Latest: v7.26 -- Hauser = Smart Tech: Hauser try 1 is now the Smart Tech set (tester-confirmed via Honor Smart Remote on a Hauser 32 LE 650US), Smart Tech ships as its own brand (12 TV sets), Hauser walks 92 sets. 9,739 built-in IR remotes / 1,896 brands / 306,073 button codes. Includes 7.24 Android/Google TV code pairing and Power-first wizard.
+Latest: v7.27 -- CRITICAL IR output fix: Auto always prefers the built-in blaster (never USB while one is present); a stale stored USB setting with no dongle plugged in migrates back to Auto (Honor 400 Pro tester bug: "No supported USB IR dongle plugged in" despite a built-in emitter); invalid values reset to Auto; explicit USB kept when a dongle is plugged in. Includes v7.26 Hauser = Smart Tech: Hauser try 1 is now the Smart Tech set (tester-confirmed via Honor Smart Remote on a Hauser 32 LE 650US), Smart Tech ships as its own brand (12 TV sets), Hauser walks 92 sets. 9,739 built-in IR remotes / 1,896 brands / 306,073 button codes. Includes 7.24 Android/Google TV code pairing and Power-first wizard.
 
 Universal IR remote for HONOR Magic8 Pro (any Android phone with an IR blaster).
 UI modeled on HONOR Smart Remote / MagicOS (light theme, #256FFF accent, device

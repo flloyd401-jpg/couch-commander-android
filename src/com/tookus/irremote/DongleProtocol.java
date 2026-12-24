@@ -43,6 +43,51 @@ public final class DongleProtocol {
                 : family == FAMILY_ELKSMART ? "ElkSmart / Ocrustar" : "Unknown";
     }
 
+    // ---------- IR output selection (v7.27) ----------
+    // A tester with a built-in blaster (Honor 400 Pro) got
+    // "No supported USB IR dongle plugged in": that error is only
+    // reachable when the stored mode is "usb", so a stale/explicit USB
+    // setting (or a backup imported from a dongle phone) was overriding
+    // the phone's own emitter. Rules, in order:
+    //  - unknown/blank/case-mangled values normalize to "auto";
+    //  - Auto ALWAYS prefers the built-in blaster and never touches USB
+    //    while a built-in emitter is present;
+    //  - stored "usb" with no dongle plugged in but a built-in emitter
+    //    present migrates back to "auto" and sends built-in (explicit USB
+    //    is still respected when a dongle is actually plugged in);
+    //  - if hasIrEmitter() false-negatives but the ConsumerIrManager
+    //    service exists, Auto still tries built-in first and only falls
+    //    back to a dongle if that transmit throws.
+    public static String normalizeIrOutput(String mode) {
+        if (mode == null) return "auto";
+        String m = mode.trim().toLowerCase(java.util.Locale.US);
+        return (m.equals("auto") || m.equals("builtin") || m.equals("usb")
+                || m.equals("audio1") || m.equals("audio2")) ? m : "auto";
+    }
+    /** True when the stored pref must be rewritten to "auto" on sight. */
+    public static boolean irOutputNeedsMigration(String mode,
+            boolean hasBuiltin, boolean hasDongle) {
+        String m = normalizeIrOutput(mode);
+        if (!m.equals(mode)) return true; // invalid/blank/case -> auto
+        return m.equals("usb") && hasBuiltin && !hasDongle;
+    }
+    /** Effective output: builtin / usb / audio1 / audio2 / none. */
+    public static String resolveIrOutput(String mode, boolean hasBuiltin,
+            boolean hasDongle, boolean hasIrManager) {
+        String m = normalizeIrOutput(mode);
+        if (m.equals("audio1") || m.equals("audio2")) return m;
+        if (m.equals("usb")) {
+            if (hasDongle) return "usb";
+            if (hasBuiltin || hasIrManager) return "builtin";
+            return "usb"; // surfaces the honest dongle-missing error
+        }
+        if (m.equals("builtin")) return "builtin";
+        // auto: built-in first, always; USB only with no built-in path
+        if (hasBuiltin || hasIrManager) return "builtin";
+        if (hasDongle) return "usb";
+        return "none";
+    }
+
     // ---------- Tiqiaa / ZaZaRemote ----------
     // Rolling counters the firmware expects in frame headers.
     private static int tiqE = 1, tiqF = 0;

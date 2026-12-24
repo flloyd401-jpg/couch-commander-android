@@ -18,6 +18,46 @@ public class TestDongleStreaming {
         check("unknown", DongleProtocol.familyOf(0x1234, 0x5678) == DongleProtocol.FAMILY_NONE);
         check("wrong pid", DongleProtocol.familyOf(0x10C4, 0x1234) == DongleProtocol.FAMILY_NONE);
 
+        // --- IR output selection (v7.27 Honor 400 Pro tester bug) ---
+        // Auto prefers built-in, never USB while built-in present
+        check("auto builtin+usb", DongleProtocol.resolveIrOutput(
+                "auto", true, true, true).equals("builtin"));
+        check("auto builtin only", DongleProtocol.resolveIrOutput(
+                "auto", true, false, true).equals("builtin"));
+        check("auto dongle only", DongleProtocol.resolveIrOutput(
+                "auto", false, true, false).equals("usb"));
+        check("auto manager false-negative tries builtin",
+                DongleProtocol.resolveIrOutput(
+                "auto", false, true, true).equals("builtin"));
+        check("auto none", DongleProtocol.resolveIrOutput(
+                "auto", false, false, false).equals("none"));
+        // stored usb + built-in + no dongle = the tester error; migrate
+        check("usb stale migrates", DongleProtocol.irOutputNeedsMigration(
+                "usb", true, false));
+        check("usb stale resolves builtin", DongleProtocol.resolveIrOutput(
+                "usb", true, false, true).equals("builtin"));
+        check("usb explicit with dongle kept",
+                !DongleProtocol.irOutputNeedsMigration("usb", true, true)
+                && DongleProtocol.resolveIrOutput(
+                        "usb", true, true, true).equals("usb"));
+        check("usb dongle phone kept",
+                !DongleProtocol.irOutputNeedsMigration("usb", false, false));
+        // invalid/blank/case values normalize + migrate to auto
+        check("normalize null", DongleProtocol.normalizeIrOutput(null)
+                .equals("auto"));
+        check("normalize blank", DongleProtocol.normalizeIrOutput("  ")
+                .equals("auto"));
+        check("normalize case", DongleProtocol.normalizeIrOutput(" USB ")
+                .equals("usb"));
+        check("invalid migrates", DongleProtocol.irOutputNeedsMigration(
+                "dongle", true, false));
+        check("auto no migrate", !DongleProtocol.irOutputNeedsMigration(
+                "auto", true, false));
+        check("builtin explicit", DongleProtocol.resolveIrOutput(
+                "builtin", true, true, true).equals("builtin"));
+        check("audio explicit", DongleProtocol.resolveIrOutput(
+                "audio2", true, true, true).equals("audio2"));
+
         // --- Tiqiaa framing: NEC-like pattern ---
         int[] nec = new int[67];
         nec[0] = 9000; nec[1] = 4500;
