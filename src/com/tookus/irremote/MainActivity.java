@@ -273,8 +273,27 @@ public class MainActivity extends Activity {
     // Fire TV / Android TV / Samsung) with NO IR blaster needed, so phones
     // without a blaster (most Samsung/Pixel) are first-class too. IR types
     // and Smart light coexist unchanged.
-    static final String[] TYPES = {"Smart TV", "TV", "Soundbar", "AC", "Fan", "Air Purifier", "Cable Box", "DVD", "Blu-ray",
-            "Projector", "Receiver", "Streaming", "Light", "Heater", "Speaker", "Other", "Smart light"};
+    // v7.44: every remote category (Justin: "everything else too") --
+    // 52 tiles, searchable from the Add screen filter.
+    static final String[] TYPES = {"Smart TV", "TV", "Soundbar", "AC", "Fan", "Air Purifier",
+            "Humidifier", "Dehumidifier", "Robot Vacuum", "Fireplace", "Ceiling Fan", "Air Cooler",
+            "Diffuser", "Heater", "Light", "Speaker", "Receiver", "Amplifier", "Radio", "CD Player",
+            "Cassette", "Turntable", "DVD", "Blu-ray", "VCR", "Cable Box", "Satellite Box", "Streaming",
+            "Game Console", "Projector", "Projector Screen", "Monitor", "Camera", "HDMI Switch",
+            "Car Stereo", "Bidet", "Massage Chair", "Exercise", "Range Hood", "Kitchen", "Laundry",
+            "Refrigerator", "Blinds & Curtains", "Clock", "Toy", "Pool & Spa", "Garage & Gate", "Pet",
+            "Aquarium", "Electric Blanket", "Other", "Smart light"};
+    static boolean isApplianceType(String t) {
+        switch (t) {
+            case "Air Purifier": case "Humidifier": case "Dehumidifier": case "Robot Vacuum":
+            case "Fireplace": case "Ceiling Fan": case "Air Cooler": case "Diffuser":
+            case "Bidet": case "Massage Chair": case "Exercise": case "Range Hood":
+            case "Kitchen": case "Laundry": case "Refrigerator": case "Blinds & Curtains":
+            case "Clock": case "Toy": case "Pool & Spa": case "Garage & Gate": case "Pet":
+            case "Aquarium": case "Electric Blanket": return true;
+            default: return false;
+        }
+    }
     static final Map<String, String> ONLINE_CAT = new LinkedHashMap<>();
     static {
         ONLINE_CAT.put("TV", "TVs"); ONLINE_CAT.put("Soundbar", "SoundBars"); ONLINE_CAT.put("AC", "ACs");
@@ -282,6 +301,25 @@ public class MainActivity extends Activity {
         ONLINE_CAT.put("Blu-ray", "Blu-Ray"); ONLINE_CAT.put("Projector", "Projectors");
         ONLINE_CAT.put("Receiver", "Audio_and_Video_Receivers"); ONLINE_CAT.put("Streaming", "Streaming_Devices");
         ONLINE_CAT.put("Light", "LED_Lighting"); ONLINE_CAT.put("Heater", "Heaters"); ONLINE_CAT.put("Speaker", "Speakers");
+        // v7.44 new types map to the closest Flipper-IRDB category.
+        ONLINE_CAT.put("Humidifier", "Air_Purifiers"); ONLINE_CAT.put("Dehumidifier", "Air_Purifiers");
+        ONLINE_CAT.put("Diffuser", "Air_Purifiers"); ONLINE_CAT.put("Robot Vacuum", "Fans");
+        ONLINE_CAT.put("Ceiling Fan", "Fans"); ONLINE_CAT.put("Air Cooler", "Fans");
+        ONLINE_CAT.put("Range Hood", "Fans"); ONLINE_CAT.put("Fireplace", "Heaters");
+        ONLINE_CAT.put("Electric Blanket", "Heaters"); ONLINE_CAT.put("Amplifier", "Audio_and_Video_Receivers");
+        ONLINE_CAT.put("Radio", "Audio_and_Video_Receivers"); ONLINE_CAT.put("Car Stereo", "Audio_and_Video_Receivers");
+        ONLINE_CAT.put("CD Player", "DVD_Players"); ONLINE_CAT.put("VCR", "DVD_Players");
+        ONLINE_CAT.put("Cassette", "DVD_Players"); ONLINE_CAT.put("Turntable", "DVD_Players");
+        ONLINE_CAT.put("Game Console", "Streaming_Devices"); ONLINE_CAT.put("Satellite Box", "Cable_Boxes");
+        ONLINE_CAT.put("HDMI Switch", "Cable_Boxes"); ONLINE_CAT.put("Projector Screen", "Projectors");
+        ONLINE_CAT.put("Monitor", "TVs"); ONLINE_CAT.put("Camera", "Projectors");
+        ONLINE_CAT.put("Blinds & Curtains", "LED_Lighting"); ONLINE_CAT.put("Clock", "LED_Lighting");
+        ONLINE_CAT.put("Toy", "LED_Lighting"); ONLINE_CAT.put("Aquarium", "LED_Lighting");
+        ONLINE_CAT.put("Bidet", "Fans"); ONLINE_CAT.put("Massage Chair", "Fans");
+        ONLINE_CAT.put("Exercise", "Fans"); ONLINE_CAT.put("Kitchen", "Fans");
+        ONLINE_CAT.put("Laundry", "Fans"); ONLINE_CAT.put("Refrigerator", "Fans");
+        ONLINE_CAT.put("Pool & Spa", "Fans"); ONLINE_CAT.put("Garage & Gate", "LED_Lighting");
+        ONLINE_CAT.put("Pet", "Fans");
     }
 
     Runnable backAction = null; // null = home (back exits)
@@ -2542,10 +2580,13 @@ public class MainActivity extends Activity {
             for (String fn : new String[]{"Mode", "Fan Speed", "Swing", "Timer"})
                 if (hasFunction(r, fn)) { final String f = fn;
                     btns.add(quickBtn(fn, () -> send(r, f))); }
-        } else if (type.equals("Air Purifier")) {
+        } else if (isApplianceType(type)) {
             for (String fn : new String[]{"Speed", "Auto", "Timer", "Turbo",
                     "Sleep", "Purify", "Ion", "Plasma", "Night", "Mode",
-                    "Display", "Lock", "Filter", "Oscillate"})
+                    "Display", "Lock", "Filter", "Oscillate", "Temp+", "Temp-",
+                    "Light", "Fan Speed", "Swing", "Humidity", "Mist", "Clean",
+                    "Dock", "Spot", "Edge", "Heat", "Flame", "Open", "Close",
+                    "Stop", "Up", "Down", "Start", "Pause", "Wash", "Dry"})
                 if (hasFunction(r, fn)) { final String f = fn;
                     btns.add(quickBtn(fn, () -> send(r, f))); }
         } else if (type.equals("Fan")) {
@@ -5604,7 +5645,7 @@ public class MainActivity extends Activity {
         // Updates from GitHub releases (UpdateProtocol.REPO_SLUG).
         LinearLayout updates = settingCard(l, "UPDATES");
         updates.addView(text("Current version: " + currentVersionName(), 17, INK, false));
-        updates.addView(text("What's new in 7.43:\n\u2022 Air Purifier device type: Asept-Air LIFE CELL + every remote purifier brand.\n\u2022 Settings gear fix from 7.42 included.", 14, SUB, false), lp(-1, -2, 10));
+        updates.addView(text("What's new in 7.44:\n\u2022 Every remote category: 35 new types, all brands.\n\u2022 22,501 remotes / 3,009 brands built in.", 14, SUB, false), lp(-1, -2, 10));
         updates.addView(text("New versions are published as GitHub releases ("
                 + UpdateProtocol.REPO_SLUG + "). Downloading an update "
                 + "installs it over this copy — your devices and settings stay.",
@@ -6646,6 +6687,15 @@ public class MainActivity extends Activity {
         backAction = this::showHome;
         LinearLayout l = root(); l.addView(header("Add device", this::showHome));
         l.addView(text("What are you controlling?", 15, SUB, false), lp(-1, -2, 4));
+        // v7.44: 52 categories -- filter tiles live by name.
+        EditText typeSearch = new EditText(this); styleInput(typeSearch);
+        typeSearch.setHint("Search categories, e.g. vacuum"); typeSearch.setTextSize(16);
+        typeSearch.setBackground(round(CARD, 99));
+        typeSearch.setPadding(dp(20), dp(12), dp(20), dp(12));
+        l.addView(typeSearch, lp(-1, -2, 12));
+        LinearLayout typeGrid = new LinearLayout(this);
+        typeGrid.setOrientation(LinearLayout.VERTICAL);
+        l.addView(typeGrid);
         // Fit all types on one screen: tile height adapts to display height
         // and row count, capped so tiles stay compact on tall phones.
         float hDp = getResources().getDisplayMetrics().heightPixels
@@ -6654,15 +6704,23 @@ public class MainActivity extends Activity {
         int reserve = (int) (150 * densityScale); // header + subtitle + root padding + gaps
         int cellH = Math.max(78, Math.min(112, (int) ((hDp - reserve) / rows)));
         int iconSize = Math.max(34, Math.min(44, (int) (cellH * 0.40f)));
+        Runnable renderTypes = () -> {
+        typeGrid.removeAllViews();
+        String tq = typeSearch.getText().toString().trim().toLowerCase(Locale.US);
+        List<String> shownTypes = new ArrayList<>();
+        for (String t : TYPES) if (tq.isEmpty() || t.toLowerCase(Locale.US).contains(tq)
+                || (t.equals("AC") && "air conditioner".contains(tq))) shownTypes.add(t);
+        if (shownTypes.isEmpty())
+            typeGrid.addView(text("No category matches \u201c" + tq + "\u201d -- try Other, every code set is in there.", 14, SUB, false), lp(-1, -2, 14));
         LinearLayout grid = null;
-        for (int i = 0; i < TYPES.length; i++) {
+        for (int i = 0; i < shownTypes.size(); i++) {
             if (i % 3 == 0) {
                 grid = row();
                 LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-1, dpRaw(cellH));
                 rp.topMargin = dpRaw(i == 0 ? 10 : 4);
-                l.addView(grid, rp);
+                typeGrid.addView(grid, rp);
             }
-            final String type = TYPES[i];
+            final String type = shownTypes.get(i);
             String label = type.equals("AC") ? "Air conditioner"
                     : type.equals("Smart TV") ? "Smart TVs\nno blaster needed" : type;
             // No card background: icon + label sit directly on the page,
@@ -6696,8 +6754,8 @@ public class MainActivity extends Activity {
             grid.addView(cell);
             // Pad the final row with an invisible spacer so Speaker/Other stay
             // exactly the same size as every other tile instead of stretching.
-            if (i == TYPES.length - 1 && TYPES.length % 3 != 0) {
-                for (int s = TYPES.length % 3; s < 3; s++) {
+            if (i == shownTypes.size() - 1 && shownTypes.size() % 3 != 0) {
+                for (int s = shownTypes.size() % 3; s < 3; s++) {
                     View spacer = new View(this);
                     LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(0, -1, 1);
                     sp.leftMargin = dpRaw(8);
@@ -6706,6 +6764,13 @@ public class MainActivity extends Activity {
                 }
             }
         }
+        };
+        typeSearch.addTextChangedListener(new TextWatcher() {
+            public void afterTextChanged(Editable e) { renderTypes.run(); }
+            public void beforeTextChanged(CharSequence s2, int a, int b, int c) {}
+            public void onTextChanged(CharSequence s2, int a, int b, int c) {}
+        });
+        renderTypes.run();
         setContentView(scroll(l));
     }
 
@@ -6970,7 +7035,11 @@ public class MainActivity extends Activity {
     String[] wizardSteps(String type) {
         if (type.equals("AC")) return new String[]{"Power", "Temp+", "Temp-", "Mode", "Fan Speed"};
         if (type.equals("Fan")) return new String[]{"Power", "Speed", "Oscillate", "Timer"};
-        if (type.equals("Air Purifier")) return new String[]{"Power", "Speed", "Auto", "Timer"};
+        if (type.equals("CD Player") || type.equals("VCR") || type.equals("Cassette")
+                || type.equals("Turntable") || type.equals("Game Console"))
+            return new String[]{"Power", "Play", "Stop", "Vol+"};
+        if (type.equals("Camera")) return new String[]{"Power", "Zoom+", "Zoom-", "Menu"};
+        if (isApplianceType(type)) return new String[]{"Power", "Speed", "Auto", "Timer"};
         if (type.equals("Light")) return new String[]{"Power", "Vol+", "Vol-"};
         return new String[]{"Power", "Vol+", "Vol-", "Mute", "Input"}; // v7.24: Power first, then Vol+/Vol- (Justin/tester order)
     }
@@ -7239,16 +7308,21 @@ public class MainActivity extends Activity {
             tr.addView(minus); tr.addView(plus); card.addView(tr, lp(-2, -2, 14));
             l.addView(card, lp(-1, -2, 18));
             addChipRow(l, r, new String[]{"Mode", "Fan Speed", "Swing", "Timer"});
-        } else if (type.equals("Air Purifier")) {
+        } else if (isApplianceType(type)) {
             View purSpacerTop = new View(this);
             l.addView(purSpacerTop, new LinearLayout.LayoutParams(-1, 0, 1));
-            IconView purIcon = new IconView(this, "purifier", accentInk(), TINT, 99, null);
+            IconView purIcon = new IconView(this, typeKind(type), accentInk(), TINT, 99, null);
             LinearLayout.LayoutParams pip = new LinearLayout.LayoutParams(dp(96), dp(96));
             pip.gravity = Gravity.CENTER_HORIZONTAL; l.addView(purIcon, pip);
             addChipRow(l, r, new String[]{"Speed", "Auto", "Timer", "Turbo"});
             addChipRow(l, r, new String[]{"Purify", "Ion", "Plasma", "Sleep"});
             addChipRow(l, r, new String[]{"Night", "Mode", "Display", "Lock"});
             addChipRow(l, r, new String[]{"Filter", "Oscillate", "Light", "Info"});
+            addChipRow(l, r, new String[]{"Temp+", "Temp-", "Humidity", "Mist"});
+            addChipRow(l, r, new String[]{"Clean", "Dock", "Spot", "Heat"});
+            addChipRow(l, r, new String[]{"Flame", "Open", "Close", "Stop"});
+            addChipRow(l, r, new String[]{"Start", "Pause", "Wash", "Dry"});
+            addChipRow(l, r, new String[]{"Fan Speed", "Swing", "Breeze", "Natural"});
             View purSpacerBottom = new View(this);
             l.addView(purSpacerBottom, new LinearLayout.LayoutParams(-1, 0, 1));
         } else if (type.equals("Fan")) {
@@ -9887,7 +9961,23 @@ tintSeek(temp, BLUE, BLUE);
             case "Fan": return "fan"; case "Air Purifier": return "purifier"; case "Cable Box": return "cable"; case "DVD": case "Blu-ray": return "disc";
             case "Projector": return "projector"; case "Receiver": return "receiver";
             case "Streaming": return "stream"; case "Light": case "Smart light": return "light"; case "Heater": return "flame";
-            case "Speaker": return "speaker"; default: return "spark";
+            case "Speaker": return "speaker";
+            case "Humidifier": case "Dehumidifier": case "Pool & Spa": case "Aquarium": return "drop";
+            case "Robot Vacuum": return "vacuum"; case "Fireplace": return "flame";
+            case "Ceiling Fan": return "fan"; case "Air Cooler": return "snow";
+            case "Diffuser": return "purifier"; case "Bidet": return "bath";
+            case "Massage Chair": return "sofa"; case "Exercise": return "spark";
+            case "Camera": return "projector"; case "Game Console": return "game";
+            case "CD Player": case "Turntable": return "disc"; case "VCR": case "Cassette": return "cable";
+            case "Radio": return "speaker"; case "Amplifier": return "receiver";
+            case "Monitor": return "tv"; case "Range Hood": case "Kitchen": return "kitchen";
+            case "Blinds & Curtains": return "sliders"; case "Clock": return "clock";
+            case "Toy": return "kids"; case "Laundry": case "Refrigerator": return "purifier";
+            case "Garage & Gate": return "home"; case "Car Stereo": return "receiver";
+            case "HDMI Switch": case "Satellite Box": return "cable";
+            case "Projector Screen": return "projector"; case "Pet": return "spark";
+            case "Electric Blanket": return "bed";
+            default: return "spark";
         }
     }
     IconView iconPadBtn(JSONObject r, String fn, String kind, String label, int bg, int fg) {
@@ -10337,6 +10427,15 @@ tintSeek(temp, BLUE, BLUE);
                     right.lineTo(cx, floorY);
                     cv.drawPath(right, p);
                     break; }
+                case "drop": stroke(sw);
+                    Path dr=new Path(); dr.moveTo(cx,cy-s);
+                    dr.cubicTo(cx+s*0.7f,cy-s*0.1f,cx+s*0.62f,cy+s*0.55f,cx,cy+s*0.88f);
+                    dr.cubicTo(cx-s*0.62f,cy+s*0.55f,cx-s*0.7f,cy-s*0.1f,cx,cy-s);
+                    cv.drawPath(dr,p); break;
+                case "clock": stroke(sw); cv.drawCircle(cx,cy,s*0.9f,p);
+                    line(cv,cx,cy,cx,cy-s*0.55f); line(cv,cx,cy,cx+s*0.42f,cy+s*0.2f); break;
+                case "vacuum": stroke(sw); cv.drawCircle(cx,cy,s*0.88f,p);
+                    cv.drawCircle(cx,cy,s*0.42f,p); fill(); cv.drawCircle(cx,cy,s*0.14f,p); break;
                 default: fill(); // spark
                     Path st=new Path();
                     st.moveTo(cx,cy-s); st.lineTo(cx+s*0.24f,cy-s*0.24f); st.lineTo(cx+s,cy);
