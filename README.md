@@ -408,7 +408,7 @@ with Fast TV start ON, so wake is now a sequence: probe the saved
 IP, SSDP-rediscover to refresh a stale IP/MAC (matched by serial,
 MAC, then TV name), repeated Wake-on-LAN bursts (global + subnet
 broadcast + unicast, ports 9 and 7), Roku ECP keypress/PowerOn,
-keypress/Home and launch/tvinput.hdmi1, with a 15-second probe loop
+keypress/Home (v7.13: no launch/input switch), with a 15-second probe loop
 that only claims success when the network confirms PowerOn --
 otherwise IR fallback fires. Every stage is logged in Settings >
 Power state check, which also has a per-TV "Wake test" button.
@@ -443,8 +443,9 @@ A Roku can report `power-mode=PowerOn` while its panel is dark
 (screensaver/blank). State now also queries `/query/active-app`:
 PowerOn + screensaver/blank is off/wakeable, only PowerOn + a real
 app is on. Wake never early-returns on PowerOn -- it always sends
-Wake-on-LAN + Home + PowerOn + launch HDMI1 and confirms by
-active-app changing to a real app; the Power toggle is only sent
+Wake-on-LAN + Home + PowerOn and confirms by
+active-app reporting a real app (the launch HDMI1 step added here
+was removed in v7.13 -- it switched inputs on every wake); the Power toggle is only sent
 when confirmed not PowerOn. Diagnostics include active-app, and
 the wake log persists across launches for sharing.
 
@@ -461,3 +462,12 @@ to IR (linked TVs) only after every attempt is in the persisted
 power diagnostics log. Same path on home, pad, rooms and widgets
 (CcEngine); room/widget "all off" is an explicit target, never a
 toggle that could wake a screensaver set.
+
+## Roku wake keeps your input (v7.13)
+
+Network power-on used to end with ECP `launch/tvinput.hdmi1`, so
+Roku TVs jumped to HDMI 1 every time they were woken from the app
+or a widget. Wake is now Wake-on-LAN + `keypress/Home` +
+`keypress/PowerOn` only -- no launch, no input switch -- confirmed
+by `power-mode=PowerOn` plus `/query/active-app` reporting a real
+non-screensaver app (no active-app change required).

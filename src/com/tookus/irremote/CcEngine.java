@@ -1194,9 +1194,10 @@ final class CcEngine {
     }
 
     boolean wakeTvAggressive(JSONObject smart) {
-        // v7.11 mirror of MainActivity: never early-return on Roku
+        // Mirror of MainActivity: never early-return on Roku
         // PowerOn (screensaver/blank panel); always WoL + Home +
-        // PowerOn + launch, confirm via active-app change.
+        // PowerOn only (v7.13: no launch/<input> -- it switched the
+        // TV to HDMI 1 on every wake), confirm via active-app.
         String platform = smart.optString("platform");
         boolean roku = "roku".equals(platform);
         Integer st = probeSmartOn(smart);
@@ -1220,9 +1221,7 @@ final class CcEngine {
                 try { httpFast("POST", StreamingProtocol.rokuKeyUrl(ip, "PowerOn")); }
                 catch (Exception ignored) {}
                 try { Thread.sleep(600); } catch (Exception ignored) {}
-                try { httpFast("POST",
-                        "http://" + ip + ":8060/launch/tvinput.hdmi1"); }
-                catch (Exception ignored) {}
+                // No launch/<input> here: waking must not change inputs.
                 if (round >= 2 && !"PowerOn".equalsIgnoreCase(
                         smart.optString("lastPowerMode"))) {
                     Integer chk = probeSmartOn(smart);
@@ -1256,10 +1255,10 @@ final class CcEngine {
         if (st == null || st != 1) return false;
         if (!"roku".equals(smart.optString("platform"))) return true;
         String now = smart.optString("lastActiveApp");
-        if (now.isEmpty() || "(query failed)".equals(now)) return false;
-        return !now.equals(baseApp)
-                || SmartTvProtocol.rokuScreensaver(baseApp)
-                || baseApp.isEmpty();
+        // v7.13: PowerOn + real app confirms; no app change required
+        // (that change was forced by the removed HDMI1 launch).
+        return !now.isEmpty() && !"(query failed)".equals(now)
+                && !SmartTvProtocol.rokuScreensaver(now);
     }
 
     String localIpv4() {

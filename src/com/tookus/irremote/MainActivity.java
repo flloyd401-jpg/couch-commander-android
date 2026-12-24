@@ -3402,7 +3402,7 @@ public class MainActivity extends Activity {
                     .getPackageInfo(getPackageName(), 0).versionName;
             if (v != null && !v.isEmpty()) return v;
         } catch (Exception ignored) {}
-        return "7.12";
+        return "7.13";
     }
     String lastCheckedText() {
         long at = prefs.getLong("update_last_checked", 0);
@@ -8625,8 +8625,10 @@ tintSeek(temp, BLUE, BLUE);
      *  NEVER early-return on power-mode=PowerOn -- Bedroom diag showed
      *  PowerOn with a dark panel (screensaver/blank), and the old
      *  early return / toggle-to-off path meant wake keys never ran.
-     *  Always send WoL + Home + PowerOn + launch/tvinput.hdmi1, and
-     *  confirm via active-app changing to a real app. Other platforms:
+     *  Always send WoL + Home + PowerOn only -- NEVER launch an input
+     *  (launch/tvinput.hdmi1 switched the TV to HDMI 1 on every wake,
+     *  v7.13) -- and confirm via active-app reporting a real app.
+     *  Other platforms:
      *  confirm via network state probe. ~15s budget. */
     boolean wakeTvAggressive(JSONObject smart) {
         List<String> log = new ArrayList<>();
@@ -8672,8 +8674,7 @@ tintSeek(temp, BLUE, BLUE);
                 rokuEcp(smart, log, "keypress/PowerOn",
                         StreamingProtocol.rokuKeyUrl(ip, "PowerOn"));
                 try { Thread.sleep(600); } catch (Exception ignored) {}
-                rokuEcp(smart, log, "launch/tvinput.hdmi1",
-                        "http://" + ip + ":8060/launch/tvinput.hdmi1");
+                // No launch/<input> here: waking must not change inputs.
                 // Power toggle ONLY when confirmed not PowerOn:
                 // toggling a PowerOn/screensaver set turns it fully off.
                 if (round >= 2
@@ -8728,17 +8729,19 @@ tintSeek(temp, BLUE, BLUE);
                 + "router AP/client isolation off.");
         return false;
     }
-    /** Roku wake counts only when a real app is up AND active-app
-     *  moved from baseline (screensaver/blank -> app, or app change
-     *  after Home/launch). Non-Roku: network state on. */
+    /** Roku wake is confirmed when the probe says truly on:
+     *  power-mode=PowerOn AND active-app is a real (non-screensaver)
+     *  app. v7.13: no active-app CHANGE is required -- that change
+     *  used to be forced by launch/tvinput.hdmi1, which also switched
+     *  the TV to HDMI 1 on every wake. Home/PowerOn alone wake the
+     *  panel; if the set was already on a real app, st==1 is proof.
+     *  Non-Roku: network state on. */
     boolean wakeConfirmed(JSONObject smart, Integer st, String baseApp) {
         if (st == null || st != 1) return false;
         if (!"roku".equals(smart.optString("platform"))) return true;
         String now = smart.optString("lastActiveApp");
-        if (now.isEmpty() || "(query failed)".equals(now)) return false;
-        return !now.equals(baseApp)
-                || SmartTvProtocol.rokuScreensaver(baseApp)
-                || baseApp.isEmpty();
+        return !now.isEmpty() && !"(query failed)".equals(now)
+                && !SmartTvProtocol.rokuScreensaver(now);
     }
     boolean finishWake(JSONObject smart) {
         try { smart.put("on", true); } catch (Exception ignored) {}
