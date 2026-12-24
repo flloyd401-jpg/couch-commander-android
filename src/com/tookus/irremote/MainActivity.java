@@ -999,7 +999,10 @@ public class MainActivity extends Activity {
         g.setClipToPadding(false);
     }
     LinearLayout root() {
-        themeAnimToken++; themeAnimName = "";
+        // NOTE: navigating must NOT stop a playing theme. Govee segment
+        // themes revert ~a minute after frames stop, so the stream is
+        // owned by ThemeKeepAliveService / the theme thread until the
+        // user explicitly stops it or changes the light.
         LinearLayout l = new LinearLayout(this);
         l.setOrientation(LinearLayout.VERTICAL); l.setBackgroundColor(BG);
         unclip(l);
@@ -7558,6 +7561,11 @@ public class MainActivity extends Activity {
         } catch (Exception e) { return null; }
     }
     void bg(Runnable r) { Executors.newSingleThreadExecutor().execute(r); }
+    /** End any playing theme + its keepalive stream. */
+    void stopTheme() {
+        themeAnimToken++; themeAnimName = "";
+        ThemeKeepAliveService.stop(this);
+    }
     void onUi(Runnable r) { ui.post(r); }
 
 
@@ -7566,6 +7574,7 @@ public class MainActivity extends Activity {
     // callback receives null on success or a short error string. UI thread.
     void smartSend(JSONObject r, String action, int v1, int v2, int v3,
                    Compat.StrCallback cb) {
+        stopTheme(); // a direct command overrides any playing theme
         int bri = Math.max(1, r.optInt("brightness", 100));
         bg(() -> {
             String err = null;
@@ -8628,7 +8637,7 @@ public class MainActivity extends Activity {
         final Runnable[] rebuild = new Runnable[1];
         final Runnable[] rebuildBody = new Runnable[1];
         Compat.StrCallback applySegments = what -> {
-            themeAnimToken++; themeAnimName = "";
+            stopTheme();
             final int[] snapshot = colors[0].clone();
             final int n = count[0];
             segmentSend(r, snapshot, err -> {
@@ -9141,27 +9150,41 @@ public class MainActivity extends Activity {
                     TextView animLabel) {
         if (segCountRef == null || segColorsRef == null) return;
         int count = segCountRef[0];
-        boolean animated = theme.anim != null && !theme.anim.equals("static");
+        boolean animated = ThemeProtocol.isAnimated(theme);
         int[] first = ThemeProtocol.frame(theme, count, 0);
         segColorsRef[0] = first.clone();
         if (segRebuildRef != null) segRebuildRef.run();
         persistSegColors(r, count, first);
-        if (!animated) {
-            themeAnimToken++; themeAnimName = "";
-            if (animLabel != null) animLabel.setText("");
-            segmentSend(r, first, err -> toast(err == null
-                    ? theme.name + " applied" : "Theme failed: " + err));
+        stopTheme(); // replace whatever was playing, incl. its keepalive
+        // Govee over LAN: the foreground keepalive service owns the
+        // stream. Segment themes ride Razer/DreamView streaming, which
+        // the light exits ~a minute after frames stop (reverting to
+        // the old color) -- so frames must keep going out even when
+        // the user leaves this screen or locks the phone. Static
+        // themes re-send on the keepalive cadence; animated keep
+        // ticking. Stop from the notification, the Stop button, or by
+        // changing the light.
+        if (r.optString("brand").equals("Govee") && !r.optString("ip").isEmpty()) {
+            themeAnimName = theme.name;
+            ThemeKeepAliveService.start(this, r.optString("ip"),
+                    r.optString("sku"), r.optString("name"), theme, count);
+            if (animLabel != null) animLabel.setText("Playing " + theme.name
+                    + " — it stays on until you tap Stop, pick a color, "
+                    + "or turn the light off. You can leave this screen.");
+            toast(theme.name + (animated ? " playing" : " applied")
+                    + " — stays on");
             status.setText(lightSubtitle(r));
             return;
         }
-        final int token = ++themeAnimToken;
-        themeAnimName = theme.name;
         boolean cloudOnly = r.optString("brand").equals("Govee")
                 && r.optString("ip").isEmpty();
+        final int token = ++themeAnimToken;
+        themeAnimName = theme.name;
         if (animLabel != null) animLabel.setText("Playing " + theme.name
                 + (cloudOnly ? " (cloud — slow, rate-limited)" : "")
-                + " — tap Stop, pick a color, or leave this screen to end it.");
-        toast(theme.name + " playing");
+                + " — tap Stop or pick a color to end it. "
+                + "You can leave this screen.");
+        toast(theme.name + (animated ? " playing" : " applied") + " — stays on");
         bg(() -> {
             int tick = 0;
             try {
@@ -9172,18 +9195,22 @@ public class MainActivity extends Activity {
                         final int[] snap = frame.clone();
                         onUi(() -> {
                             if (token != themeAnimToken) return;
-                            segColorsRef[0] = snap;
+                            if (segColorsRef != null) segColorsRef[0] = snap;
                             if (segRebuildRef != null) segRebuildRef.run();
                         });
                     }
                     tick++;
-                    Thread.sleep(cloudOnly ? 1500 : 140);
+                    // Static themes keep re-sending too: several
+                    // segment modes time out and revert if frames stop.
+                    Thread.sleep(ThemeProtocol.keepAliveIntervalMs(
+                            animated, cloudOnly));
                 }
             } catch (Exception e) {
                 if (token == themeAnimToken) onUi(() ->
                         toast("Theme stopped: " + e.getMessage()));
             }
         });
+        status.setText(lightSubtitle(r));
     }
     void addThemeSection(LinearLayout l, int idx, TextView status) {
         JSONObject r = lights.get(idx);
@@ -9201,8 +9228,8 @@ public class MainActivity extends Activity {
         card.addView(animLabel, lp(-1, -2, 10));
         Button stop = btn("Stop animation", CHIP, INK, 99);
         stop.setOnClickListener(v -> {
-            themeAnimToken++; themeAnimName = ""; animLabel.setText("");
-            toast("Animation stopped — sections stay as they are");
+            stopTheme(); animLabel.setText("");
+            toast("Theme stopped — sections stay as they are");
         });
         card.addView(stop, lp(-1, dp(46), 4));
 
@@ -9418,7 +9445,7 @@ public class MainActivity extends Activity {
                         Button b = btn(sc.name, CHIP, INK, 16);
                         b.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
                         b.setOnClickListener(v2 -> {
-                            themeAnimToken++; themeAnimName = "";
+                            stopTheme();
                             animLabel.setText("");
                             toast("Applying " + sc.name + "…");
                             bg(() -> {

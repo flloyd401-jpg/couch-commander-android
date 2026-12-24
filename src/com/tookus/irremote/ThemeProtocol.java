@@ -18,6 +18,26 @@ public final class ThemeProtocol {
 
     public static final String CODE_PREFIX = "CC-THEME1:";
 
+    // Govee segment themes ride Razer/DreamView streaming: the light
+    // drops out of that mode about a minute after frames stop and
+    // reverts to its previous color. So a theme is not "sent once" --
+    // it must be kept alive: animated themes stream frames, static
+    // themes re-send theirs well inside that window, and Razer mode
+    // itself is re-enabled periodically in case the light dropped it.
+    public static final long STATIC_KEEPALIVE_MS = 10000;
+    public static final long ANIMATED_FRAME_MS = 140;
+    public static final long CLOUD_FRAME_MS = 1500;
+    public static final long RAZER_REENABLE_MS = 30000;
+
+    public static boolean isAnimated(Theme t) {
+        return t != null && t.anim != null && !t.anim.equals("static");
+    }
+    /** Cadence at which frames must keep going out for the theme to stay. */
+    public static long keepAliveIntervalMs(boolean animated, boolean cloudOnly) {
+        if (!animated) return STATIC_KEEPALIVE_MS;
+        return cloudOnly ? CLOUD_FRAME_MS : ANIMATED_FRAME_MS;
+    }
+
     public static final class Theme {
         public String name = "";
         public int[] palette = new int[0]; // packed RGB stops / exact colors

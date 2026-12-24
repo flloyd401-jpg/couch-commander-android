@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.tookus.irremote" android:versionCode="80" android:versionName="7.37">
+    package="com.tookus.irremote" android:versionCode="81" android:versionName="7.38">
     <uses-sdk android:minSdkVersion="19" android:targetSdkVersion="34"/>
     <uses-permission android:name="android.permission.TRANSMIT_IR"/>
     <uses-permission android:name="android.permission.INTERNET"/>
@@ -8,6 +8,12 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE"/>
+    <!-- Theme keepalive: a Govee segment theme reverts ~a minute after
+         frames stop, so a foreground service streams it until stopped. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE"/>
+    <uses-permission android:name="android.permission.WAKE_LOCK"/>
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <!-- In-app updates from GitHub releases: lets the user allow
          Couch Commander to install the update APK it downloaded
          (API 26+ per-app unknown-sources toggle; ignored before). -->
@@ -42,6 +48,8 @@
                 android:resource="@xml/device_filter" />
         </activity>
 
+        <service android:name=".ThemeKeepAliveService" android:exported="false"
+            android:foregroundServiceType="connectedDevice"/>
         <!-- Home-screen widgets. updatePeriodMillis=0 in the info XML:
              no polling, no alarms, no background work — widgets render
              from cached state and refresh only on explicit events. -->

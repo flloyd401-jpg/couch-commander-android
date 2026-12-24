@@ -76,6 +76,22 @@ public class TestThemes {
                 .contains("\"sku\":\"H619A\""));
         check("empty scenes", GoveeProtocol.parseCloudScenes("{}", false).isEmpty());
 
+        // keepalive: Govee razer mode reverts ~60s after frames stop, so
+        // every cadence must land well inside that window
+        check("christmas animated", ThemeProtocol.isAnimated(
+                b.stream().filter(t -> t.name.equals("Christmas")).findFirst().get()));
+        check("static not animated", !ThemeProtocol.isAnimated(stat)
+                && !ThemeProtocol.isAnimated(null));
+        check("static keepalive < revert window",
+                ThemeProtocol.keepAliveIntervalMs(false, false) == 10000
+                && ThemeProtocol.keepAliveIntervalMs(false, false) < 60000);
+        check("animated frame cadence",
+                ThemeProtocol.keepAliveIntervalMs(true, false) == 140);
+        check("cloud frame cadence",
+                ThemeProtocol.keepAliveIntervalMs(true, true) == 1500);
+        check("razer re-enable < revert window",
+                ThemeProtocol.RAZER_REENABLE_MS < 60000);
+
         System.out.println(fails == 0 ? "ALL PASS" : fails + " FAILURES");
         if (fails > 0) System.exit(1);
     }
