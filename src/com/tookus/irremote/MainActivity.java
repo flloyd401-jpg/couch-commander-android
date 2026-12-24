@@ -558,6 +558,16 @@ public class MainActivity extends Activity {
         }
     }
     boolean send(JSONObject remote, String function) {
+        // Linked IR TV: Power goes over the NETWORK first (works from
+        // another room); IR is only the fallback. v7.7 fix -- before,
+        // linked power was IR-only, so a Bedroom TV would turn off
+        // in range but never back on from the couch.
+        if ("Power".equals(function) && saved.contains(remote)
+                && !"Smart TV".equals(remote.optString("type"))
+                && hasNetLink(remote)) {
+            linkedPower(remote, null);
+            return true;
+        }
         JSONArray code = findButton(remote, function);
         if (code == null) { toast("No " + function + " code in this remote"); return false; }
         boolean ok = sendCode(code);
@@ -565,13 +575,6 @@ public class MainActivity extends Activity {
         // persisted assumed state (shared with widgets via the same
         // widget_state_ pref), so home/pad/room/widget stay in sync.
         if (ok && "Power".equals(function) && saved.contains(remote)
-                && !"Smart TV".equals(remote.optString("type"))
-                && hasNetLink(remote)) {
-            // Linked: state comes from the network only. Show
-            // Checking, then re-probe once the TV settles.
-            setPowerState(devKey(remote), -1);
-            ui.postDelayed(() -> refreshPowerStates(false), 2500);
-        } else if (ok && "Power".equals(function) && saved.contains(remote)
                 && !"Smart TV".equals(remote.optString("type"))) {
             String key = devKey(remote);
             boolean now = !irAssumedOn(key);
@@ -586,6 +589,63 @@ public class MainActivity extends Activity {
      *  until first toggle (matches widget power-off red). */
     boolean irAssumedOn(String key) {
         return prefs != null && prefs.getBoolean("widget_state_" + key, false);
+    }
+    /** Linked IR device power: network first (Roku PowerOn + WoL,
+     *  Fire/Android ADB wake + WoL, LG WoL, Samsung WoL/key, light
+     *  on/off), IR blast only if the network path fails or the TV
+     *  still isn't on after a verify re-probe. turnOn null = toggle
+     *  from the last network answer. */
+    void linkedPower(JSONObject remote, Boolean turnOn) {
+        Integer cur = powerStateCache.get(devKey(remote));
+        boolean target = turnOn != null ? turnOn : !(cur != null && cur == 1);
+        toast((target ? "Waking " : "Turning off ")
+                + remote.optString("name") + "…");
+        if (cur == null || cur < 0) setPowerState(devKey(remote), -1);
+        JSONObject lt = linkTargetLight(remote);
+        JSONObject smart = linkedSmart(remote);
+        bg(() -> {
+            String err = null;
+            try {
+                if (lt != null) {
+                    final String[] e = {null};
+                    final java.util.concurrent.CountDownLatch latch =
+                            new java.util.concurrent.CountDownLatch(1);
+                    smartSend(lt, "power", target ? 1 : 0, 0, 0, err2 -> {
+                        e[0] = err2; latch.countDown();
+                    });
+                    latch.await(8, java.util.concurrent.TimeUnit.SECONDS);
+                    if (e[0] != null) throw new Exception(e[0]);
+                } else if (smart != null && !smart.optString("ip").isEmpty()) {
+                    smartTvPowerBlocking(smart, !target);
+                } else throw new Exception("no network link");
+            } catch (Exception e) { err = e.getMessage(); }
+            final String fe = err;
+            onUi(() -> {
+                if (fe != null) {
+                    // Network failed: IR fallback (works in-room).
+                    JSONArray code = findButton(remote, "Power");
+                    boolean blasted = code != null && sendCode(code);
+                    toast(blasted ? "Network didn't answer — sent IR power to "
+                            + remote.optString("name")
+                            : "Power: " + fe);
+                }
+                ui.postDelayed(() -> refreshPowerStates(false), 2500);
+                if (target && fe == null) {
+                    // Verify: if still not on, one IR blast as backup.
+                    ui.postDelayed(() -> {
+                        Integer st = powerStateCache.get(devKey(remote));
+                        if (st == null || st != 1) {
+                            JSONArray code = findButton(remote, "Power");
+                            if (code != null && sendCode(code)) {
+                                toast("Still waking — sent IR power to "
+                                        + remote.optString("name"));
+                                ui.postDelayed(() -> refreshPowerStates(false), 2500);
+                            }
+                        }
+                    }, 6000);
+                }
+            });
+        });
     }
     boolean sendCode(JSONArray code) {
         try {
@@ -1144,7 +1204,12 @@ public class MainActivity extends Activity {
         p.topMargin = dp(mt); return p;
     }
     LinearLayout row() { LinearLayout l = new LinearLayout(this); l.setOrientation(LinearLayout.HORIZONTAL); return l; }
-    void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_SHORT).show(); }
+    void toast(String s) {
+        Toast t = Toast.makeText(this, s, Toast.LENGTH_SHORT);
+        // Top placement: bottom toasts covered the + Add device button.
+        t.setGravity(Gravity.TOP | Gravity.CENTER_HORIZONTAL, 0, dp(96));
+        t.show();
+    }
     View header(String title, Runnable back) {
         LinearLayout h = row(); h.setGravity(Gravity.CENTER_VERTICAL);
         if (back != null) {
@@ -1373,6 +1438,7 @@ public class MainActivity extends Activity {
                 sm.put("id", nl.optString("smartId"));
                 sm.put("platform", nl.optString("platform"));
                 sm.put("ip", nl.optString("ip"));
+                sm.put("mac", nl.optString("mac"));
                 return sm;
             } catch (Exception ignored) {}
         }
@@ -1388,8 +1454,7 @@ public class MainActivity extends Activity {
             return nl.optString("name");
         JSONObject sm = r == null ? null : r.optJSONObject("smart");
         if (sm != null && !sm.optString("ip").isEmpty())
-            return LinkProtocol.platformLabel(sm.optString("platform"))
-                    + " " + sm.optString("ip");
+            return LinkProtocol.platformLabel(sm.optString("platform"));
         return "";
     }
     String linkTargetKey(JSONObject r) {
@@ -1448,6 +1513,7 @@ public class MainActivity extends Activity {
                 nl.put("platform", sm.optString("platform"));
                 nl.put("ip", sm.optString("ip"));
                 nl.put("smartId", sm.optString("id"));
+                nl.put("mac", sm.optString("mac"));
             } else if ("light".equals(kind)) {
                 nl.put("platform", target.optString("brand"));
                 nl.put("ip", target.optString("ip"));
@@ -1553,8 +1619,9 @@ public class MainActivity extends Activity {
         wrap.addView(head, lp(-1, -2, 20));
         HorizontalScrollView hs = new HorizontalScrollView(this);
         hs.setHorizontalScrollBarEnabled(false);
-        unclip(hs);
-        LinearLayout chips = row(); unclip(chips);
+        hs.setClipChildren(true); hs.setClipToPadding(true);
+        hs.setHorizontalFadingEdgeEnabled(true);
+        LinearLayout chips = row(); chips.setClipChildren(true);
         chips.setPadding(dpRaw(2), dpRaw(8), dpRaw(2), dpRaw(8));
         chips.addView(roomChip(null));
         for (JSONObject room : rooms) chips.addView(roomChip(room));
@@ -1594,6 +1661,8 @@ public class MainActivity extends Activity {
         mid.setPadding(dp(6), 0, 0, 0);
         TextView nm = text(name, 15, selected ? onAccent() : INK, true);
         nm.setSingleLine(true);
+        nm.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        nm.setMaxWidth(dp(150));
         mid.addView(nm);
         mid.addView(text(count + (count == 1 ? " device" : " devices"), 12,
                 selected ? onAccent() : SUB, false));
@@ -1898,9 +1967,10 @@ public class MainActivity extends Activity {
                 if (knownOn != turnOn) { smartTvPower(idx, null); delay = 1400; }
             } else if (hasFunction(r, "Power") && hasNetLink(r)) {
                 Integer cur = powerStateCache.get(devKey(r));
-                // Linked: network answer decides; unknown -> toggle.
-                if (cur == null || cur < 0 || (cur == 1) != turnOn)
-                    send(r, "Power");
+                // Linked: network power toward the room state.
+                if (cur == null || cur < 0 || (cur == 1) != turnOn) {
+                    linkedPower(r, turnOn); delay = 1400;
+                }
             } else if (hasFunction(r, "Power")
                     && irAssumedOn(devKey(r)) != turnOn) {
                 send(r, "Power"); // only toggle IR if state differs
@@ -1949,7 +2019,6 @@ public class MainActivity extends Activity {
         JSONObject smartObj = r.optJSONObject("smart");
         String baseMeta = isSmartTv
                 ? "Smart TV  •  " + r.optString("brand")
-                    + (smartObj != null ? "  •  " + smartObj.optString("ip") : "")
                 : r.optString("type") + "  •  " + r.optString("brand")
                     + (hasNetLink(r) ? "  •  linked: " + linkLabel(r) : "");
         TextView metaView = text(baseMeta, 14, SUB, false);
@@ -2486,9 +2555,10 @@ public class MainActivity extends Activity {
             TextView roomTitle = fitTitle(room.optString("name"), 20, INK);
             roomTitle.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
             roomHead.addView(roomTitle);
-            Button powerAll = btn("Power…", RED, Color.WHITE, 99);
+            Button powerAll = btn("Power", RED, Color.WHITE, 99);
             powerAll.setTextSize(14);
-            powerAll.setLayoutParams(new LinearLayout.LayoutParams(dp(104), dp(46)));
+            powerAll.setSingleLine(true); powerAll.setPadding(dp(10), 0, dp(10), 0);
+            powerAll.setLayoutParams(new LinearLayout.LayoutParams(dp(96), dp(46)));
             powerAll.setContentDescription("Power " + room.optString("name"));
             powerAll.setOnClickListener(v -> confirmRoomPower(room));
             roomHead.addView(powerAll);
@@ -2544,7 +2614,7 @@ public class MainActivity extends Activity {
                 || hasNetLink(obj);
         if (smart) {
             Integer cur = powerStateCache.get(key);
-            if (cur == null || cur < 0) powerStateCache.put(key, -1);
+            if (cur == null) powerStateCache.put(key, -1);
         } else powerStateCache.put(key, irAssumedOn(key) ? 1 : 0);
         applyPowerBinding(b);
     }
@@ -2605,7 +2675,8 @@ public class MainActivity extends Activity {
                             + " (last Power toggle; no readback)");
                 continue;
             }
-            setPowerState(b.key, -1); // Checking until network answers
+            Integer prev = powerStateCache.get(b.key);
+            if (prev == null || prev < 0) setPowerState(b.key, -1);
             smart.add(b);
         }
         remaining.set(smart.size());
@@ -2709,6 +2780,10 @@ public class MainActivity extends Activity {
                         return 1;
                     }
                     boolean on = pm.equalsIgnoreCase("PowerOn");
+                    String mac = xmlTag(res.body, "wifi-mac");
+                    if (mac.isEmpty()) mac = xmlTag(res.body, "ethernet-mac");
+                    if (!mac.isEmpty()) try { smart.put("mac", mac); }
+                        catch (Exception ignored) {}
                     powerProbeDebug.put(key, "Roku " + ip + ": power-mode=" + pm);
                     try { smart.put("on", on); } catch (Exception ignored) {}
                     persistSaved();
@@ -2761,14 +2836,17 @@ public class MainActivity extends Activity {
                     powerProbeDebug.put(key, "LG " + ip + ": unrecognised state reply");
                     return null;
                 }
-                default: { // Fire / Android: only over a live ADB session
-                    if (adbSock == null || !ip.equals(adbSockIp)
-                            || adbSock.isClosed()) {
+                default: { // Fire / Android: signature-only ADB connect
+                    // for state -- never sends the public key, so the
+                    // Allow prompt can never appear from a probe. If
+                    // the TV doesn't trust us yet, No reply.
+                    String out = adbShellQuiet(ip,
+                            "dumpsys power | grep -i mWakefulness");
+                    if (out == null) {
                         powerProbeDebug.put(key, platform + " " + ip
-                                + ": no live ADB session (open its pad to connect)");
+                                + ": ADB signature not accepted yet (open its pad once to Allow)");
                         return null;
                     }
-                    String out = adbShell(ip, "dumpsys power | grep -i mWakefulness");
                     String low = out.toLowerCase(java.util.Locale.US);
                     if (low.contains("awake")) {
                         powerProbeDebug.put(key, platform + " " + ip + ": Awake");
@@ -8123,7 +8201,7 @@ tintSeek(temp, BLUE, BLUE);
         for (int i = 0; i < StreamingProtocol.PLATFORM_KEYS.length; i++)
             if (StreamingProtocol.PLATFORM_KEYS[i].equals(platformName))
                 platformName = StreamingProtocol.PLATFORMS[i];
-        card.addView(text("Linked: " + platformName + "  •  " + smart.optString("ip"), 13, SUB, false), lp(-1, -2, 4));
+        card.addView(text("Linked: " + platformName, 13, SUB, false), lp(-1, -2, 4));
         LinearLayout searchRow = row(); searchRow.setGravity(Gravity.CENTER_VERTICAL);
         final EditText query = new EditText(this); styleInput(query);
         query.setHint("Search show or movie…");
@@ -9295,6 +9373,56 @@ tintSeek(temp, BLUE, BLUE);
             } else if (cmd == StreamingProtocol.ADB_CLSE) break;
         }
         return output.toString();
+    }
+    /** Signature-only ADB shell for power probes: reuses the live
+     *  session, else connects and signs ONCE. A second AUTH token
+     *  means the TV wants the Allow prompt -- abort instead of
+     *  sending the public key, so probes never prompt. Null = no
+     *  trusted session. Short timeouts; keeps the socket on success. */
+    synchronized String adbShellQuiet(String ip, String command) {
+        try {
+            boolean reused = adbSock != null && ip.equals(adbSockIp)
+                    && adbSock.isConnected() && !adbSock.isClosed();
+            if (reused) {
+                try { return adbShellOnce(ip, command, true); }
+                catch (Exception e) { adbCloseCached(); }
+            }
+            java.security.KeyPair kp = adbKeyPair();
+            java.net.Socket sock = new java.net.Socket();
+            sock.connect(new InetSocketAddress(ip, 5555), 2500);
+            sock.setSoTimeout(4000);
+            adbSock = sock; adbSockIp = ip;
+            adbIn = sock.getInputStream(); adbOut = sock.getOutputStream();
+            adbOut.write(StreamingProtocol.adbPacket(StreamingProtocol.ADB_CNXN,
+                    0x01000000, 256 * 1024,
+                    "host::couchcommander\0".getBytes(StandardCharsets.UTF_8)));
+            adbOut.flush();
+            boolean signed = false;
+            while (true) {
+                Object[] msg = adbRead(adbIn);
+                int cmd = (Integer) msg[0], arg0 = (Integer) msg[1];
+                byte[] payload = (byte[]) msg[3];
+                if (cmd == StreamingProtocol.ADB_CNXN) break;
+                if (cmd == StreamingProtocol.ADB_AUTH && arg0 == 1 && !signed) {
+                    java.security.interfaces.RSAPrivateKey priv =
+                            (java.security.interfaces.RSAPrivateKey) kp.getPrivate();
+                    adbOut.write(StreamingProtocol.adbPacket(
+                            StreamingProtocol.ADB_AUTH, 2, 0,
+                            StreamingProtocol.adbSignToken(
+                                    priv.getPrivateExponent(), priv.getModulus(), payload)));
+                    adbOut.flush();
+                    signed = true;
+                    continue;
+                }
+                adbCloseCached(); // would prompt / unexpected: bail quietly
+                return null;
+            }
+            adbSock.setSoTimeout(8000);
+            return adbShellOnce(ip, command, true);
+        } catch (Exception e) {
+            adbCloseCached();
+            return null;
+        }
     }
     Object[] adbRead(InputStream in) throws Exception {
         byte[] head = readFully(in, 24);

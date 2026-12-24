@@ -109,6 +109,8 @@ final class CcEngine {
         JSONObject light = lightByKey(memberKey);
         if (light != null) return light.optBoolean("on");
         JSONObject dev = deviceByKey(memberKey);
+        if (dev != null && linkedSmartOf(dev) != null)
+            return linkedSmartOf(dev).optBoolean("on", true);
         if (dev != null && "Smart TV".equals(dev.optString("type"))) {
             JSONObject smart = dev.optJSONObject("smart");
             if (smart != null) return smart.optBoolean("on", true);
@@ -179,7 +181,49 @@ final class CcEngine {
         smartTvKeyBlocking(smart, key);
     }
 
+    /** Smart object for an IR device's network link, or null. */
+    JSONObject linkedSmartOf(JSONObject dev) {
+        JSONObject nl = dev.optJSONObject("netLink");
+        if (nl != null && "dev".equals(nl.optString("kind"))) {
+            for (JSONObject d : saved())
+                if (nl.optString("ccId").equals(d.optString("ccId"))
+                        && d.optJSONObject("smart") != null)
+                    return d.optJSONObject("smart");
+            if (!nl.optString("ip").isEmpty()) {
+                try {
+                    JSONObject sm = new JSONObject();
+                    sm.put("id", nl.optString("smartId"));
+                    sm.put("platform", nl.optString("platform"));
+                    sm.put("ip", nl.optString("ip"));
+                    sm.put("mac", nl.optString("mac"));
+                    return sm;
+                } catch (Exception ignored) {}
+            }
+        }
+        JSONObject sm = dev.optJSONObject("smart");
+        return sm != null && !sm.optString("ip").isEmpty() ? sm : null;
+    }
     private void executeIr(JSONObject dev, String action) throws Exception {
+        // Linked IR TV widget power: network first (works from
+        // another room), IR blast only if the network fails.
+        if ("power".equals(action)) {
+            JSONObject nl = dev.optJSONObject("netLink");
+            if (nl != null && "light".equals(nl.optString("kind"))) {
+                for (JSONObject lt : lights())
+                    if (nl.optString("ccId").equals(lt.optString("ccId"))) {
+                        executeLight(lt, "power"); return;
+                    }
+            }
+            JSONObject smart = linkedSmartOf(dev);
+            if (smart != null) {
+                boolean assumedOn = smart.optBoolean("on", true);
+                try {
+                    smartTvPowerBlocking(smart, assumedOn);
+                    smart.put("on", !assumedOn);
+                    return;
+                } catch (Exception e) { /* fall through to IR */ }
+            }
+        }
         String fn;
         switch (action) {
             case "power": fn = "Power"; break;

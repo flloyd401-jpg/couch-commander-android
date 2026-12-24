@@ -394,3 +394,10 @@ tests tools/TestLink.java); the link screen auto-scans Wi-Fi on open
 and ranks discovered TVs, with manual IP/platform as fallback.
 Linked cards fetch power state from the network only (controls stay
 IR), the pad offers Open network pad, and streaming uses the link.
+
+## Network power for linked TVs (v7.7)
+Linked power (home, pad, room, widget) goes over the network
+first - Roku PowerOn + WoL (MAC learned from device-info),
+Fire/Android ADB wake + WoL, LG WoL, Samsung WoL/key - with IR
+only as fallback and a verify re-probe after waking. Fire/Android
+state probes connect signature-only and never trigger Allow.
