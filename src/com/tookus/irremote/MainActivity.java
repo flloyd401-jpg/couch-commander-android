@@ -324,6 +324,25 @@ public class MainActivity extends Activity {
     Button updateCheckButton;
     String pendingInstallPath; // APK waiting on unknown-sources permission
     long pendingInstallAt = 0;
+    // Home power-state display (v7.3, like Vita): real fetched state per
+    // card. Cache: member key -> 1 on / 0 off; absent = unknown/checking.
+    final Map<String, Integer> powerStateCache = new HashMap<>();
+    final List<PowerBinding> powerBindings = new ArrayList<>();
+    final java.util.concurrent.ExecutorService powerProbePool =
+            Executors.newCachedThreadPool();
+    volatile int powerProbeGen = 0;
+    final Runnable powerPeriodic = new Runnable() {
+        @Override public void run() {
+            if (backAction == null && !powerBindings.isEmpty())
+                refreshPowerStates(false);
+            ui.postDelayed(this, 30000);
+        }
+    };
+    static final class PowerBinding {
+        String key; JSONObject obj; boolean light;
+        PowerButton btn; TextView meta; String baseMeta;
+        IconView icon; int tint;
+    }
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -355,6 +374,8 @@ public class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        if (backAction == null && !powerBindings.isEmpty())
+            refreshPowerStates(false);
         // Back from the unknown-sources settings screen with an update
         // APK already downloaded: offer the install right away (only
         // for a fresh pending install, never a stale surprise).
@@ -1755,10 +1776,12 @@ public class MainActivity extends Activity {
         mid.addView(fitTitle(r.optString("name"), 18, INK));
         boolean isSmartTv = "Smart TV".equals(r.optString("type"));
         JSONObject smartObj = r.optJSONObject("smart");
-        mid.addView(text(isSmartTv
+        String baseMeta = isSmartTv
                 ? "Smart TV  •  " + r.optString("brand")
                     + (smartObj != null ? "  •  " + smartObj.optString("ip") : "")
-                : r.optString("type") + "  •  " + r.optString("brand"), 14, SUB, false));
+                : r.optString("type") + "  •  " + r.optString("brand");
+        TextView metaView = text(baseMeta, 14, SUB, false);
+        mid.addView(metaView);
         mid.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
         head.addView(mid);
         final LinearLayout devPanel = expandable ? roomDevicePanel(r) : null;
@@ -1774,6 +1797,7 @@ public class MainActivity extends Activity {
                 else if (send(r, "Power")) toast("Power sent — " + r.optString("name"));
             });
             head.addView(power);
+            registerPowerBinding(devKey(r), r, false, power, metaView, baseMeta, null, 0);
         }
         if (expandable) card.addView(devPanel);
         card.setContentDescription(r.optString("name")
@@ -2163,6 +2187,7 @@ public class MainActivity extends Activity {
             });
         });
         head.addView(power);
+        registerPowerBinding(lightKey(r), r, true, power, sub, null, icon, tint);
         if (expandable) card.addView(lightPanel);
         card.setContentDescription(r.optString("name")
                 + ". Hold and drag to reorder. Long-press for rename, rooms, move and delete options.");
@@ -2201,6 +2226,7 @@ public class MainActivity extends Activity {
 
     void showHome() {
         backAction = null;
+        powerBindings.clear();
         ensureMemberIds();
         LinearLayout l = root();
         l.addView(homeHeader());
@@ -2213,6 +2239,17 @@ public class MainActivity extends Activity {
                 : "○ No IR blaster — Smart TVs & lights still work", 14,
                 (irReady || smartTvCount > 0) ? GREEN : RED, false);
         l.addView(sub, lp(-1, -2, 6));
+        if (!saved.isEmpty() || !lights.isEmpty()) {
+            Button refreshStates = btn("Refresh power states", CHIP, INK, 99);
+            refreshStates.setTextSize(13);
+            refreshStates.setOnClickListener(v -> {
+                toast("Checking devices\u2026");
+                refreshPowerStates(true);
+            });
+            LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(dp(190), dp(40));
+            rp.topMargin = dp(10); refreshStates.setLayoutParams(rp);
+            l.addView(refreshStates);
+        }
         if (!saved.isEmpty() || !lights.isEmpty() || !rooms.isEmpty())
             l.addView(roomSelector());
         if (!hasIr()) {
@@ -2315,6 +2352,130 @@ public class MainActivity extends Activity {
         help.setOnClickListener(v -> showHelp());
         l.addView(help, lp(-1, dp(50), 12));
         setContentView(scroll(l));
+        refreshPowerStates(false);
+        ui.removeCallbacks(powerPeriodic);
+        ui.postDelayed(powerPeriodic, 30000);
+    }
+    // ---------- Home power-state fetch (v7.3) ----------
+    void registerPowerBinding(String key, JSONObject obj, boolean light,
+            PowerButton btn, TextView meta, String baseMeta, IconView icon, int tint) {
+        PowerBinding b = new PowerBinding();
+        b.key = key; b.obj = obj; b.light = light; b.btn = btn;
+        b.meta = meta; b.baseMeta = baseMeta; b.icon = icon; b.tint = tint;
+        powerBindings.add(b);
+        applyPowerBinding(b);
+    }
+    void applyPowerBinding(PowerBinding b) {
+        Integer st = powerStateCache.get(b.key);
+        b.btn.setPowerState(st == null ? -1 : st);
+        String label = st == null ? "  •  ○ Checking\u2026"
+                : st == 1 ? "  •  ● On" : "  •  ○ Off";
+        if (b.light) {
+            b.meta.setText(lightSubtitle(b.obj));
+            if (b.icon != null) b.icon.setFgColor(
+                    st != null && st == 1 ? b.tint : SUB);
+        } else if (b.baseMeta != null) {
+            boolean ir = !"Smart TV".equals(b.obj.optString("type"));
+            b.meta.setText(b.baseMeta + (ir ? "  •  ○ IR" : label));
+        }
+        b.btn.setContentDescription("Power — " + b.obj.optString("name")
+                + (st == null ? ", state unknown" : st == 1 ? ", on" : ", off"));
+    }
+    void setPowerState(String key, Integer st) {
+        if (st == null) return; // unreachable: keep last known / grey
+        powerStateCache.put(key, st);
+        for (PowerBinding b : new ArrayList<>(powerBindings))
+            if (b.key.equals(key)) applyPowerBinding(b);
+    }
+    /** Probe every home card async in parallel; UI never blocks.
+     *  IR devices stay grey (no readback exists). */
+    void refreshPowerStates(boolean manual) {
+        final int gen = ++powerProbeGen;
+        for (PowerBinding b : new ArrayList<>(powerBindings)) {
+            final PowerBinding fb = b;
+            if (!b.light && !"Smart TV".equals(b.obj.optString("type"))) {
+                applyPowerBinding(b); continue;
+            }
+            powerProbePool.execute(() -> {
+                Integer st = null;
+                try {
+                    st = fb.light ? probeLightPower(fb.obj)
+                            : probeTvPower(fb.obj.optJSONObject("smart"));
+                } catch (Exception ignored) {}
+                final Integer fst = st;
+                onUi(() -> { if (gen == powerProbeGen) setPowerState(fb.key, fst); });
+            });
+        }
+    }
+    Integer probeLightPower(JSONObject r) {
+        SmartLightProtocol.State s = null;
+        try { s = smartFetchStateBlocking(r); } catch (Exception ignored) {}
+        if (s == null || !s.known) return null;
+        try {
+            r.put("on", s.on);
+            if (s.brightness > 0) r.put("brightness", s.brightness);
+        } catch (Exception ignored) {}
+        persistLights();
+        return s.on ? 1 : 0;
+    }
+    Integer probeTvPower(JSONObject smart) {
+        if (smart == null) return null;
+        String platform = smart.optString("platform"), ip = smart.optString("ip");
+        if (ip.isEmpty()) return null;
+        try {
+            switch (platform) {
+                case "roku": {
+                    HttpRes res = http("GET", "http://" + ip + ":8060/query/device-info", null, null);
+                    if (res.code != 200) return null;
+                    String pm = xmlTag(res.body, "power-mode");
+                    if (pm.isEmpty()) return 1;
+                    boolean on = pm.equalsIgnoreCase("PowerOn");
+                    try { smart.put("on", on); } catch (Exception ignored) {}
+                    persistSaved();
+                    return on ? 1 : 0;
+                }
+                case "samsung": {
+                    HttpRes res = http("GET", "http://" + ip + ":8001/api/v2/", null, null);
+                    if (res.code != 200) return null;
+                    String ps = "";
+                    try { ps = new JSONObject(res.body).optJSONObject("device")
+                            .optString("PowerState"); } catch (Exception ignored) {}
+                    boolean on = !ps.equalsIgnoreCase("standby");
+                    try { smart.put("on", on); } catch (Exception ignored) {}
+                    persistSaved();
+                    return on ? 1 : 0;
+                }
+                case "lg": {
+                    String key = loadSecret("tv_" + smart.optString("id"));
+                    if (key.isEmpty()) return null; // never trigger pairing
+                    if (!portOpen(ip, 3001, 900) && !portOpen(ip, 3000, 900))
+                        return null;
+                    String resp = lgRequestBody(ip, key,
+                            "ssap://com.webos.service.tvpower/power/getPowerState", null);
+                    String low = resp.toLowerCase(java.util.Locale.US);
+                    if (low.contains("\"state\":\"active\"")
+                            || low.contains("screen on")) {
+                        try { smart.put("on", true); } catch (Exception ignored) {}
+                        persistSaved(); return 1;
+                    }
+                    if (low.contains("suspend") || low.contains("standby")
+                            || low.contains("screen off")) {
+                        try { smart.put("on", false); } catch (Exception ignored) {}
+                        persistSaved(); return 0;
+                    }
+                    return null;
+                }
+                default: { // Fire / Android: only over a live ADB session
+                    if (adbSock == null || !ip.equals(adbSockIp)
+                            || adbSock.isClosed()) return null;
+                    String out = adbShell(ip, "dumpsys power | grep -i mWakefulness");
+                    String low = out.toLowerCase(java.util.Locale.US);
+                    if (low.contains("awake")) return 1;
+                    if (low.contains("asleep") || low.contains("dozing")) return 0;
+                    return null;
+                }
+            }
+        } catch (Exception e) { return null; }
     }
     // ---------- Settings ----------
     LinearLayout settingCard(LinearLayout parent, String title) {
@@ -2721,7 +2882,7 @@ public class MainActivity extends Activity {
                     .getPackageInfo(getPackageName(), 0).versionName;
             if (v != null && !v.isEmpty()) return v;
         } catch (Exception ignored) {}
-        return "7.2";
+        return "7.3";
     }
     String lastCheckedText() {
         long at = prefs.getLong("update_last_checked", 0);
@@ -4378,7 +4539,9 @@ public class MainActivity extends Activity {
         StringBuilder sb = new StringBuilder(r.optString("brand"));
         if (!r.optString("sku").isEmpty()) sb.append("  •  ").append(r.optString("sku"));
         sb.append(r.optString("ip").isEmpty() ? "  •  Cloud" : "  •  Wi-Fi");
-        sb.append(r.optBoolean("on") ? "  •  On" : "  •  Off");
+        Integer st = powerStateCache.get(lightKey(r));
+        sb.append(st == null ? "  •  ○ Checking\u2026"
+                : st == 1 ? "  •  ● On" : "  •  ○ Off");
         return sb.toString();
     }
 
@@ -4395,6 +4558,7 @@ public class MainActivity extends Activity {
             if (err == null) {
                 try { r.put("on", target); } catch (Exception ignored) {}
                 persistLights();
+                setPowerState(lightKey(r), target ? 1 : 0);
                 toast(r.optString("name") + (target ? " on" : " off"));
             } else toast("Couldn't reach " + r.optString("name") + ": " + err);
             if (refresh != null) refresh.run();
@@ -7481,6 +7645,10 @@ tintSeek(temp, BLUE, BLUE);
                 smartTvPowerBlocking(smart, assumedOn);
                 smart.put("on", !assumedOn);
                 persistSaved();
+                onUi(() -> {
+                    setPowerState(devKey(r), assumedOn ? 0 : 1);
+                    ui.postDelayed(() -> refreshPowerStates(false), 3000);
+                });
             } catch (Exception e) { err = e.getMessage(); }
             final String fe = err;
             onUi(() -> {
@@ -8520,6 +8688,8 @@ tintSeek(temp, BLUE, BLUE);
 
     /** Solid red circle with a drawn white power glyph (font glyphs for ⏻ are unreliable). */
     class PowerButton extends View {
+        int powerState = -1; // -1 unknown grey, 0 off red, 1 on green
+        void setPowerState(int st) { powerState = st; invalidate(); }
         final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
         final Paint glyph = new Paint(Paint.ANTI_ALIAS_FLAG);
         PowerButton(Context c) {
@@ -8532,11 +8702,13 @@ tintSeek(temp, BLUE, BLUE);
             float w = getWidth(), h = getHeight(), cx = w / 2f, cy = h / 2f;
             float r = Math.min(w, h) / 2f - dp(3);
             boolean pressed = isPressed();
+            int disc = powerState == 1 ? GREEN
+                    : powerState == 0 ? RED : 0xFF8A8F98;
             // soft shadow
-            fill.setColor(0x33E53935);
+            fill.setColor((disc & 0x00FFFFFF) | 0x33000000);
             cv.drawCircle(cx, cy + dp(2), r, fill);
-            // red disc (darker + slightly smaller while pressed)
-            fill.setColor(pressed ? 0xFFC62828 : RED);
+            // state disc (darker + slightly smaller while pressed)
+            fill.setColor(pressed ? (disc & 0x00FFFFFF) | 0xCC000000 : disc);
             cv.drawCircle(cx, cy, pressed ? r - dp(2) : r, fill);
             // power glyph: arc open at top + vertical stem
             float gr = r * 0.46f;

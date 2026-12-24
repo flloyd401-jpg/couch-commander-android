@@ -364,3 +364,17 @@ launch check still stays quiet when up to date or offline. Formatting +
 latest/previous selection live in UpdateProtocol.java
 (`formatReleaseNotes`, `selectReleaseIndexes`), tests
 tools/TestUpdate.java.
+
+## Home power-state display (v7.3)
+Home cards now show real fetched power state, like the Vita port:
+power button green = on, red = off, grey = checking/unknown, with
+"● On / ○ Off / ○ Checking…" in the card subtitle. Probes run async
+in parallel on launch, every home return/resume, every 30s while on
+home, and via the "Refresh power states" button: Roku
+/query/device-info power-mode, Samsung /api/v2/ PowerState, LG
+getPowerState over the paired session (never triggers pairing),
+Fire/Android dumpsys mWakefulness over a live ADB session only
+(never triggers an Allow prompt), and Govee/WiZ/LIFX/Yeelight/Hue/
+Nanoleaf status via smartFetchState. Unreachable keeps the last
+known state; IR devices stay grey (no readback exists). Toggles
+update optimistically, then re-probe.
