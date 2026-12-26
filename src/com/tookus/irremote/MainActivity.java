@@ -7577,7 +7577,7 @@ public class MainActivity extends Activity {
         // Updates from GitHub releases (UpdateProtocol.REPO_SLUG).
         LinearLayout updates = settingCard(l, "UPDATES");
         updates.addView(text("Current version: " + currentVersionName(), 17, INK, false));
-        updates.addView(text("What's new in 7.62:\n\u2022 Smoother and lighter: power checks pause while the app is in the background, and search typing no longer rebuilds results on every keystroke.\n\u2022 Roku pads now use the official Roku remote layout in your chosen accent color, with Roku search, keyboard, and channel shortcuts.", 14, SUB, false), lp(-1, -2, 10));
+        updates.addView(text("What's new in 7.63:\n\u2022 Roku pads now match the official Roku remote: joined cross D-pad with outlined OK, icon rows, and pill buttons \u2014 in your chosen accent color.\n\u2022 Cleaner transport and volume icons, and the top row no longer wraps at large font sizes.", 14, SUB, false), lp(-1, -2, 10));
         updates.addView(text("New versions are published as GitHub releases ("
                 + UpdateProtocol.REPO_SLUG + "). Downloading an update "
                 + "installs it over this copy — your devices and settings stay.",
@@ -12586,6 +12586,48 @@ tintSeek(temp, BLUE, BLUE);
                     line(cv,cx,cy,cx,cy-s*0.55f); line(cv,cx,cy,cx+s*0.42f,cy+s*0.2f); break;
                 case "vacuum": stroke(sw); cv.drawCircle(cx,cy,s*0.88f,p);
                     cv.drawCircle(cx,cy,s*0.42f,p); fill(); cv.drawCircle(cx,cy,s*0.14f,p); break;
+
+                case "search": stroke(sw*1.05f); cv.drawCircle(cx-s*0.18f,cy-s*0.18f,s*0.62f,p);
+                    line(cv,cx+s*0.28f,cy+s*0.28f,cx+s*0.88f,cy+s*0.88f); break;
+                case "keyboard": { fill();
+                    for (int rI=0;rI<2;rI++) for (int cI=0;cI<5;cI++)
+                        cv.drawRoundRect(new RectF(cx-s*0.95f+cI*s*0.42f, cy-s*0.62f+rI*s*0.52f,
+                            cx-s*0.68f+cI*s*0.42f, cy-s*0.28f+rI*s*0.52f), s*0.06f, s*0.06f, p);
+                    cv.drawRoundRect(new RectF(cx-s*0.95f, cy+s*0.42f, cx+s*0.95f, cy+s*0.72f), s*0.08f, s*0.08f, p);
+                    break; }
+                case "apps": { fill();
+                    for (int rI=0;rI<2;rI++) for (int cI=0;cI<2;cI++)
+                        cv.drawRoundRect(new RectF(cx-s*0.82f+cI*s*0.92f, cy-s*0.82f+rI*s*0.92f,
+                            cx-s*0.10f+cI*s*0.92f, cy-s*0.10f+rI*s*0.92f), s*0.16f, s*0.16f, p);
+                    break; }
+                case "backarrow": stroke(sw*1.25f);
+                    line(cv,cx+s*0.9f,cy,cx-s*0.82f,cy);
+                    line(cv,cx-s*0.82f,cy,cx-s*0.22f,cy-s*0.58f);
+                    line(cv,cx-s*0.82f,cy,cx-s*0.22f,cy+s*0.58f); break;
+                case "replay": stroke(sw*1.15f);
+                    cv.drawArc(new RectF(cx-s*0.72f,cy-s*0.72f,cx+s*0.72f,cy+s*0.72f),-38,292,false,p);
+                    fill(); Path rp=new Path();
+                    rp.moveTo(cx-s*0.98f,cy-s*0.30f); rp.lineTo(cx-s*0.28f,cy-s*0.52f);
+                    rp.lineTo(cx-s*0.52f,cy+s*0.16f); rp.close(); cv.drawPath(rp,p); break;
+                case "asterisk": stroke(sw*1.2f);
+                    for (int i=0;i<3;i++){ double a=Math.PI/2+i*Math.PI/3;
+                        line(cv,cx-(float)Math.cos(a)*s*0.78f,cy-(float)Math.sin(a)*s*0.78f,
+                                cx+(float)Math.cos(a)*s*0.78f,cy+(float)Math.sin(a)*s*0.78f); } break;
+                case "rew": tri(cv,cx-s*0.42f,cy,s*0.72f,2); tri(cv,cx+s*0.42f,cy,s*0.72f,2); break;
+                case "ff": tri(cv,cx-s*0.42f,cy,s*0.72f,3); tri(cv,cx+s*0.42f,cy,s*0.72f,3); break;
+                case "playpause": tri(cv,cx-s*0.48f,cy,s*0.78f,3); fill();
+                    cv.drawRect(cx+s*0.18f,cy-s*0.62f,cx+s*0.44f,cy+s*0.62f,p);
+                    cv.drawRect(cx+s*0.62f,cy-s*0.62f,cx+s*0.88f,cy+s*0.62f,p); break;
+                case "voldown": case "volup": {
+                    fill(); Path sp2=new Path();
+                    sp2.moveTo(cx-s*0.92f,cy-s*0.32f); sp2.lineTo(cx-s*0.42f,cy-s*0.32f);
+                    sp2.lineTo(cx+s*0.12f,cy-s*0.82f); sp2.lineTo(cx+s*0.12f,cy+s*0.82f);
+                    sp2.lineTo(cx-s*0.42f,cy+s*0.32f); sp2.lineTo(cx-s*0.92f,cy+s*0.32f); sp2.close();
+                    cv.drawPath(sp2,p); stroke(sw*0.95f);
+                    cv.drawArc(new RectF(cx-s*0.05f,cy-s*0.48f,cx+s*0.72f,cy+s*0.48f),-52,104,false,p);
+                    if (kind.equals("volup"))
+                        cv.drawArc(new RectF(cx+s*0.12f,cy-s*0.82f,cx+s*1.05f,cy+s*0.82f),-52,104,false,p);
+                    break; }
                 default: fill(); // spark
                     Path st=new Path();
                     st.moveTo(cx,cy-s); st.lineTo(cx+s*0.24f,cy-s*0.24f); st.lineTo(cx+s,cy);
@@ -13434,71 +13476,208 @@ tintSeek(temp, BLUE, BLUE);
             });
         });
     }
+
+    /** One pill button in a Roku row: vector icon (or text) on CARD. */
+    View rokuPill(int idx, String icon, String label, String action, String desc) {
+        if (icon != null) {
+            IconView iv = new IconView(this, icon, INK, CARD, 14, null);
+            iv.iconScale = 0.34f; iv.setContentDescription(desc);
+            iv.setOnClickListener(v -> sendTvKey(idx, action));
+            return iv;
+        }
+        Button b = btn(label, CARD, INK, 14); b.setTextSize(15);
+        b.setSingleLine(true); b.setMaxLines(1);
+        letterSpacing(b, 0.14f); b.setContentDescription(desc);
+        b.setOnClickListener(v -> sendTvKey(idx, action));
+        return b;
+    }
+    /** Row of equal pill buttons, official-Roku proportions. */
+    void rokuPillRow(LinearLayout l, View[] cells, int topMargin) {
+        LinearLayout row = row();
+        for (int i = 0; i < cells.length; i++) {
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(56), 1);
+            if (i > 0) p.leftMargin = dp(14);
+            cells[i].setLayoutParams(p); row.addView(cells[i]);
+        }
+        l.addView(row, lp(-1, -2, topMargin));
+    }
+    /** Joined cross D-pad like the official Roku remote: one accent
+     *  shape with concave corners, chevrons at the arm tips, and a
+     *  circular outlined OK in the middle. Touch zones: OK circle,
+     *  else nearest arm by angle. Colors follow the user's accent. */
+    class RokuCrossView extends View {
+        final int idx; final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        String pressed = null;
+        RokuCrossView(Context c, int idx) { super(c); this.idx = idx;
+            setClickable(true); setFocusable(true);
+            setContentDescription("Direction pad with OK"); }
+        float arm() { return Math.min(getWidth(), getHeight()) / 3f; }
+        String zone(float x, float y) {
+            float cx = getWidth() / 2f, cy = getHeight() / 2f, a = arm();
+            float dx = x - cx, dy = y - cy;
+            if (dx * dx + dy * dy <= (a * 0.52f) * (a * 0.52f)) return "ok";
+            if (Math.abs(dx) > a * 0.5f && Math.abs(dy) > a * 0.5f) return null; // concave corner
+            return Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? "left" : "right")
+                    : (dy < 0 ? "up" : "down");
+        }
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    pressed = zone(e.getX(), e.getY()); invalidate();
+                    return pressed != null;
+                case MotionEvent.ACTION_MOVE:
+                    if (pressed == null) return false;
+                    String z = zone(e.getX(), e.getY());
+                    if (z != null && !z.equals(pressed)) { pressed = z; invalidate(); }
+                    return true;
+                case MotionEvent.ACTION_UP:
+                    if (pressed != null) {
+                        sendTvKey(idx, pressed);
+                        performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+                        performClick();
+                    }
+                    pressed = null; invalidate(); return true;
+                case MotionEvent.ACTION_CANCEL:
+                    pressed = null; invalidate(); return true;
+                default: return super.onTouchEvent(e);
+            }
+        }
+        @Override protected void onDraw(Canvas cv) {
+            float w = getWidth(), h = getHeight(), a = arm();
+            float cx = w / 2f, cy = h / 2f, x0 = cx - a * 1.5f, y0 = cy - a * 1.5f;
+            float r = a * 0.22f, c = a * 0.16f; // outer radius, concave radius
+            Path cross = new Path();
+            // clockwise from top arm top-left, concave arcs at inner corners
+            cross.moveTo(x0 + a + r, y0);
+            cross.lineTo(x0 + 2 * a - r, y0); cross.quadTo(x0 + 2 * a, y0, x0 + 2 * a, y0 + r);
+            cross.lineTo(x0 + 2 * a, y0 + a - c);
+            cross.quadTo(x0 + 2 * a, y0 + a, x0 + 2 * a + c, y0 + a);
+            cross.lineTo(x0 + 3 * a - r, y0 + a); cross.quadTo(x0 + 3 * a, y0 + a, x0 + 3 * a, y0 + a + r);
+            cross.lineTo(x0 + 3 * a, y0 + 2 * a - r); cross.quadTo(x0 + 3 * a, y0 + 2 * a, x0 + 3 * a - r, y0 + 2 * a);
+            cross.lineTo(x0 + 2 * a + c, y0 + 2 * a);
+            cross.quadTo(x0 + 2 * a, y0 + 2 * a, x0 + 2 * a, y0 + 2 * a + c);
+            cross.lineTo(x0 + 2 * a, y0 + 3 * a - r); cross.quadTo(x0 + 2 * a, y0 + 3 * a, x0 + 2 * a - r, y0 + 3 * a);
+            cross.lineTo(x0 + a + r, y0 + 3 * a); cross.quadTo(x0 + a, y0 + 3 * a, x0 + a, y0 + 3 * a - r);
+            cross.lineTo(x0 + a, y0 + 2 * a + c);
+            cross.quadTo(x0 + a, y0 + 2 * a, x0 + a - c, y0 + 2 * a);
+            cross.lineTo(x0 + r, y0 + 2 * a); cross.quadTo(x0, y0 + 2 * a, x0, y0 + 2 * a - r);
+            cross.lineTo(x0, y0 + a + r); cross.quadTo(x0, y0 + a, x0 + r, y0 + a);
+            cross.lineTo(x0 + a - c, y0 + a);
+            cross.quadTo(x0 + a, y0 + a, x0 + a, y0 + a - c);
+            cross.lineTo(x0 + a, y0 + r); cross.quadTo(x0 + a, y0, x0 + a + r, y0);
+            cross.close();
+            int accent = accentInk();
+            p.setStyle(Paint.Style.FILL); p.setShader(new LinearGradient(0, y0, 0, y0 + 3 * a,
+                    blend(accent, Color.WHITE, darkMode ? 0.88f : 0.92f),
+                    blend(accent, Color.BLACK, darkMode ? 0.82f : 0.88f), Shader.TileMode.CLAMP));
+            cv.drawPath(cross, p); p.setShader(null);
+            // pressed arm highlight, clipped to the cross
+            if (pressed != null) {
+                cv.save(); cv.clipPath(cross);
+                p.setColor(0x33000000);
+                if (pressed.equals("ok")) cv.drawCircle(cx, cy, a * 0.52f, p);
+                else if (pressed.equals("up")) cv.drawRect(cx - a / 2, y0, cx + a / 2, cy - a / 2, p);
+                else if (pressed.equals("down")) cv.drawRect(cx - a / 2, cy + a / 2, cx + a / 2, y0 + 3 * a, p);
+                else if (pressed.equals("left")) cv.drawRect(x0, cy - a / 2, cx - a / 2, cy + a / 2, p);
+                else cv.drawRect(cx + a / 2, cy - a / 2, x0 + 3 * a, cy + a / 2, p);
+                cv.restore();
+            }
+            int fg = onAccent();
+            // chevrons near arm tips
+            p.setStyle(Paint.Style.STROKE); p.setStrokeCap(Paint.Cap.ROUND);
+            p.setStrokeJoin(Paint.Join.ROUND); p.setStrokeWidth(a * 0.055f); p.setColor(fg);
+            float t = a * 0.30f, g = a * 0.16f; // tip inset, chevron half-width
+            Path ch = new Path();
+            ch.moveTo(cx - g, y0 + t + g * 0.8f); ch.lineTo(cx, y0 + t); ch.lineTo(cx + g, y0 + t + g * 0.8f);
+            ch.moveTo(cx - g, y0 + 3 * a - t - g * 0.8f); ch.lineTo(cx, y0 + 3 * a - t); ch.lineTo(cx + g, y0 + 3 * a - t - g * 0.8f);
+            ch.moveTo(x0 + t + g * 0.8f, cy - g); ch.lineTo(x0 + t, cy); ch.lineTo(x0 + t + g * 0.8f, cy + g);
+            ch.moveTo(x0 + 3 * a - t - g * 0.8f, cy - g); ch.lineTo(x0 + 3 * a - t, cy); ch.lineTo(x0 + 3 * a - t - g * 0.8f, cy + g);
+            cv.drawPath(ch, p);
+            // OK: outlined circle + label
+            p.setStrokeWidth(Math.max(1.5f, a * 0.018f));
+            p.setColor((fg & 0x00FFFFFF) | 0xB3000000);
+            cv.drawCircle(cx, cy, a * 0.52f, p);
+            p.setStyle(Paint.Style.FILL); p.setColor(fg);
+            p.setTypeface(Typeface.DEFAULT_BOLD); p.setTextAlign(Paint.Align.CENTER);
+            p.setTextSize(a * 0.34f);
+            Paint.FontMetrics fm = p.getFontMetrics();
+            cv.drawText("OK", cx, cy - (fm.ascent + fm.descent) / 2f, p);
+            p.setTextAlign(Paint.Align.LEFT);
+        }
+    }
     void addRokuControls(LinearLayout l, int idx, TextView connStatus) {
         int accent = accentInk();
-        // icon row: search / keyboard / apps / settings + power
-        LinearLayout icons = row();
-        String[] labels = {"Search", "Keyboard", "Apps", "Settings"};
-        for (int i = 0; i < labels.length; i++) {
+        // icon row like the official Roku remote: search / keyboard /
+        // apps / settings + power -- icons only, so nothing wraps at
+        // large font scales; descriptions carry the labels.
+        LinearLayout icons = row(); icons.setGravity(Gravity.CENTER_VERTICAL);
+        String[] kinds = {"search", "keyboard", "apps", "gear"};
+        String[] descs = {"Search Roku", "Roku keyboard", "My Roku channels", "Settings"};
+        for (int i = 0; i < kinds.length; i++) {
             final int which = i;
-            Button b = btn(labels[i], Color.TRANSPARENT, INK, 18);
-            b.setTextSize(14);
-            b.setOnClickListener(v -> {
+            IconView iv = new IconView(this, kinds[i], INK, Color.TRANSPARENT, 99, null);
+            iv.iconScale = 0.30f; iv.setContentDescription(descs[i]);
+            iv.setOnClickListener(v -> {
                 if (which == 0) rokuTextDialog(idx, true);
                 else if (which == 1) rokuTextDialog(idx, false);
                 else if (which == 2) showRokuApps(idx);
                 else showSettings();
             });
-            b.setLayoutParams(new LinearLayout.LayoutParams(0, dp(52), 1));
-            icons.addView(b);
+            iv.setLayoutParams(new LinearLayout.LayoutParams(0, dp(56), 1));
+            icons.addView(iv);
         }
-        IconView power = new IconView(this, "power", Color.WHITE, RED, 99, null);
-        power.setContentDescription("Power");
-        power.setLayoutParams(new LinearLayout.LayoutParams(dp(56), dp(52)));
+        IconView power = new IconView(this, "power", RED, Color.TRANSPARENT, 99, null);
+        power.iconScale = 0.30f; power.setContentDescription("Power");
+        power.setLayoutParams(new LinearLayout.LayoutParams(0, dp(56), 1));
         power.setOnClickListener(v -> smartTvPower(idx, connStatus));
         icons.addView(power);
-        l.addView(icons, lp(-1, -2, 14));
-        rokuRow(l, idx, new String[][]{{"back", "\u2190"}, {"guide", "GUIDE"}, {"home", "Home"}});
-        // cross D-pad in the user's accent (not fixed purple)
-        String[][] cross = {{null, "up", null}, {"left", "ok", "right"}, {null, "down", null}};
-        String[][] glyph = {{null, "\u2303", null}, {"\u2039", "OK", "\u203a"}, {null, "\u2304", null}};
-        for (int rI = 0; rI < 3; rI++) {
-            LinearLayout row = row(); row.setGravity(Gravity.CENTER);
-            for (int cI = 0; cI < 3; cI++) {
-                if (cross[rI][cI] == null) {
-                    View sp = new View(this);
-                    sp.setLayoutParams(new LinearLayout.LayoutParams(dp(92), dp(76)));
-                    row.addView(sp); continue;
-                }
-                final String action = cross[rI][cI];
-                Button b = btn(glyph[rI][cI], accent, onAccent(), action.equals("ok") ? 99 : 18);
-                b.setTextSize(action.equals("ok") ? 20 : 28);
-                b.setContentDescription(action.equals("ok") ? "OK" : action);
-                b.setOnClickListener(v -> sendTvKey(idx, action));
-                b.setLayoutParams(new LinearLayout.LayoutParams(dp(92), dp(76)));
-                row.addView(b);
-            }
-            l.addView(row, lp(-1, -2, rI == 0 ? 22 : 0));
-        }
-        rokuRow(l, idx, new String[][]{{"replay", "\u21ba"}, {"options", "*"}, {"input", "Input"}});
-        rokuRow(l, idx, new String[][]{{"rew", "\u23ea"}, {"play", "\u25b6\u275a\u275a"}, {"ff", "\u23e9"}});
-        rokuRow(l, idx, new String[][]{{"mute", "Mute"}, {"voldown", "Vol \u2212"}, {"volup", "Vol +"}});
-        rokuRow(l, idx, new String[][]{{"chdown", "CH \u2212"}, {"chup", "CH +"}});
-        // My Roku card
+        l.addView(icons, lp(-1, -2, 10));
+        rokuPillRow(l, new View[]{
+                rokuPill(idx, "backarrow", null, "back", "Back"),
+                rokuPill(idx, null, "GUIDE", "guide", "Guide"),
+                rokuPill(idx, "home", null, "home", "Home")}, 14);
+        // joined cross D-pad in the user's accent (not fixed purple)
+        RokuCrossView cross = new RokuCrossView(this, idx);
+        int crossDp = 252;
+        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(dp(crossDp), dp(crossDp));
+        cp.gravity = Gravity.CENTER_HORIZONTAL; cp.topMargin = dp(30);
+        cross.setLayoutParams(cp);
+        l.addView(cross);
+        rokuPillRow(l, new View[]{
+                rokuPill(idx, "replay", null, "replay", "Instant replay"),
+                rokuPill(idx, "asterisk", null, "options", "Options"),
+                rokuPill(idx, null, "Input", "input", "Input")}, 30);
+        rokuPillRow(l, new View[]{
+                rokuPill(idx, "rew", null, "rew", "Rewind"),
+                rokuPill(idx, "playpause", null, "play", "Play or pause"),
+                rokuPill(idx, "ff", null, "ff", "Fast forward")}, 12);
+        rokuPillRow(l, new View[]{
+                rokuPill(idx, "mute", null, "mute", "Mute"),
+                rokuPill(idx, "voldown", null, "voldown", "Volume down"),
+                rokuPill(idx, "volup", null, "volup", "Volume up")}, 12);
+        rokuPillRow(l, new View[]{
+                rokuPill(idx, null, "CH \u2212", "chdown", "Channel down"),
+                rokuPill(idx, null, "CH +", "chup", "Channel up")}, 12);
+        // My Roku sheet, like the official app's bottom card
         LinearLayout my = new LinearLayout(this); my.setOrientation(LinearLayout.VERTICAL);
-        my.setBackground(round(CARD, 24)); my.setPadding(dp(18), dp(16), dp(18), dp(16));
-        my.addView(text("My Roku", 20, INK, true));
-        my.addView(text("Shortcuts, channels & search — from your Roku itself. "
-                + "Voice search and private listening aren't exposed by Roku's "
-                + "local control, so those stay in the official Roku app.",
-                13, SUB, false), lp(-1, -2, 4));
+        my.setBackground(round(CARD, 26)); my.setPadding(dp(20), dp(10), dp(20), dp(18));
+        View handle = new View(this); handle.setBackground(round(SUB, 99));
+        LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(dp(52), dp(5));
+        hp.gravity = Gravity.CENTER_HORIZONTAL; handle.setLayoutParams(hp);
+        my.addView(handle);
+        my.addView(text("My Roku", 28, INK, true), lp(-1, -2, 12));
+        my.addView(text("Shortcuts, channels & search", 15, accent, true), lp(-1, -2, 2));
+        my.addView(text("From your Roku itself. Voice search and private "
+                + "listening aren't exposed by Roku's local control, so "
+                + "those stay in the official Roku app.",
+                13, SUB, false), lp(-1, -2, 6));
         Button apps = btn("Channels & shortcuts", accent, onAccent(), 18);
         apps.setOnClickListener(v -> showRokuApps(idx));
         my.addView(apps, lp(-1, dp(54), 14));
         Button search = btn("Search Roku", CHIP, INK, 18);
         search.setOnClickListener(v -> rokuTextDialog(idx, true));
         my.addView(search, lp(-1, dp(54), 10));
-        l.addView(my, lp(-1, -2, 20));
+        l.addView(my, lp(-1, -2, 22));
     }
 
     void showSmartTvPad(int idx) {
