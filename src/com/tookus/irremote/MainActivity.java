@@ -7577,7 +7577,7 @@ public class MainActivity extends Activity {
         // Updates from GitHub releases (UpdateProtocol.REPO_SLUG).
         LinearLayout updates = settingCard(l, "UPDATES");
         updates.addView(text("Current version: " + currentVersionName(), 17, INK, false));
-        updates.addView(text("What's new in 7.63:\n\u2022 Roku pads now match the official Roku remote: joined cross D-pad with outlined OK, icon rows, and pill buttons \u2014 in your chosen accent color.\n\u2022 Cleaner transport and volume icons, and the top row no longer wraps at large font sizes.", 14, SUB, false), lp(-1, -2, 10));
+        updates.addView(text("What's new in 7.64:\n\u2022 Roku Back button redrawn as a clean, balanced arrow, with tidier Home, replay, and options icons.\n\u2022 Roku pad is more compact, so Mute and Volume sit on screen without scrolling.", 14, SUB, false), lp(-1, -2, 10));
         updates.addView(text("New versions are published as GitHub releases ("
                 + UpdateProtocol.REPO_SLUG + "). Downloading an update "
                 + "installs it over this copy — your devices and settings stay.",
@@ -9393,7 +9393,7 @@ public class MainActivity extends Activity {
         // top row power / input / mute
         LinearLayout top = row();
         IconView power = iconPadBtn(r, "Power", "power", "Power", RED, Color.WHITE);
-        power.setLayoutParams(new LinearLayout.LayoutParams(0, dp(56), 1)); top.addView(power);
+        power.setLayoutParams(new LinearLayout.LayoutParams(0, dp(48), 1)); top.addView(power);
         if (hasFunction(r, "Input")) {
             Button input = padBtn(r, "Input", "Input", CARD, INK);
             LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(56), 1); p.leftMargin = dp(12);
@@ -12464,7 +12464,7 @@ tintSeek(temp, BLUE, BLUE);
                 case "check": stroke(sw*1.2f);
                     line(cv,cx-s*0.62f,cy+s*0.02f,cx-s*0.18f,cy+s*0.52f);
                     line(cv,cx-s*0.18f,cy+s*0.52f,cx+s*0.68f,cy-s*0.55f); break;
-                case "home": stroke(sw);
+                case "home": stroke(sw*0.88f);
                     line(cv,cx-s*0.9f,cy-s*0.05f,cx,cy-s*0.9f);
                     line(cv,cx,cy-s*0.9f,cx+s*0.9f,cy-s*0.05f);
                     line(cv,cx-s*0.62f,cy-s*0.32f,cx-s*0.62f,cy+s*0.85f);
@@ -12600,16 +12600,21 @@ tintSeek(temp, BLUE, BLUE);
                         cv.drawRoundRect(new RectF(cx-s*0.82f+cI*s*0.92f, cy-s*0.82f+rI*s*0.92f,
                             cx-s*0.10f+cI*s*0.92f, cy-s*0.10f+rI*s*0.92f), s*0.16f, s*0.16f, p);
                     break; }
-                case "backarrow": stroke(sw*1.25f);
-                    line(cv,cx+s*0.9f,cy,cx-s*0.82f,cy);
-                    line(cv,cx-s*0.82f,cy,cx-s*0.22f,cy-s*0.58f);
-                    line(cv,cx-s*0.82f,cy,cx-s*0.22f,cy+s*0.58f); break;
-                case "replay": stroke(sw*1.15f);
+                case "backarrow": { // clean balanced Roku back arrow:
+                    // thin shaft, symmetric head, one joined path so the
+                    // tip doesn't blob (Justin Dec 26: odd shaped)
+                    stroke(sw*0.82f);
+                    Path ba=new Path();
+                    ba.moveTo(cx+s*0.88f,cy); ba.lineTo(cx-s*0.88f,cy);
+                    ba.lineTo(cx-s*0.28f,cy-s*0.56f);
+                    ba.moveTo(cx-s*0.88f,cy); ba.lineTo(cx-s*0.28f,cy+s*0.56f);
+                    cv.drawPath(ba,p); break; }
+                case "replay": stroke(sw*0.92f);
                     cv.drawArc(new RectF(cx-s*0.72f,cy-s*0.72f,cx+s*0.72f,cy+s*0.72f),-38,292,false,p);
                     fill(); Path rp=new Path();
-                    rp.moveTo(cx-s*0.98f,cy-s*0.30f); rp.lineTo(cx-s*0.28f,cy-s*0.52f);
-                    rp.lineTo(cx-s*0.52f,cy+s*0.16f); rp.close(); cv.drawPath(rp,p); break;
-                case "asterisk": stroke(sw*1.2f);
+                    rp.moveTo(cx-s*0.92f,cy-s*0.34f); rp.lineTo(cx-s*0.34f,cy-s*0.50f);
+                    rp.lineTo(cx-s*0.50f,cy+s*0.10f); rp.close(); cv.drawPath(rp,p); break;
+                case "asterisk": stroke(sw*0.95f);
                     for (int i=0;i<3;i++){ double a=Math.PI/2+i*Math.PI/3;
                         line(cv,cx-(float)Math.cos(a)*s*0.78f,cy-(float)Math.sin(a)*s*0.78f,
                                 cx+(float)Math.cos(a)*s*0.78f,cy+(float)Math.sin(a)*s*0.78f); } break;
@@ -13495,8 +13500,8 @@ tintSeek(temp, BLUE, BLUE);
     void rokuPillRow(LinearLayout l, View[] cells, int topMargin) {
         LinearLayout row = row();
         for (int i = 0; i < cells.length; i++) {
-            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(56), 1);
-            if (i > 0) p.leftMargin = dp(14);
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(50), 1);
+            if (i > 0) p.leftMargin = dp(12);
             cells[i].setLayoutParams(p); row.addView(cells[i]);
         }
         l.addView(row, lp(-1, -2, topMargin));
@@ -13623,41 +13628,41 @@ tintSeek(temp, BLUE, BLUE);
                 else if (which == 2) showRokuApps(idx);
                 else showSettings();
             });
-            iv.setLayoutParams(new LinearLayout.LayoutParams(0, dp(56), 1));
+            iv.setLayoutParams(new LinearLayout.LayoutParams(0, dp(48), 1));
             icons.addView(iv);
         }
         IconView power = new IconView(this, "power", RED, Color.TRANSPARENT, 99, null);
         power.iconScale = 0.30f; power.setContentDescription("Power");
-        power.setLayoutParams(new LinearLayout.LayoutParams(0, dp(56), 1));
+        power.setLayoutParams(new LinearLayout.LayoutParams(0, dp(48), 1));
         power.setOnClickListener(v -> smartTvPower(idx, connStatus));
         icons.addView(power);
-        l.addView(icons, lp(-1, -2, 10));
+        l.addView(icons, lp(-1, -2, 4));
         rokuPillRow(l, new View[]{
                 rokuPill(idx, "backarrow", null, "back", "Back"),
                 rokuPill(idx, null, "GUIDE", "guide", "Guide"),
-                rokuPill(idx, "home", null, "home", "Home")}, 14);
+                rokuPill(idx, "home", null, "home", "Home")}, 8);
         // joined cross D-pad in the user's accent (not fixed purple)
         RokuCrossView cross = new RokuCrossView(this, idx);
-        int crossDp = 252;
+        int crossDp = 214;
         LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(dp(crossDp), dp(crossDp));
-        cp.gravity = Gravity.CENTER_HORIZONTAL; cp.topMargin = dp(30);
+        cp.gravity = Gravity.CENTER_HORIZONTAL; cp.topMargin = dp(16);
         cross.setLayoutParams(cp);
         l.addView(cross);
         rokuPillRow(l, new View[]{
                 rokuPill(idx, "replay", null, "replay", "Instant replay"),
                 rokuPill(idx, "asterisk", null, "options", "Options"),
-                rokuPill(idx, null, "Input", "input", "Input")}, 30);
+                rokuPill(idx, null, "Input", "input", "Input")}, 16);
         rokuPillRow(l, new View[]{
                 rokuPill(idx, "rew", null, "rew", "Rewind"),
                 rokuPill(idx, "playpause", null, "play", "Play or pause"),
-                rokuPill(idx, "ff", null, "ff", "Fast forward")}, 12);
+                rokuPill(idx, "ff", null, "ff", "Fast forward")}, 10);
         rokuPillRow(l, new View[]{
                 rokuPill(idx, "mute", null, "mute", "Mute"),
                 rokuPill(idx, "voldown", null, "voldown", "Volume down"),
-                rokuPill(idx, "volup", null, "volup", "Volume up")}, 12);
+                rokuPill(idx, "volup", null, "volup", "Volume up")}, 10);
         rokuPillRow(l, new View[]{
                 rokuPill(idx, null, "CH \u2212", "chdown", "Channel down"),
-                rokuPill(idx, null, "CH +", "chup", "Channel up")}, 12);
+                rokuPill(idx, null, "CH +", "chup", "Channel up")}, 10);
         // My Roku sheet, like the official app's bottom card
         LinearLayout my = new LinearLayout(this); my.setOrientation(LinearLayout.VERTICAL);
         my.setBackground(round(CARD, 26)); my.setPadding(dp(20), dp(10), dp(20), dp(18));
@@ -13717,7 +13722,7 @@ tintSeek(temp, BLUE, BLUE);
         IconView power = new IconView(this, "power", Color.WHITE, RED, 99, "Power");
         power.setContentDescription("Power");
         power.setOnClickListener(v -> smartTvPower(idx, connStatus));
-        power.setLayoutParams(new LinearLayout.LayoutParams(0, dp(56), 1)); top.addView(power);
+        power.setLayoutParams(new LinearLayout.LayoutParams(0, dp(48), 1)); top.addView(power);
         Button input = netBtn(idx, "input", "Input", CARD, INK);
         LinearLayout.LayoutParams ip2 = new LinearLayout.LayoutParams(0, dp(56), 1);
         ip2.leftMargin = dp(12); input.setLayoutParams(ip2); top.addView(input);
