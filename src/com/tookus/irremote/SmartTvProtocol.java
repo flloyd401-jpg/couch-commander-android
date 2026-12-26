@@ -43,6 +43,8 @@ public final class SmartTvProtocol {
             case "home": return "Home";
             case "menu": case "info": return "Info";
             case "guide": return "Guide";
+            case "replay": return "InstantReplay";
+            case "options": return "Info";
             case "volup": return "VolumeUp";
             case "voldown": return "VolumeDown";
             case "mute": return "VolumeMute";
@@ -228,6 +230,8 @@ public final class SmartTvProtocol {
             case "home": return "Home";
             case "info": return "Info";
             case "guide": return "Guide";
+            case "replay": return "InstantReplay";
+            case "options": return "Info";
             case "play": case "playpause": return "Play";
             case "pause": return "Pause";
             case "stop": return "Stop";

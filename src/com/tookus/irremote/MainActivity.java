@@ -341,6 +341,9 @@ public class MainActivity extends Activity {
     // chevron collapses. Session-only, keyed by member key.
     final Set<String> collapsedRoomCards = new HashSet<>();
     final Handler ui = new Handler(Looper.getMainLooper());
+    BroadcastReceiver usbReceiver;
+    Runnable pendingSearch;
+    Toast activeToast;
     final Object goveeLock = new Object(); // serialize UDP 4002 listener use
     final Map<String, Long> cloudLastCmd = new HashMap<>();
     int screenToken = 0; // invalidates light-screen polling on navigation
@@ -413,6 +416,7 @@ public class MainActivity extends Activity {
     long lastRouteToastAt = 0;
     final Runnable powerPeriodic = new Runnable() {
         @Override public void run() {
+            if (isFinishing() || isDestroyed()) return;
             if (backAction == null && !powerBindings.isEmpty())
                 refreshPowerStates(false);
             ui.postDelayed(this, 30000);
@@ -428,7 +432,7 @@ public class MainActivity extends Activity {
         super.onCreate(b);
         ir = (ConsumerIrManager) getSystemService(Context.CONSUMER_IR_SERVICE);
         usbManager = (UsbManager) getSystemService(Context.USB_SERVICE);
-        BroadcastReceiver usbReceiver = new BroadcastReceiver() {
+        usbReceiver = new BroadcastReceiver() {
             @Override public void onReceive(Context c, Intent intent) {
                 if (USB_PERM_ACTION.equals(intent.getAction())) {
                     boolean granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false);
@@ -530,8 +534,11 @@ public class MainActivity extends Activity {
                 d.show();
             }
         }
-        if (backAction == null && !powerBindings.isEmpty())
+        if (backAction == null && !powerBindings.isEmpty()) {
             refreshPowerStates(false);
+            ui.removeCallbacks(powerPeriodic);
+            ui.postDelayed(powerPeriodic, 30000);
+        }
         // Back from the unknown-sources settings screen with an update
         // APK already downloaded: offer the install right away (only
         // for a fresh pending install, never a stale surprise).
@@ -554,6 +561,36 @@ public class MainActivity extends Activity {
                 dialog.show();
             }
         }
+    }
+
+    @Override protected void onPause() {
+        // v7.62: stop the 30s power probe while backgrounded -- it
+        // kept waking the network (and holding this Activity) even
+        // after leaving the app. onResume restarts it on home.
+        ui.removeCallbacks(powerPeriodic);
+        super.onPause();
+    }
+
+    @Override protected void onDestroy() {
+        ui.removeCallbacks(powerPeriodic);
+        if (pendingSearch != null) ui.removeCallbacks(pendingSearch);
+        if (activeToast != null) activeToast.cancel();
+        if (usbReceiver != null) {
+            try { unregisterReceiver(usbReceiver); }
+            catch (Throwable ignored) {}
+            usbReceiver = null;
+        }
+        powerProbePool.shutdownNow();
+        lanKeyPool.shutdownNow();
+        super.onDestroy();
+    }
+
+    /** v7.62: coalesce search keystrokes -- rebuilding result
+     *  cards on every character janked typing on slower phones. */
+    void scheduleSearch(final Runnable r) {
+        if (pendingSearch != null) ui.removeCallbacks(pendingSearch);
+        pendingSearch = r;
+        ui.postDelayed(r, 120);
     }
 
     @Override protected void onNewIntent(Intent intent) {
@@ -1775,6 +1812,8 @@ public class MainActivity extends Activity {
     Button btn(String label, int bg, int fg, int radius) {
         Button b = new FitButton(this); b.setText(label); b.setTextColor(fg); b.setTextSize(16);
         b.setAllCaps(false); b.setBackground(round(bg, radius));
+        b.setContentDescription(label);
+        b.setMinHeight(dp(48));
         b.setPadding(dp(6), dp(8), dp(6), dp(8));
         pressFeedback(b, AnimProtocol.PRESS_SCALE);
         return b;
@@ -1785,7 +1824,9 @@ public class MainActivity extends Activity {
     }
     LinearLayout row() { LinearLayout l = new LinearLayout(this); l.setOrientation(LinearLayout.HORIZONTAL); return l; }
     void toast(String s) {
+        if (activeToast != null) activeToast.cancel();
         Toast t = Toast.makeText(this, s, Toast.LENGTH_SHORT);
+        activeToast = t;
         // Top placement: bottom toasts covered the + Add device button.
         t.setGravity(Gravity.TOP | Gravity.CENTER_HORIZONTAL, 0, dp(96));
         t.show();
@@ -3549,7 +3590,7 @@ public class MainActivity extends Activity {
             ghSearch.addTextChangedListener(new TextWatcher() {
                 public void beforeTextChanged(CharSequence c, int a, int b, int d) {}
                 public void onTextChanged(CharSequence c, int a, int b, int d) {}
-                public void afterTextChanged(Editable e) { renderGh.run(); }
+                public void afterTextChanged(Editable e) { scheduleSearch(renderGh); }
             });
             renderGh.run();
         }
@@ -7536,7 +7577,7 @@ public class MainActivity extends Activity {
         // Updates from GitHub releases (UpdateProtocol.REPO_SLUG).
         LinearLayout updates = settingCard(l, "UPDATES");
         updates.addView(text("Current version: " + currentVersionName(), 17, INK, false));
-        updates.addView(text("What's new in 7.61:\n\u2022 Theme-matched Google Home & Accounts: all buttons, active tabs, and icons now follow your selected Settings accent color with automatic text contrast.\n\u2022 Fixed singular/plural device status chips (e.g. \"1 light\", \"1 humidifier\").\n\u2022 Includes v7.60 Devices | Accounts redesign and v7.59 ADB trust gating.", 14, SUB, false), lp(-1, -2, 10));
+        updates.addView(text("What's new in 7.62:\n\u2022 Smoother and lighter: power checks pause while the app is in the background, and search typing no longer rebuilds results on every keystroke.\n\u2022 Roku pads now use the official Roku remote layout in your chosen accent color, with Roku search, keyboard, and channel shortcuts.", 14, SUB, false), lp(-1, -2, 10));
         updates.addView(text("New versions are published as GitHub releases ("
                 + UpdateProtocol.REPO_SLUG + "). Downloading an update "
                 + "installs it over this copy — your devices and settings stay.",
@@ -8824,7 +8865,7 @@ public class MainActivity extends Activity {
         }
         };
         typeSearch.addTextChangedListener(new TextWatcher() {
-            public void afterTextChanged(Editable e) { renderTypes.run(); }
+            public void afterTextChanged(Editable e) { scheduleSearch(renderTypes); }
             public void beforeTextChanged(CharSequence s2, int a, int b, int c) {}
             public void onTextChanged(CharSequence s2, int a, int b, int c) {}
         });
@@ -8898,7 +8939,7 @@ public class MainActivity extends Activity {
             }
         };
         search.addTextChangedListener(new TextWatcher() {
-            public void afterTextChanged(Editable e) { refresh.run(); }
+            public void afterTextChanged(Editable e) { scheduleSearch(refresh); }
             public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
             public void onTextChanged(CharSequence s, int a, int b, int c) {}
         });
@@ -8999,7 +9040,7 @@ public class MainActivity extends Activity {
                 list.addView(text("Showing first " + shown + " — filter by model to narrow down", 14, SUB, false), lp(-1, -2, 10));
         };
         filter.addTextChangedListener(new TextWatcher() {
-            public void afterTextChanged(Editable e) { refresh.run(); }
+            public void afterTextChanged(Editable e) { scheduleSearch(refresh); }
             public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
             public void onTextChanged(CharSequence s, int a, int b, int c) {}
         });
@@ -10489,7 +10530,7 @@ public class MainActivity extends Activity {
         bulbSearch.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence c, int a, int b, int d) {}
             public void onTextChanged(CharSequence c, int a, int b, int d) {}
-            public void afterTextChanged(Editable e) { renderBulbs.run(); }
+            public void afterTextChanged(Editable e) { scheduleSearch(renderBulbs); }
         });
         renderBulbs.run();
         setContentView(scroll(l));
@@ -13319,6 +13360,147 @@ tintSeek(temp, BLUE, BLUE);
         return BitmapFactory.decodeByteArray(data, 0, data.length, opts);
     }
 
+
+    // ---------- Roku pad (v7.62): official-Roku layout, user accent ----------
+    Button rokuBtn(int idx, String label, String action) {
+        Button b = btn(label, CARD, INK, 18); b.setTextSize(16);
+        b.setOnClickListener(v -> sendTvKey(idx, action));
+        return b;
+    }
+    void rokuRow(LinearLayout l, int idx, String[][] pairs) {
+        LinearLayout row = row();
+        for (int i = 0; i < pairs.length; i++) {
+            Button b = rokuBtn(idx, pairs[i][1], pairs[i][0]);
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(58), 1);
+            if (i > 0) p.leftMargin = dp(12);
+            b.setLayoutParams(p); row.addView(b);
+        }
+        l.addView(row, lp(-1, -2, 12));
+    }
+    void rokuTextDialog(int idx, boolean search) {
+        final EditText et = new EditText(this); styleInput(et);
+        et.setHint(search ? "Search Roku…" : "Type for the TV…");
+        et.setSingleLine(true);
+        AlertDialog d = themedDialog()
+            .setTitle(search ? "Search on Roku" : "Roku keyboard")
+            .setView(et)
+            .setPositiveButton(search ? "Search" : "Send", (dd, w) -> {
+                String t = et.getText().toString().trim();
+                if (t.isEmpty()) { toast("Type something first"); return; }
+                if (!search) { sendTvText(idx, t); return; }
+                JSONObject smart = saved.get(idx).optJSONObject("smart");
+                String ip = smart != null ? smart.optString("ip") : "";
+                bg(() -> {
+                    String err = null;
+                    try {
+                        HttpRes res = http("POST",
+                            StreamingProtocol.rokuSearchUrl(ip, t), "", null);
+                        if (res.code >= 400) err = "Roku rejected search (" + res.code + ")";
+                    } catch (Exception e) { err = e.getMessage(); }
+                    final String fe = err;
+                    onUi(() -> toast(fe == null ? "Searching Roku for \u201c" + t + "\u201d"
+                            : "TV said no: " + fe));
+                });
+            })
+            .setNegativeButton("Cancel", null).create();
+        d.setOnShowListener(dd -> styleOledDialog(d));
+        d.show();
+    }
+    /** My Roku: installed channels from ECP /query/apps, tap to launch. */
+    void showRokuApps(int idx) {
+        JSONObject smart = saved.get(idx).optJSONObject("smart");
+        String ip = smart != null ? smart.optString("ip") : "";
+        toast("Loading Roku channels…");
+        bg(() -> {
+            List<String[]> apps;
+            try {
+                HttpRes res = http("GET", "http://" + ip + ":8060/query/apps", null, null);
+                apps = StreamingProtocol.parseRokuApps(res.body);
+            } catch (Exception e) { apps = new ArrayList<>(); }
+            final List<String[]> found = apps;
+            onUi(() -> {
+                if (found.isEmpty()) { toast("No channels answered — Roku on and same Wi-Fi?"); return; }
+                String[] names = new String[found.size()];
+                for (int i = 0; i < found.size(); i++) names[i] = found.get(i)[1];
+                AlertDialog d = themedDialog().setTitle("My Roku — channels")
+                    .setItems(names, (dd, w) -> bg(() -> {
+                        try { http("POST", "http://" + ip + ":8060/launch/"
+                                + found.get(w)[0], "", null); }
+                        catch (Exception ignored) {}
+                        onUi(() -> toast("Launching " + found.get(w)[1]));
+                    })).create();
+                d.setOnShowListener(dd -> styleOledDialog(d));
+                d.show();
+            });
+        });
+    }
+    void addRokuControls(LinearLayout l, int idx, TextView connStatus) {
+        int accent = accentInk();
+        // icon row: search / keyboard / apps / settings + power
+        LinearLayout icons = row();
+        String[] labels = {"Search", "Keyboard", "Apps", "Settings"};
+        for (int i = 0; i < labels.length; i++) {
+            final int which = i;
+            Button b = btn(labels[i], Color.TRANSPARENT, INK, 18);
+            b.setTextSize(14);
+            b.setOnClickListener(v -> {
+                if (which == 0) rokuTextDialog(idx, true);
+                else if (which == 1) rokuTextDialog(idx, false);
+                else if (which == 2) showRokuApps(idx);
+                else showSettings();
+            });
+            b.setLayoutParams(new LinearLayout.LayoutParams(0, dp(52), 1));
+            icons.addView(b);
+        }
+        IconView power = new IconView(this, "power", Color.WHITE, RED, 99, null);
+        power.setContentDescription("Power");
+        power.setLayoutParams(new LinearLayout.LayoutParams(dp(56), dp(52)));
+        power.setOnClickListener(v -> smartTvPower(idx, connStatus));
+        icons.addView(power);
+        l.addView(icons, lp(-1, -2, 14));
+        rokuRow(l, idx, new String[][]{{"back", "\u2190"}, {"guide", "GUIDE"}, {"home", "Home"}});
+        // cross D-pad in the user's accent (not fixed purple)
+        String[][] cross = {{null, "up", null}, {"left", "ok", "right"}, {null, "down", null}};
+        String[][] glyph = {{null, "\u2303", null}, {"\u2039", "OK", "\u203a"}, {null, "\u2304", null}};
+        for (int rI = 0; rI < 3; rI++) {
+            LinearLayout row = row(); row.setGravity(Gravity.CENTER);
+            for (int cI = 0; cI < 3; cI++) {
+                if (cross[rI][cI] == null) {
+                    View sp = new View(this);
+                    sp.setLayoutParams(new LinearLayout.LayoutParams(dp(92), dp(76)));
+                    row.addView(sp); continue;
+                }
+                final String action = cross[rI][cI];
+                Button b = btn(glyph[rI][cI], accent, onAccent(), action.equals("ok") ? 99 : 18);
+                b.setTextSize(action.equals("ok") ? 20 : 28);
+                b.setContentDescription(action.equals("ok") ? "OK" : action);
+                b.setOnClickListener(v -> sendTvKey(idx, action));
+                b.setLayoutParams(new LinearLayout.LayoutParams(dp(92), dp(76)));
+                row.addView(b);
+            }
+            l.addView(row, lp(-1, -2, rI == 0 ? 22 : 0));
+        }
+        rokuRow(l, idx, new String[][]{{"replay", "\u21ba"}, {"options", "*"}, {"input", "Input"}});
+        rokuRow(l, idx, new String[][]{{"rew", "\u23ea"}, {"play", "\u25b6\u275a\u275a"}, {"ff", "\u23e9"}});
+        rokuRow(l, idx, new String[][]{{"mute", "Mute"}, {"voldown", "Vol \u2212"}, {"volup", "Vol +"}});
+        rokuRow(l, idx, new String[][]{{"chdown", "CH \u2212"}, {"chup", "CH +"}});
+        // My Roku card
+        LinearLayout my = new LinearLayout(this); my.setOrientation(LinearLayout.VERTICAL);
+        my.setBackground(round(CARD, 24)); my.setPadding(dp(18), dp(16), dp(18), dp(16));
+        my.addView(text("My Roku", 20, INK, true));
+        my.addView(text("Shortcuts, channels & search — from your Roku itself. "
+                + "Voice search and private listening aren't exposed by Roku's "
+                + "local control, so those stay in the official Roku app.",
+                13, SUB, false), lp(-1, -2, 4));
+        Button apps = btn("Channels & shortcuts", accent, onAccent(), 18);
+        apps.setOnClickListener(v -> showRokuApps(idx));
+        my.addView(apps, lp(-1, dp(54), 14));
+        Button search = btn("Search Roku", CHIP, INK, 18);
+        search.setOnClickListener(v -> rokuTextDialog(idx, true));
+        my.addView(search, lp(-1, dp(54), 10));
+        l.addView(my, lp(-1, -2, 20));
+    }
+
     void showSmartTvPad(int idx) {
         backAction = this::showHome;
         JSONObject r = saved.get(idx);
@@ -13348,6 +13530,9 @@ tintSeek(temp, BLUE, BLUE);
                 + (smart != null ? smart.optString("ip") : "") + "  •  checking…",
                 14, SUB, false);
         l.addView(connStatus, lp(-1, -2, 4));
+        if ("roku".equals(platform)) {
+            addRokuControls(l, idx, connStatus);
+        } else {
         // top row power / input / mute
         LinearLayout top = row();
         IconView power = new IconView(this, "power", Color.WHITE, RED, 99, "Power");
@@ -13391,6 +13576,7 @@ tintSeek(temp, BLUE, BLUE);
                 b.setLayoutParams(p); nrow.addView(b);
             }
             l.addView(nrow, lp(-1, -2, 12));
+        }
         }
         // keyboard text entry where the platform supports it
         if (SmartTvProtocol.supportsTextEntry(platform)) {
