@@ -114,4 +114,16 @@ final class Compat {
             return enable(base.createSocket());
         }
     }
+    /** Returns true only for loopback, link-local, site-local (RFC 1918/ULA), or .local hosts. */
+    public static boolean isLocalLanHost(String host) {
+        if (host == null || host.isEmpty()) return false;
+        String h = host.toLowerCase(java.util.Locale.US);
+        if (h.endsWith(".local") || h.equals("localhost")) return true;
+        try {
+            java.net.InetAddress addr = java.net.InetAddress.getByName(host);
+            return addr.isSiteLocalAddress() || addr.isLoopbackAddress() || addr.isLinkLocalAddress();
+        } catch (Exception e) {
+            return false;
+        }
+    }
 }

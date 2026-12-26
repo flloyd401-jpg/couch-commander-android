@@ -193,7 +193,7 @@ public class ThemeKeepAliveService extends Service {
         Notification.Builder b = Build.VERSION.SDK_INT >= 26
                 ? new Notification.Builder(this, CHANNEL)
                 : new Notification.Builder(this);
-        return b.setSmallIcon(android.R.drawable.ic_dialog_info)
+        return b.setSmallIcon(getResources().getIdentifier("ic_widget_power", "drawable", getPackageName()) != 0 ? getResources().getIdentifier("ic_widget_power", "drawable", getPackageName()) : android.R.drawable.ic_dialog_info)
                 .setContentTitle((themeName == null ? "Theme" : themeName)
                         + " playing"
                         + (light == null || light.isEmpty() ? "" : " on " + light))
@@ -217,15 +217,17 @@ public class ThemeKeepAliveService extends Service {
                 wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,
                         "couchcommander:theme");
                 wakeLock.setReferenceCounted(false);
-                wakeLock.acquire();
+                wakeLock.acquire(4L * 60 * 60 * 1000L); // 4h cap prevents stuck wake locks
             }
         } catch (Exception ignored) {}
         try {
             WifiManager wm = (WifiManager) getApplicationContext()
                     .getSystemService(Context.WIFI_SERVICE);
             if (wm != null && (wifiLock == null || !wifiLock.isHeld())) {
-                wifiLock = wm.createWifiLock(
-                        WifiManager.WIFI_MODE_FULL_HIGH_PERF, "couchcommander:theme");
+                int mode = Build.VERSION.SDK_INT >= 29
+                        ? WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                        : WifiManager.WIFI_MODE_FULL_HIGH_PERF;
+                wifiLock = wm.createWifiLock(mode, "couchcommander:theme");
                 wifiLock.setReferenceCounted(false);
                 wifiLock.acquire();
             }

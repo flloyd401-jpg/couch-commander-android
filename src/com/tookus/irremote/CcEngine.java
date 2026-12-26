@@ -603,30 +603,33 @@ final class CcEngine {
     static final class HttpRes { int code; String body = ""; }
     HttpRes http(String method, String url, String body, Map<String, String> headers) throws Exception {
         HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
-        Compat.enableTls12(conn);
-        conn.setRequestMethod(method);
-        conn.setConnectTimeout(6000); conn.setReadTimeout(8000);
-        conn.setRequestProperty("Content-Type", "application/json");
-        if (headers != null) for (Map.Entry<String, String> e : headers.entrySet())
-            conn.setRequestProperty(e.getKey(), e.getValue());
-        if (body != null) {
-            conn.setDoOutput(true);
-            try (OutputStream os = conn.getOutputStream()) {
-                os.write(body.getBytes(StandardCharsets.UTF_8));
+        try {
+            Compat.enableTls12(conn);
+            conn.setRequestMethod(method);
+            conn.setConnectTimeout(6000); conn.setReadTimeout(8000);
+            conn.setRequestProperty("Content-Type", "application/json");
+            if (headers != null) for (Map.Entry<String, String> e : headers.entrySet())
+                conn.setRequestProperty(e.getKey(), e.getValue());
+            if (body != null) {
+                conn.setDoOutput(true);
+                try (OutputStream os = conn.getOutputStream()) {
+                    os.write(body.getBytes(StandardCharsets.UTF_8));
+                }
             }
+            HttpRes res = new HttpRes();
+            res.code = conn.getResponseCode();
+            try (InputStream in = res.code >= 400 ? conn.getErrorStream() : conn.getInputStream()) {
+                if (in != null) {
+                    ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                    byte[] buf = new byte[8192]; int n;
+                    while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+                    res.body = new String(bos.toByteArray(), StandardCharsets.UTF_8);
+                }
+            }
+            return res;
+        } finally {
+            conn.disconnect();
         }
-        HttpRes res = new HttpRes();
-        res.code = conn.getResponseCode();
-        InputStream in = res.code >= 400 ? conn.getErrorStream() : conn.getInputStream();
-        if (in != null) {
-            ByteArrayOutputStream bos = new ByteArrayOutputStream();
-            byte[] buf = new byte[8192]; int n;
-            while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
-            in.close();
-            res.body = new String(bos.toByteArray(), StandardCharsets.UTF_8);
-        }
-        conn.disconnect();
-        return res;
     }
     void udpSend(String ip, int port, byte[] data) throws Exception {
         try (DatagramSocket sock = new DatagramSocket()) {
@@ -638,28 +641,31 @@ final class CcEngine {
      *  stall a widget tap for the normal 6-8s timeouts). */
     HttpRes httpFast(String method, String url) throws Exception {
         HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
-        Compat.enableTls12(conn);
-        conn.setRequestMethod(method);
-        conn.setConnectTimeout(1500); conn.setReadTimeout(2000);
-        if ("POST".equals(method)) {
-            conn.setDoOutput(true);
-            try (OutputStream os = conn.getOutputStream()) {
-                os.write(new byte[0]);
+        try {
+            Compat.enableTls12(conn);
+            conn.setRequestMethod(method);
+            conn.setConnectTimeout(1500); conn.setReadTimeout(2000);
+            if ("POST".equals(method)) {
+                conn.setDoOutput(true);
+                try (OutputStream os = conn.getOutputStream()) {
+                    os.write(new byte[0]);
+                }
             }
+            HttpRes res = new HttpRes();
+            res.code = conn.getResponseCode();
+            try (InputStream in = res.code >= 400 ? conn.getErrorStream()
+                    : conn.getInputStream()) {
+                if (in != null) {
+                    ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                    byte[] buf = new byte[8192]; int n;
+                    while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+                    res.body = new String(bos.toByteArray(), StandardCharsets.UTF_8);
+                }
+            }
+            return res;
+        } finally {
+            conn.disconnect();
         }
-        HttpRes res = new HttpRes();
-        res.code = conn.getResponseCode();
-        InputStream in = res.code >= 400 ? conn.getErrorStream()
-                : conn.getInputStream();
-        if (in != null) {
-            ByteArrayOutputStream bos = new ByteArrayOutputStream();
-            byte[] buf = new byte[8192]; int n;
-            while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
-            in.close();
-            res.body = new String(bos.toByteArray(), StandardCharsets.UTF_8);
-        }
-        conn.disconnect();
-        return res;
     }
     static String xmlTag(String xml, String tag) {
         if (xml == null) return "";
@@ -1541,7 +1547,7 @@ final class CcEngine {
 
     java.net.Socket wsConnect(String ip, int port, String path, boolean tls) throws Exception {
         java.net.Socket sock;
-        if (tls) {
+        if (tls && Compat.isLocalLanHost(ip)) {
             javax.net.ssl.SSLContext ctx = javax.net.ssl.SSLContext.getInstance("TLS");
             ctx.init(null, new javax.net.ssl.TrustManager[]{new javax.net.ssl.X509TrustManager() {
                 public void checkClientTrusted(java.security.cert.X509Certificate[] c, String a) {}
@@ -1549,6 +1555,8 @@ final class CcEngine {
                 public java.security.cert.X509Certificate[] getAcceptedIssuers() { return new java.security.cert.X509Certificate[0]; }
             }}, new java.security.SecureRandom());
             sock = Compat.tls12Factory(ctx.getSocketFactory()).createSocket();
+        } else if (tls) {
+            sock = Compat.tls12DefaultFactory().createSocket();
         } else sock = new java.net.Socket();
         sock.connect(new InetSocketAddress(ip, port), 6000);
         sock.setSoTimeout(15000);

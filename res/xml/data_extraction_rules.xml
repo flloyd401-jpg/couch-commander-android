@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <cloud-backup>
+        <!-- Exclude SharedPreferences holding paired TV tokens, Hue keys, and cloud API keys -->
+        <exclude domain="sharedpref" path="remotes.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="remotes.xml" />
+    </device-transfer>
+</data-extraction-rules>

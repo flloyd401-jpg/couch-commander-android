@@ -36,6 +36,10 @@ public class WidgetPinReceiver extends BroadcastReceiver {
         cfg.putExtra("widget_kind", kind);
         cfg.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
                 | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        c.startActivity(cfg);
+        try {
+            c.startActivity(cfg);
+        } catch (Exception ignored) {
+            // Background activity launch may be blocked on Android 10+; widget stays tappable to configure.
+        }
     }
 }

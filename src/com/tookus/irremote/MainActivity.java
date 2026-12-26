@@ -672,15 +672,42 @@ public class MainActivity extends Activity {
             getWindow().setNavigationBarColor(BG);
         }
         getWindow().setBackgroundDrawable(new ColorDrawable(BG));
-        int flags = getWindow().getDecorView().getSystemUiVisibility();
-        int lightFlags = 0;
-        if (Build.VERSION.SDK_INT >= 23)
-            lightFlags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-        if (Build.VERSION.SDK_INT >= 26)
-            lightFlags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
-        if (darkMode) flags &= ~lightFlags; else flags |= lightFlags;
-        getWindow().getDecorView().setSystemUiVisibility(flags);
+        applySystemBarAppearance();
+        ui.post(this::applySystemBarAppearance);
         CcWidgets.refreshAll(this); // theme/accent -> follow-app widgets
+    }
+    void applySystemBarAppearance() {
+        try {
+            if (Build.VERSION.SDK_INT >= 21) {
+                getWindow().setStatusBarColor(BG);
+                getWindow().setNavigationBarColor(BG);
+            }
+            getWindow().setBackgroundDrawable(new ColorDrawable(BG));
+            int bgLum = (Color.red(BG) * 299 + Color.green(BG) * 587 + Color.blue(BG) * 114) / 1000;
+            boolean darkBg = darkMode || oledMode || bgLum < 128;
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.view.WindowInsetsController wic = getWindow().getInsetsController();
+                if (wic != null) {
+                    int mask = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                            | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                    wic.setSystemBarsAppearance(darkBg ? 0 : mask, mask);
+                }
+            }
+            // Also keep legacy flags in sync for OEM skins (MagicOS/MIUI/OneUI) that still read them
+            View decor = getWindow().getDecorView();
+            int flags = decor.getSystemUiVisibility();
+            int lightFlags = 0;
+            if (Build.VERSION.SDK_INT >= 23)
+                lightFlags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            if (Build.VERSION.SDK_INT >= 26)
+                lightFlags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            if (darkBg) flags &= ~lightFlags; else flags |= lightFlags;
+            decor.setSystemUiVisibility(flags);
+        } catch (Throwable ignored) {}
+    }
+    @Override public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) applySystemBarAppearance();
     }
     void setSetting(String key, String val) { prefs.edit().putString(key, val).apply(); applySettings(); rebuildKeepingScroll(this::showSettings); }
     void styleInput(EditText et) { et.setTextColor(INK); et.setHintTextColor(SUB); }
@@ -1164,6 +1191,203 @@ public class MainActivity extends Activity {
         l.setPadding(side, dp(18), side, dp(24));
         return l;
     }
+    // ---------- Polished zero-dependency Pull-to-Refresh (v7.54) ----------
+    private boolean ptrRefreshing = false;
+    private View wrapPullToRefresh(final ScrollView sc) {
+        final FrameLayout wrap = new FrameLayout(this);
+        wrap.setBackgroundColor(BG);
+        wrap.setFitsSystemWindows(true);
+        unclip(wrap);
+        wrap.addView(sc, new FrameLayout.LayoutParams(-1, -1));
+
+        // Floating pill indicator styled with current theme/accent
+        final LinearLayout pill = new LinearLayout(this);
+        pill.setOrientation(LinearLayout.HORIZONTAL);
+        pill.setGravity(Gravity.CENTER_VERTICAL);
+        pill.setPadding(dp(16), dp(9), dp(18), dp(9));
+        GradientDrawable pillBg = new GradientDrawable();
+        pillBg.setColor(CARD);
+        pillBg.setCornerRadius(dp(99));
+        pillBg.setStroke(dp(1), CHIP);
+        pill.setBackground(pillBg);
+        if (Build.VERSION.SDK_INT >= 21) pill.setElevation(dp(8));
+
+        final FrameLayout iconSlot = new FrameLayout(this);
+        final TextView glyph = new TextView(this);
+        glyph.setText("\u2193");
+        glyph.setTextSize(16);
+        glyph.setTextColor(BLUE);
+        glyph.setTypeface(null, Typeface.BOLD);
+        glyph.setGravity(Gravity.CENTER);
+        iconSlot.addView(glyph, new FrameLayout.LayoutParams(dp(20), dp(20)));
+
+        final ProgressBar spinner = new ProgressBar(this, null, android.R.attr.progressBarStyleSmall);
+        spinner.setIndeterminate(true);
+        if (Build.VERSION.SDK_INT >= 21) {
+            spinner.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(BLUE));
+        } else if (spinner.getIndeterminateDrawable() != null) {
+            spinner.getIndeterminateDrawable().setColorFilter(BLUE, android.graphics.PorterDuff.Mode.SRC_IN);
+        }
+        spinner.setVisibility(View.GONE);
+        iconSlot.addView(spinner, new FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER));
+        pill.addView(iconSlot, new LinearLayout.LayoutParams(dp(20), dp(20)));
+
+        final TextView label = new TextView(this);
+        label.setText("Pull to refresh");
+        label.setTextSize(13.5f);
+        label.setTextColor(INK);
+        label.setTypeface(null, Typeface.BOLD);
+        LinearLayout.LayoutParams lpLbl = new LinearLayout.LayoutParams(-2, -2);
+        lpLbl.leftMargin = dp(9);
+        pill.addView(label, lpLbl);
+
+        FrameLayout.LayoutParams pillLp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        pillLp.topMargin = dp(12);
+        pill.setTranslationY(-dp(76));
+        pill.setAlpha(0f);
+        pill.setScaleX(0.88f);
+        pill.setScaleY(0.88f);
+        wrap.addView(pill, pillLp);
+
+        final int slop = android.view.ViewConfiguration.get(this).getScaledTouchSlop();
+        final float threshold = dp(68);
+        final float maxDrag = dp(112);
+        final float holdY = dp(8);
+        final float hiddenY = -dp(76);
+        final float[] startX = new float[1];
+        final float[] startY = new float[1];
+        final boolean[] dragging = new boolean[1];
+        final boolean[] armed = new boolean[1];
+        final int[] activeGen = new int[1];
+
+        final Runnable hidePill = () -> {
+            long dur = animations ? 240 : 0;
+            pill.animate().translationY(hiddenY).alpha(0f).scaleX(0.88f).scaleY(0.88f)
+                    .setDuration(dur)
+                    .setInterpolator(new android.view.animation.AccelerateInterpolator())
+                    .withEndAction(() -> {
+                        spinner.setVisibility(View.GONE);
+                        glyph.setVisibility(View.VISIBLE);
+                        glyph.setText("\u2193");
+                        glyph.setTextColor(BLUE);
+                        glyph.setRotation(0f);
+                        label.setText("Pull to refresh");
+                        label.setTextColor(INK);
+                    }).start();
+            sc.animate().translationY(0f).setDuration(dur)
+                    .setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
+        };
+
+        final Runnable triggerRefresh = () -> {
+            if (ptrRefreshing) return;
+            ptrRefreshing = true;
+            final int myGen = ++activeGen[0];
+            glyph.setVisibility(View.GONE);
+            spinner.setVisibility(View.VISIBLE);
+            label.setText("Checking devices\u2026");
+            label.setTextColor(INK);
+            long dur = animations ? 200 : 0;
+            pill.animate().translationY(holdY).alpha(1f).scaleX(1f).scaleY(1f)
+                    .setDuration(dur)
+                    .setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
+            sc.animate().translationY(dp(50)).setDuration(dur)
+                    .setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
+
+            final boolean[] finished = new boolean[1];
+            final Compat.StrCallback complete = (summary) -> {
+                if (finished[0] || myGen != activeGen[0]) return;
+                finished[0] = true;
+                ptrRefreshing = false;
+                spinner.setVisibility(View.GONE);
+                glyph.setVisibility(View.VISIBLE);
+                glyph.setRotation(0f);
+                glyph.setText("\u2713");
+                glyph.setTextColor(GREEN);
+                label.setText(summary == null || summary.isEmpty() ? "Up to date" : summary);
+                label.setTextColor(GREEN);
+                ui.postDelayed(() -> {
+                    if (myGen == activeGen[0]) hidePill.run();
+                }, 950);
+            };
+            // Safety cap so indicator never spins forever if a device hangs
+            ui.postDelayed(() -> complete.accept("Check complete"), 7500);
+            refreshPowerStates(true, complete);
+        };
+
+        sc.setOnTouchListener((v, ev) -> {
+            if (ptrRefreshing) return false;
+            int action = ev.getActionMasked();
+            if (action == android.view.MotionEvent.ACTION_DOWN) {
+                startX[0] = ev.getRawX();
+                startY[0] = ev.getRawY();
+                dragging[0] = false;
+                armed[0] = false;
+            } else if (action == android.view.MotionEvent.ACTION_MOVE) {
+                float dx = ev.getRawX() - startX[0];
+                float dy = ev.getRawY() - startY[0];
+                if (!dragging[0]) {
+                    if (sc.getScrollY() == 0 && dy > slop && dy > Math.abs(dx) * 1.4f) {
+                        dragging[0] = true;
+                        startY[0] = ev.getRawY();
+                        dy = 0;
+                    } else {
+                        return false;
+                    }
+                }
+                if (dy < 0) {
+                    dragging[0] = false;
+                    armed[0] = false;
+                    pill.setTranslationY(hiddenY);
+                    pill.setAlpha(0f);
+                    sc.setTranslationY(0f);
+                    return false;
+                }
+                float pull = Math.min(maxDrag, (float) (maxDrag * (1.0 - Math.exp(-dy / (maxDrag * 1.7)))));
+                float p = Math.min(1f, pull / threshold);
+                pill.animate().cancel();
+                sc.animate().cancel();
+                pill.setTranslationY(hiddenY + pull * 1.25f);
+                pill.setAlpha(Math.min(1f, p * 1.15f));
+                float scale = 0.88f + 0.12f * p;
+                pill.setScaleX(scale);
+                pill.setScaleY(scale);
+                sc.setTranslationY(pull * 0.58f);
+
+                boolean nowArmed = pull >= threshold;
+                if (nowArmed != armed[0]) {
+                    armed[0] = nowArmed;
+                    try {
+                        v.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
+                    } catch (Throwable ignored) {}
+                    if (animations) {
+                        glyph.animate().rotation(nowArmed ? 180f : 0f).setDuration(150).start();
+                    } else {
+                        glyph.setRotation(nowArmed ? 180f : 0f);
+                    }
+                    label.setText(nowArmed ? "Release to refresh" : "Pull to refresh");
+                    label.setTextColor(nowArmed ? BLUE : INK);
+                }
+                return true;
+            } else if (action == android.view.MotionEvent.ACTION_UP
+                    || action == android.view.MotionEvent.ACTION_CANCEL) {
+                if (dragging[0]) {
+                    boolean fire = armed[0] && action == android.view.MotionEvent.ACTION_UP;
+                    dragging[0] = false;
+                    armed[0] = false;
+                    if (fire) {
+                        triggerRefresh.run();
+                    } else {
+                        hidePill.run();
+                    }
+                    return true;
+                }
+            }
+            return false;
+        });
+
+        return wrap;
+    }
+
     ScrollView scroll(View v) { ScrollView s = new ScrollView(this); s.setBackgroundColor(BG);
         unclip(s);
         s.setFillViewport(true);
@@ -2852,15 +3076,9 @@ public class MainActivity extends Activity {
                 (irReady || smartTvCount > 0) ? GREEN : RED, false);
         l.addView(sub, lp(-1, -2, 6));
         if (!saved.isEmpty() || !lights.isEmpty()) {
-            Button refreshStates = btn("Refresh power states", CHIP, INK, 99);
-            refreshStates.setTextSize(13);
-            refreshStates.setOnClickListener(v -> {
-                toast("Checking devices\u2026");
-                refreshPowerStates(true);
-            });
-            LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(dp(190), dp(40));
-            rp.topMargin = dp(10); refreshStates.setLayoutParams(rp);
-            l.addView(refreshStates);
+            TextView ptrHint = text("\u2193  Pull down to refresh power states", 12, SUB, false);
+            ptrHint.setAlpha(0.85f);
+            l.addView(ptrHint, lp(-1, -2, 6));
         }
         // Google Home entry: its own icon + name (v7.30), not a
         // plain text pill.
@@ -2994,7 +3212,11 @@ public class MainActivity extends Activity {
         Button help = btn("How it works", CHIP, INK, 99);
         help.setOnClickListener(v -> showHelp());
         l.addView(help, lp(-1, dp(50), 12));
-        setContentView(scroll(l));
+        ScrollView homeScroll = scroll(l);
+        ptrRefreshing = false;
+        setContentView(wrapPullToRefresh(homeScroll));
+        applySystemBarAppearance();
+        ui.post(this::applySystemBarAppearance);
         refreshPowerStates(false);
         ui.removeCallbacks(powerPeriodic);
         ui.postDelayed(powerPeriodic, 30000);
@@ -3058,7 +3280,7 @@ public class MainActivity extends Activity {
         int[] cols = {GH_BLUE, GH_RED, GH_YELLOW, GH_GREEN};
         for (int i = 0; i < cols.length; i++) {
             View seg = new View(this);
-            seg.setBackgroundColor(cols[i]);
+            seg.setBackground(round(cols[i], 99));
             LinearLayout.LayoutParams sp =
                     new LinearLayout.LayoutParams(0, dp(5), 1);
             if (i > 0) sp.leftMargin = dp(3);
@@ -3069,13 +3291,14 @@ public class MainActivity extends Activity {
     }
     int ghCategoryColor(String cat) {
         if (cat.equals("light")) return 0xFFF9AB00;   // amber bulb
-        if (cat.equals("tv")) return GH_BLUE;
+        if (cat.equals("tv")) return accentInk();
         if (cat.equals("speaker") || cat.equals("group"))
             return GH_GREEN;
         if (cat.equals("display")) return 0xFF9334E6; // purple
-        if (cat.equals("humidifier")) return 0xFF039BE5; // water blue
+        if (cat.equals("humidifier")) return accentInk();
         return SUB;
     }
+    int googleHomeTab = 0; // 0 = Devices, 1 = Accounts
     void showGoogleHome() {
         backAction = this::showHome;
         loadGoogleHomeDevices();
@@ -3086,7 +3309,6 @@ public class MainActivity extends Activity {
         hero.setOrientation(LinearLayout.VERTICAL);
         hero.setBackground(ghCardBg());
         hero.setPadding(dp(20), dp(16), dp(20), dp(18));
-        hero.addView(ghColorBar());
         LinearLayout heroHead = row();
         heroHead.setGravity(Gravity.CENTER_VERTICAL);
         IconView ghIcon = new IconView(this, "googlehome", INK,
@@ -3108,7 +3330,7 @@ public class MainActivity extends Activity {
                 0, -2, 1));
         heroHead.addView(heroText);
         hero.addView(heroHead, lp(-1, -2, 14));
-        // Summary pills, like Google Home's status chips.
+        // Friendly scrollable status chips (no mid-word clipping).
         int lightsN = 0, tvsN = 0, spkN = 0, matterN = 0, humidN = 0;
         for (JSONObject d : googleHomeDevices) {
             String cat = GoogleHomeProtocol.castCategory(
@@ -3121,46 +3343,131 @@ public class MainActivity extends Activity {
             else if (cat.equals("matter")) matterN++;
             else if (cat.equals("humidifier")) humidN++;
         }
+        android.widget.HorizontalScrollView pillScroll =
+                new android.widget.HorizontalScrollView(this);
+        pillScroll.setHorizontalScrollBarEnabled(false);
         LinearLayout pills = row();
         String[][] pillData = {
-                {lightsN + " lights", null},
-                {tvsN + " TVs", null},
-                {spkN + " speakers", null},
-                {humidN + " humidifiers", null},
+                {lightsN + (lightsN == 1 ? " light" : " lights"), null},
+                {tvsN + (tvsN == 1 ? " TV" : " TVs"), null},
+                {spkN + (spkN == 1 ? " speaker" : " speakers"), null},
+                {humidN + (humidN == 1 ? " humidifier" : " humidifiers"), null},
                 {matterN + " Matter", null}};
         for (String[] pd : pillData) {
             TextView pill = ghPill(pd[0], CHIP, INK);
+            pill.setSingleLine(true);
             LinearLayout.LayoutParams pp =
                     new LinearLayout.LayoutParams(-2, -2);
-            if (pills.getChildCount() > 0) pp.leftMargin = dp(6);
+            if (pills.getChildCount() > 0) pp.leftMargin = dp(8);
             pill.setLayoutParams(pp);
             pills.addView(pill);
         }
-        hero.addView(pills, lp(-1, -2, 12));
+        pillScroll.addView(pills);
+        hero.addView(pillScroll, lp(-1, -2, 14));
         LinearLayout actions = row();
         Button scan = btn(googleHomeScanning ? "Scanning…"
-                : "Scan this Wi-Fi", GH_BLUE, Color.WHITE, 99);
+                : "Scan Wi-Fi", BLUE, onAccent(), 99);
+        scan.setSingleLine(true);
         scan.setEnabled(!googleHomeScanning);
-        scan.setOnClickListener(v -> scanGoogleHome());
-        actions.addView(scan, new LinearLayout.LayoutParams(0, dp(52), 1));
-        Button openApp = btn("Open Google Home app", CHIP, INK, 99);
+        scan.setOnClickListener(v -> { googleHomeTab = 0; scanGoogleHome(); });
+        actions.addView(scan, new LinearLayout.LayoutParams(0, dp(48), 1));
+        Button openApp = btn("Google Home", CHIP, INK, 99);
+        openApp.setSingleLine(true);
         LinearLayout.LayoutParams oap =
-                new LinearLayout.LayoutParams(0, dp(52), 1);
+                new LinearLayout.LayoutParams(0, dp(48), 1);
         oap.leftMargin = dp(10); openApp.setLayoutParams(oap);
         openApp.setOnClickListener(v -> openGoogleHomeApp());
         actions.addView(openApp);
         hero.addView(actions, lp(-1, -2, 14));
         l.addView(hero, lp(-1, -2, 14));
-        // v7.41 redo: Google Home-style search pill on top, then
-        // account cards, then room-style grouped tiles below.
+
+        // Clean Google Home-style pill tab bar: Devices | Accounts
+        LinearLayout ghTabs = row();
+        ghTabs.setBackground(round(CHIP, 99));
+        ghTabs.setPadding(dp(4), dp(4), dp(4), dp(4));
+        String[] tabLabels = {"Devices", "Accounts"};
+        for (int ti = 0; ti < tabLabels.length; ti++) {
+            final int idx = ti;
+            boolean active = (googleHomeTab == idx);
+            Button tb = btn(tabLabels[ti],
+                    active ? BLUE : Color.TRANSPARENT,
+                    active ? onAccent() : SUB, 99);
+            tb.setSingleLine(true);
+            tb.setAllCaps(false);
+            tb.setTextSize(14);
+            tb.setOnClickListener(v -> {
+                if (googleHomeTab != idx) {
+                    googleHomeTab = idx;
+                    showGoogleHome();
+                }
+            });
+            LinearLayout.LayoutParams tp =
+                    new LinearLayout.LayoutParams(0, dp(42), 1);
+            if (ti > 0) tp.leftMargin = dp(4);
+            ghTabs.addView(tb, tp);
+        }
+        l.addView(ghTabs, lp(-1, -2, 14));
+
+        if (googleHomeTab == 1) {
+            // All-in-one Accounts tab: Hubspace, Midea/MSmartHome, and every
+            // supported bulb/device app sign-in or pairing flow in one place.
+            LinearLayout accIntro = new LinearLayout(this);
+            accIntro.setOrientation(LinearLayout.VERTICAL);
+            accIntro.setBackground(ghCardBg());
+            accIntro.setPadding(dp(20), dp(18), dp(20), dp(18));
+            int[] sum = BulbAccountsProtocol.connectedSummary(bulbAccountFlags());
+            LinearLayout accHead = row();
+            accHead.setGravity(Gravity.CENTER_VERTICAL);
+            TextView accTitle = text("All app accounts", 19, INK, true);
+            accTitle.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+            accHead.addView(accTitle);
+            TextView accBadge = ghPill(sum[0] + " of " + sum[1] + " linked",
+                    TINT, accentInk());
+            accBadge.setSingleLine(true);
+            accHead.addView(accBadge);
+            accIntro.addView(accHead);
+            accIntro.addView(text("Sign in once to each app your devices need "
+                    + "(Hubspace, MSmartHome, Govee, Hue, Tuya/Smart Life, and more). "
+                    + "Passwords are never stored on this phone.",
+                    13, SUB, false), lp(-1, -2, 8));
+            l.addView(accIntro, lp(-1, -2, 14));
+            l.addView(hubspaceCard(), lp(-1, -2, 14));
+            l.addView(mideaCard(), lp(-1, -2, 14));
+            l.addView(universalBulbCard(), lp(-1, -2, 14));
+            // Collapsible Google Home note inside Accounts tab
+            LinearLayout limits = new LinearLayout(this);
+            limits.setOrientation(LinearLayout.VERTICAL);
+            limits.setBackground(ghCardBg());
+            limits.setPadding(dp(20), dp(16), dp(20), dp(16));
+            limits.addView(text("About Google Home sign-in", 16, INK, true));
+            final TextView limitsBody = text(
+                    "Google does not offer a public sign-in API to pull every "
+                    + "device from the Google Home app. Local Cast/Matter and "
+                    + "LAN bulbs work here directly without a Google account, "
+                    + "while cloud-only apps (like Hubspace and MSmartHome) "
+                    + "connect right above using their own sign-in.",
+                    13, SUB, false);
+            limitsBody.setVisibility(View.GONE);
+            Button limitsToggle = btn("Why no Google sign-in?", CHIP, INK, 99);
+            limitsToggle.setSingleLine(true);
+            limitsToggle.setOnClickListener(v -> {
+                boolean show = limitsBody.getVisibility() != View.VISIBLE;
+                limitsBody.setVisibility(show ? View.VISIBLE : View.GONE);
+                limitsToggle.setText(show ? "Hide" : "Why no Google sign-in?");
+            });
+            limits.addView(limitsToggle, lp(-1, dp(46), 10));
+            limits.addView(limitsBody, lp(-1, -2, 10));
+            l.addView(limits, lp(-1, -2, 16));
+            setContentView(scroll(l));
+            return;
+        }
+
+        // Devices tab: clean search pill + discovered Wi-Fi devices.
         EditText ghSearch = setupInput("Search devices\u2026", false);
         ghSearch.setContentDescription("Search Google Home devices");
         ghSearch.setBackground(round(CHIP, 99));
         ghSearch.setPadding(dp(20), dp(14), dp(20), dp(14));
         l.addView(ghSearch, lp(-1, -2, 14));
-        l.addView(universalBulbCard(), lp(-1, -2, 14));
-        l.addView(hubspaceCard(), lp(-1, -2, 14));
-        l.addView(mideaCard(), lp(-1, -2, 14));
         long scanAt = prefs.getLong("google_home_scan_at", 0);
         if (scanAt > 0 && !googleHomeDevices.isEmpty())
             l.addView(text("Last scan: "
@@ -3176,13 +3483,15 @@ public class MainActivity extends Activity {
             card.addView(text(googleHomeScanning
                     ? "Scanning your Wi-Fi…" : "Nothing found yet",
                     17, INK, true));
-            card.addView(text("Tap Scan this Wi-Fi with the phone on the "
-                    + "same network as your speakers/TVs (not a guest "
-                    + "network). Game-room bulbs answer as WiZ / "
-                    + "Yeelight / LIFX / Govee / Tuya / Matter / "
-                    + "HomeKit lights; Nest speakers/displays, "
-                    + "Chromecasts and Google TVs answer as Cast.",
+            card.addView(text("Tap Scan Wi-Fi while on the same network as "
+                    + "your speakers, TVs, and smart lights. Cloud-only "
+                    + "devices (Hubspace, MSmartHome, Tuya, etc.) can be "
+                    + "connected in the Accounts tab.",
                     14, SUB, false), lp(-1, -2, 8));
+            Button goAcc = btn("Open Accounts tab", CHIP, INK, 99);
+            goAcc.setSingleLine(true);
+            goAcc.setOnClickListener(v -> { googleHomeTab = 1; showGoogleHome(); });
+            card.addView(goAcc, lp(-1, dp(46), 12));
             l.addView(card, lp(-1, -2, 16));
         } else {
             LinearLayout ghList = new LinearLayout(this);
@@ -3397,8 +3706,8 @@ public class MainActivity extends Activity {
             // and stop beside it, volume underneath, then the full
             // TV remote integration.
             LinearLayout r1 = row();
-            Button playPause = btn("Play / Pause", GH_BLUE,
-                    Color.WHITE, 99);
+            Button playPause = btn("Play / Pause", BLUE,
+                    onAccent(), 99);
             playPause.setTextSize(16);
             playPause.setOnClickListener(
                     v -> castCommand(d, "playpause", status));
@@ -3498,8 +3807,8 @@ public class MainActivity extends Activity {
             r1.addView(volUp);
             card.addView(r1, lp(-1, -2, 12));
             LinearLayout r2 = row();
-            Button playPause = btn("Play / Pause", GH_BLUE,
-                    Color.WHITE, 99);
+            Button playPause = btn("Play / Pause", BLUE,
+                    onAccent(), 99);
             playPause.setOnClickListener(
                     v -> castCommand(d, "playpause", status));
             r2.addView(playPause,
@@ -3617,15 +3926,15 @@ public class MainActivity extends Activity {
                                     TextView status) {
         if (!googleHomeLightControllable(d)) {
             if (googleHomeLightBrand(d).equals("Hubspace")) {
-                Button signIn = btn("Sign in to Hubspace", GH_BLUE,
-                        Color.WHITE, 99);
+                Button signIn = btn("Sign in to Hubspace", BLUE,
+                        onAccent(), 99);
                 signIn.setOnClickListener(
                         v -> showHubspaceSignIn());
                 card.addView(signIn, lp(-1, dp(52), 12));
             }
             if (googleHomeLightBrand(d).equals("Tuya")) {
-                Button key = btn("Enter Tuya local key", GH_BLUE,
-                        Color.WHITE, 99);
+                Button key = btn("Enter Tuya local key", BLUE,
+                        onAccent(), 99);
                 key.setOnClickListener(v -> showTuyaKeyDialog(d));
                 card.addView(key, lp(-1, dp(52), 12));
             }
@@ -3636,7 +3945,7 @@ public class MainActivity extends Activity {
             return;
         }
         LinearLayout r1 = row();
-        Button on = btn("On", GH_BLUE, Color.WHITE, 99);
+        Button on = btn("On", BLUE, onAccent(), 99);
         on.setTextSize(16);
         on.setOnClickListener(v -> googleHomeLightSend(
                 d, "power", 1, 0, 0, status));
@@ -3650,8 +3959,9 @@ public class MainActivity extends Activity {
                 d, "power", 0, 0, 0, status));
         r1.addView(off);
         Button dim = btn("Dim −", CHIP, INK, 99);
+        dim.setSingleLine(true);
         LinearLayout.LayoutParams dimp =
-                new LinearLayout.LayoutParams(0, dp(54), 1);
+                new LinearLayout.LayoutParams(0, dp(48), 1);
         dimp.leftMargin = dp(8); dim.setLayoutParams(dimp);
         dim.setOnClickListener(v -> googleHomeLightSend(d,
                 "brightness",
@@ -3659,8 +3969,9 @@ public class MainActivity extends Activity {
                 0, 0, status));
         r1.addView(dim);
         Button bright = btn("Bright +", CHIP, INK, 99);
+        bright.setSingleLine(true);
         LinearLayout.LayoutParams brp =
-                new LinearLayout.LayoutParams(0, dp(54), 1);
+                new LinearLayout.LayoutParams(0, dp(48), 1);
         brp.leftMargin = dp(8); bright.setLayoutParams(brp);
         bright.setOnClickListener(v -> googleHomeLightSend(d,
                 "brightness",
@@ -3668,34 +3979,38 @@ public class MainActivity extends Activity {
                 0, 0, status));
         r1.addView(bright);
         card.addView(r1, lp(-1, -2, 12));
-        // Colour / white presets -- game-room bulbs are colour bulbs.
+        // 2 balanced rows of 3 roomy preset pills (no mid-word wrapping).
         String[][] presets = {{"Warm", "k:2700"}, {"Daylight", "k:5000"},
                 {"Red", "255,40,40"}, {"Green", "40,255,90"},
                 {"Blue", "60,90,255"}, {"Purple", "170,60,255"}};
-        LinearLayout r2 = row();
-        for (String[] preset : presets) {
-            Button b = btn(preset[0], CHIP, INK, 99);
-            b.setTextSize(13);
-            LinearLayout.LayoutParams bp =
-                    new LinearLayout.LayoutParams(0, dp(46), 1);
-            if (r2.getChildCount() > 0) bp.leftMargin = dp(6);
-            b.setLayoutParams(bp);
-            b.setOnClickListener(v -> {
-                if (preset[1].startsWith("k:"))
-                    googleHomeLightSend(d, "kelvin",
-                            Integer.parseInt(preset[1].substring(2)),
-                            0, 0, status);
-                else {
-                    String[] rgb = preset[1].split(",");
-                    googleHomeLightSend(d, "color",
-                            Integer.parseInt(rgb[0]),
-                            Integer.parseInt(rgb[1]),
-                            Integer.parseInt(rgb[2]), status);
-                }
-            });
-            r2.addView(b);
+        for (int rowStart = 0; rowStart < presets.length; rowStart += 3) {
+            LinearLayout r2 = row();
+            for (int pi = rowStart; pi < Math.min(rowStart + 3, presets.length); pi++) {
+                final String[] preset = presets[pi];
+                Button b = btn(preset[0], CHIP, INK, 99);
+                b.setSingleLine(true);
+                b.setTextSize(13);
+                LinearLayout.LayoutParams bp =
+                        new LinearLayout.LayoutParams(0, dp(44), 1);
+                if (r2.getChildCount() > 0) bp.leftMargin = dp(8);
+                b.setLayoutParams(bp);
+                b.setOnClickListener(v -> {
+                    if (preset[1].startsWith("k:"))
+                        googleHomeLightSend(d, "kelvin",
+                                Integer.parseInt(preset[1].substring(2)),
+                                0, 0, status);
+                    else {
+                        String[] rgb = preset[1].split(",");
+                        googleHomeLightSend(d, "color",
+                                Integer.parseInt(rgb[0]),
+                                Integer.parseInt(rgb[1]),
+                                Integer.parseInt(rgb[2]), status);
+                    }
+                });
+                r2.addView(b);
+            }
+            card.addView(r2, lp(-1, -2, 8));
         }
-        card.addView(r2, lp(-1, -2, 8));
         // Keep it: save into Smart lights for the full pad/rooms/
         // widgets, or open the saved one.
         int match = -1;
@@ -3835,7 +4150,6 @@ public class MainActivity extends Activity {
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(ghCardBg());
         card.setPadding(dp(22), dp(20), dp(22), dp(20));
-        card.addView(ghColorBar());
         LinearLayout head = row();
         head.setGravity(Gravity.CENTER_VERTICAL);
         IconView icon = new IconView(this, "light", 0xFFF9AB00,
@@ -3850,15 +4164,22 @@ public class MainActivity extends Activity {
         LinearLayout headText = new LinearLayout(this);
         headText.setOrientation(LinearLayout.VERTICAL);
         headText.setPadding(dp(14), 0, 0, 0);
-        headText.addView(text("Bulb accounts", 18, INK, true));
-        headText.addView(text("One sign-in place for every bulb "
-                + "app — Hubspace, Govee, Hue, Tuya/Smart Life "
-                + "and the rest.", 14, SUB, false));
+        LinearLayout titleRow = row();
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView ubTitle = text("All bulb & smart apps", 17, INK, true);
+        ubTitle.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+        titleRow.addView(ubTitle);
+        TextView ubPill = ghPill(sum[0] + "/" + sum[1] + " linked",
+                TINT, accentInk());
+        ubPill.setSingleLine(true);
+        titleRow.addView(ubPill);
+        headText.addView(titleRow);
+        headText.addView(text("Govee, Hue, Tuya/Smart Life, WiZ, Yeelight, "
+                + "LIFX, Nanoleaf & cloud-only apps.", 13, SUB, false),
+                lp(-1, -2, 4));
         headText.setLayoutParams(new LinearLayout.LayoutParams(
                 0, -2, 1));
         head.addView(headText);
-        head.addView(ghPill(sum[0] + " of " + sum[1]
-                + " connected", TINT, accentInk()));
         card.addView(head, lp(-1, -2, 12));
         card.addView(text(hubspaceSignedIn()
                 ? "Hubspace is signed in"
@@ -3872,8 +4193,8 @@ public class MainActivity extends Activity {
                         + "bulbs), then connect any other bulb apps "
                         + "you own from the same screen.",
                 14, SUB, false), lp(-1, -2, 10));
-        Button open = btn("Open Bulb accounts", GH_BLUE,
-                Color.WHITE, 99);
+        Button open = btn("Open Bulb accounts", BLUE,
+                onAccent(), 99);
         open.setOnClickListener(v -> showBulbAccounts());
         card.addView(open, lp(-1, dp(52), 12));
         return card;
@@ -3887,7 +4208,6 @@ public class MainActivity extends Activity {
         hero.setOrientation(LinearLayout.VERTICAL);
         hero.setBackground(ghCardBg());
         hero.setPadding(dp(20), dp(16), dp(20), dp(18));
-        hero.addView(ghColorBar());
         int[] sum = BulbAccountsProtocol.connectedSummary(
                 bulbAccountFlags());
         hero.addView(text("Universal bulb sign-in", 20, INK, true),
@@ -3947,7 +4267,7 @@ public class MainActivity extends Activity {
         card.setPadding(dp(20), dp(18), dp(20), dp(18));
         LinearLayout head = row();
         head.setGravity(Gravity.CENTER_VERTICAL);
-        int dot = id.equals("hubspace") ? GH_BLUE
+        int dot = id.equals("hubspace") ? accentInk()
                 : id.equals("govee") ? 0xFF00B4A2
                 : id.equals("hue") ? 0xFFFF6D01
                 : id.equals("tuya") ? 0xFFFF5A00
@@ -3982,7 +4302,7 @@ public class MainActivity extends Activity {
         card.addView(text(svc[4], 14, SUB, false), lp(-1, -2, 10));
         LinearLayout actions = row();
         Button primary = btn(BulbAccountsProtocol.actionLabel(id,
-                connected), GH_BLUE, Color.WHITE, 99);
+                connected), BLUE, onAccent(), 99);
         primary.setOnClickListener(v -> bulbAccountAction(id));
         actions.addView(primary,
                 new LinearLayout.LayoutParams(0, dp(50), 1));
@@ -4149,14 +4469,14 @@ public class MainActivity extends Activity {
                 14, SUB, false), lp(-1, -2, 8));
         LinearLayout r = row();
         if (!in) {
-            Button signIn = btn("Sign in to Hubspace", GH_BLUE,
-                    Color.WHITE, 99);
+            Button signIn = btn("Sign in to Hubspace", BLUE,
+                    onAccent(), 99);
             signIn.setOnClickListener(v -> showHubspaceSignIn());
             r.addView(signIn,
                     new LinearLayout.LayoutParams(0, dp(52), 1));
         } else {
-            Button refresh = btn("Test & refresh bulbs", GH_BLUE,
-                    Color.WHITE, 99);
+            Button refresh = btn("Test & refresh bulbs", BLUE,
+                    onAccent(), 99);
             refresh.setOnClickListener(v -> refreshHubspace());
             r.addView(refresh,
                     new LinearLayout.LayoutParams(0, dp(52), 1));
@@ -4667,7 +4987,7 @@ public class MainActivity extends Activity {
                 14, SUB, false), lp(-1, -2, 8));
         LinearLayout r = row();
         Button main = btn(in ? "Re-link humidifier"
-                : "Sign in to MSmartHome", GH_BLUE, Color.WHITE, 99);
+                : "Sign in to MSmartHome", BLUE, onAccent(), 99);
         main.setOnClickListener(v ->
                 showMideaSignIn(firstMideaDevice()));
         r.addView(main, new LinearLayout.LayoutParams(0, dp(52), 1));
@@ -6083,7 +6403,7 @@ public class MainActivity extends Activity {
             LinearLayout r1 = row();
             Button power = btn(st != null && st.known
                     ? (st.power ? "Power: On" : "Power: Off")
-                    : "Power", GH_BLUE, Color.WHITE, 99);
+                    : "Power", BLUE, onAccent(), 99);
             power.setOnClickListener(v ->
                     mideaCommand(d, status, power, null, "power"));
             r1.addView(power,
@@ -6122,12 +6442,12 @@ public class MainActivity extends Activity {
                 && !d.optString("deviceId").isEmpty()
                 && !"0".equals(d.optString("deviceId"))) {
             Button signIn = btn("Sign in to MSmartHome",
-                    GH_BLUE, Color.WHITE, 99);
+                    BLUE, onAccent(), 99);
             signIn.setOnClickListener(v -> showMideaSignIn(d));
             card.addView(signIn, lp(-1, dp(52), 12));
         } else if (midea) {
-            Button scan = btn("Scan Wi-Fi again", GH_BLUE,
-                    Color.WHITE, 99);
+            Button scan = btn("Scan Wi-Fi again", BLUE,
+                    onAccent(), 99);
             scan.setOnClickListener(v -> scanGoogleHome());
             card.addView(scan, lp(-1, dp(52), 12));
         }
@@ -6347,24 +6667,29 @@ public class MainActivity extends Activity {
         }).start();
     }
     String castSession(String ip, String action) throws Exception {
-        javax.net.ssl.SSLContext ctx =
-                javax.net.ssl.SSLContext.getInstance("TLS");
-        ctx.init(null, new javax.net.ssl.TrustManager[]{
-                new javax.net.ssl.X509TrustManager() {
-                    public void checkClientTrusted(
-                            java.security.cert.X509Certificate[] c,
-                            String a) {}
-                    public void checkServerTrusted(
-                            java.security.cert.X509Certificate[] c,
-                            String a) {}
-                    public java.security.cert.X509Certificate[]
-                            getAcceptedIssuers() {
-                        return new java.security.cert.X509Certificate[0];
-                    }
-                }}, new java.security.SecureRandom());
+        javax.net.ssl.SSLSocketFactory sf;
+        if (Compat.isLocalLanHost(ip)) {
+            javax.net.ssl.SSLContext ctx =
+                    javax.net.ssl.SSLContext.getInstance("TLS");
+            ctx.init(null, new javax.net.ssl.TrustManager[]{
+                    new javax.net.ssl.X509TrustManager() {
+                        public void checkClientTrusted(
+                                java.security.cert.X509Certificate[] c,
+                                String a) {}
+                        public void checkServerTrusted(
+                                java.security.cert.X509Certificate[] c,
+                                String a) {}
+                        public java.security.cert.X509Certificate[]
+                                getAcceptedIssuers() {
+                            return new java.security.cert.X509Certificate[0];
+                        }
+                    }}, new java.security.SecureRandom());
+            sf = Compat.tls12Factory(ctx.getSocketFactory());
+        } else {
+            sf = Compat.tls12DefaultFactory();
+        }
         try (javax.net.ssl.SSLSocket sock =
-                     (javax.net.ssl.SSLSocket) ctx.getSocketFactory()
-                             .createSocket()) {
+                     (javax.net.ssl.SSLSocket) sf.createSocket()) {
             sock.connect(new InetSocketAddress(ip, 8009), 4000);
             sock.setSoTimeout(4000);
             sock.startHandshake();
@@ -6521,8 +6846,8 @@ public class MainActivity extends Activity {
         Integer st = powerStateCache.get(b.key);
         b.btn.setPowerState(st == null ? -1 : st);
         String label = st == null || st == -1 ? "  \u2022  \u25cb Checking\u2026"
-                : st == -2 ? "  \u2022  \u25cc No reply"
-                : st == 1 ? "  \u2022  \u25cf On" : "  \u2022  \u25cb Off";
+                : st == -2 ? " \u2022 \u25cc\u00a0No\u00a0reply"
+                : st == 1 ? " \u2022 \u25cf\u00a0On" : " \u2022 \u25cb\u00a0Off";
         if (b.light) {
             b.meta.setText(lightSubtitle(b.obj));
             if (b.icon != null) b.icon.setFgColor(
@@ -6552,6 +6877,9 @@ public class MainActivity extends Activity {
      *  network answer (On/Off/No reply, with retries). IR cards
      *  show plain On/Off from the last toggle (no readback). */
     void refreshPowerStates(boolean manual) {
+        refreshPowerStates(manual, null);
+    }
+    void refreshPowerStates(boolean manual, Compat.StrCallback onDone) {
         final int gen = ++powerProbeGen;
         powerProbeAt = System.currentTimeMillis();
         final java.util.concurrent.atomic.AtomicInteger remaining =
@@ -6594,7 +6922,10 @@ public class MainActivity extends Activity {
                 if (cur != null && cur == -1) setPowerState(wb.key, -2);
             }, 7000);
         }
-        if (manual && smart.isEmpty()) toast("No smart devices to check");
+        if (smart.isEmpty()) {
+            if (manual && onDone == null) toast("No smart devices to check");
+            if (onDone != null) onDone.accept(saved.isEmpty() && lights.isEmpty() ? "Up to date" : "All IR devices updated");
+        }
         for (PowerBinding b : smart) {
             final PowerBinding fb = b;
             powerProbePool.execute(() -> {
@@ -6624,10 +6955,13 @@ public class MainActivity extends Activity {
                     String tk = fb.light ? null : linkTargetKey(fb.obj);
                     if (tk != null && !tk.equals(fb.key))
                         setPowerState(tk, fst); // linked pair stays in sync
-                    if (manual && remaining.decrementAndGet() == 0)
-                        toast("Power check: " + onCount.get() + " on, "
-                                + offCount.get() + " off, " + noReply.get()
-                                + " no reply — details in Settings");
+                    if (remaining.decrementAndGet() == 0) {
+                        String summary = onCount.get() + " on \u00b7 "
+                                + offCount.get() + " off"
+                                + (noReply.get() > 0 ? " \u00b7 " + noReply.get() + " no reply" : "");
+                        if (onDone != null) onDone.accept(summary);
+                        else if (manual) toast("Power check: " + summary + " — details in Settings");
+                    }
                   } catch (Throwable ignored) {}
                 });
             });
@@ -6784,15 +7118,20 @@ public class MainActivity extends Activity {
                         }
                         return st;
                     }
-                    // signature-only ADB connect
-                    // for state -- never sends the public key, so the
-                    // Allow prompt can never appear from a probe. If
-                    // the TV doesn't trust us yet, No reply.
+                    // v7.59: only send quiet ADB probe if this TV already
+                    // accepted our key once. Untrusted TVs never get probed
+                    // on open/scan — wait until the user taps Power or a
+                    // remote button that requires ADB.
+                    if (!isAdbTrusted(ip)) {
+                        powerProbeDebug.put(key, platform + " " + ip
+                                + ": ADB not paired yet — skipped automatic probe (tap Power or a button to connect)");
+                        return null;
+                    }
                     String out = adbShellQuiet(ip,
                             "dumpsys power | grep -i mWakefulness");
                     if (out == null) {
                         powerProbeDebug.put(key, platform + " " + ip
-                                + ": ADB signature not accepted yet (open its pad once to Allow)");
+                                + ": trusted TV didn't answer quiet ADB probe");
                         return null;
                     }
                     String low = out.toLowerCase(java.util.Locale.US);
@@ -7197,7 +7536,7 @@ public class MainActivity extends Activity {
         // Updates from GitHub releases (UpdateProtocol.REPO_SLUG).
         LinearLayout updates = settingCard(l, "UPDATES");
         updates.addView(text("Current version: " + currentVersionName(), 17, INK, false));
-        updates.addView(text("What's new in 7.51:\n\u2022 MSmartHome linking recovers automatically if the SmartHome app signs back in mid-link (40002).\n\u2022 Clearer guidance for Midea's one-sign-in-at-a-time clash: leave SmartHome closed while linking.", 14, SUB, false), lp(-1, -2, 10));
+        updates.addView(text("What's new in 7.61:\n\u2022 Theme-matched Google Home & Accounts: all buttons, active tabs, and icons now follow your selected Settings accent color with automatic text contrast.\n\u2022 Fixed singular/plural device status chips (e.g. \"1 light\", \"1 humidifier\").\n\u2022 Includes v7.60 Devices | Accounts redesign and v7.59 ADB trust gating.", 14, SUB, false), lp(-1, -2, 10));
         updates.addView(text("New versions are published as GitHub releases ("
                 + UpdateProtocol.REPO_SLUG + "). Downloading an update "
                 + "installs it over this copy — your devices and settings stay.",
@@ -7349,7 +7688,7 @@ public class MainActivity extends Activity {
                     .getPackageInfo(getPackageName(), 0).versionName;
             if (v != null && !v.isEmpty()) return v;
         } catch (Exception ignored) {}
-        return "7.51";
+        return "7.61";
     }
     int currentVersionCode() {
         try {
@@ -9003,7 +9342,12 @@ public class MainActivity extends Activity {
         pencil.setOnClickListener(v -> renameDevice(idx, keepingScroll(() -> showPad(idx))));
         padHead.addView(pencil);
         l.addView(padHead);
-        l.addView(text(type + "  •  " + r.optString("brand") + " " + r.optString("model"), 14, SUB, false), lp(-1, -2, 4));
+        String _b = r.optString("brand").trim();
+        String _m = r.optString("model").trim();
+        String _bm = _b.isEmpty() ? _m
+                : (_m.toLowerCase(java.util.Locale.US).startsWith(_b.toLowerCase(java.util.Locale.US))
+                        ? _m : (_m.isEmpty() ? _b : _b + " " + _m));
+        l.addView(text(type + "  •  " + _bm, 14, SUB, false), lp(-1, -2, 4));
         addLinkBanner(l, idx, r);
         // top row power / input / mute
         LinearLayout top = row();
@@ -9275,8 +9619,8 @@ public class MainActivity extends Activity {
         sb.append(r.optString("ip").isEmpty() ? "  •  Cloud" : "  •  Wi-Fi");
         Integer st = powerStateCache.get(lightKey(r));
         sb.append(st == null || st == -1 ? "  \u2022  \u25cb Checking\u2026"
-                : st == -2 ? "  \u2022  \u25cc No reply"
-                : st == 1 ? "  \u2022  \u25cf On" : "  \u2022  \u25cb Off");
+                : st == -2 ? " \u2022 \u25cc\u00a0No\u00a0reply"
+                : st == 1 ? " \u2022 \u25cf\u00a0On" : " \u2022 \u25cb\u00a0Off");
         return sb.toString();
     }
 
@@ -9485,9 +9829,10 @@ public class MainActivity extends Activity {
      *  with the TV's self-signed cert; the caller pins the host to the
      *  paired TV's IP before calling. */
     byte[] httpBytes(String url) throws Exception {
-        HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+        URL parsed = new URL(url);
+        HttpURLConnection conn = (HttpURLConnection) parsed.openConnection();
         Compat.enableTls12(conn);
-        if (conn instanceof javax.net.ssl.HttpsURLConnection) {
+        if (conn instanceof javax.net.ssl.HttpsURLConnection && Compat.isLocalLanHost(parsed.getHost())) {
             javax.net.ssl.SSLContext ctx =
                     javax.net.ssl.SSLContext.getInstance("TLS");
             ctx.init(null, new javax.net.ssl.TrustManager[]{
@@ -9504,7 +9849,7 @@ public class MainActivity extends Activity {
                     (javax.net.ssl.HttpsURLConnection) conn;
             https.setSSLSocketFactory(
                     Compat.tls12Factory(ctx.getSocketFactory()));
-            https.setHostnameVerifier((host, session) -> true);
+            https.setHostnameVerifier((host, session) -> host != null && host.equals(parsed.getHost()));
         }
         conn.setConnectTimeout(6000); conn.setReadTimeout(15000);
         int code = conn.getResponseCode();
@@ -10729,9 +11074,11 @@ public class MainActivity extends Activity {
                         persistSegCount(r, count[0], colors[0]);
                     } });
                 countRow.addView(minus); countRow.addView(plus);
-                Button all = btn("Apply selected to all", CHIP, INK, 99);
+                Button all = btn("Apply to all", CHIP, INK, 99);
+                all.setTextSize(13);
+                all.setSingleLine(true);
                 LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(0, dp(44), 1);
-                ap.leftMargin = dp(12); all.setLayoutParams(ap);
+                ap.leftMargin = dp(10); all.setLayoutParams(ap);
                 all.setOnClickListener(v -> {
                     Arrays.fill(colors[0], colors[0][selected[0]]);
                     rebuild[0].run(); applySegments.accept("All sections set");
@@ -11062,8 +11409,12 @@ public class MainActivity extends Activity {
         ctx.init(null, trustAll, new java.security.SecureRandom());
         javax.net.ssl.HttpsURLConnection conn = (javax.net.ssl.HttpsURLConnection)
                 new URL("https://" + r.optString("ip") + path).openConnection();
-        conn.setSSLSocketFactory(Compat.tls12Factory(ctx.getSocketFactory()));
-        conn.setHostnameVerifier((host, session) -> host.equals(r.optString("ip")));
+        if (Compat.isLocalLanHost(r.optString("ip"))) {
+            conn.setSSLSocketFactory(Compat.tls12Factory(ctx.getSocketFactory()));
+            conn.setHostnameVerifier((host, session) -> host != null && host.equals(r.optString("ip")));
+        } else {
+            conn.setSSLSocketFactory(Compat.tls12DefaultFactory());
+        }
         conn.setRequestMethod(method);
         conn.setConnectTimeout(6000); conn.setReadTimeout(8000);
         conn.setRequestProperty("Content-Type", "application/json");
@@ -11174,6 +11525,13 @@ public class MainActivity extends Activity {
         // changing the light.
         if (r.optString("brand").equals("Govee") && !r.optString("ip").isEmpty()) {
             themeAnimName = theme.name;
+            if (Build.VERSION.SDK_INT >= 33
+                    && checkSelfPermission("android.permission.POST_NOTIFICATIONS")
+                            != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                try {
+                    requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 1042);
+                } catch (Throwable ignored) {}
+            }
             boolean started = ThemeKeepAliveService.start(this,
                     r.optString("ip"), r.optString("sku"),
                     r.optString("name"), theme, count);
@@ -12121,41 +12479,62 @@ tintSeek(temp, BLUE, BLUE);
                     line(cv,cx-s,cy+s*0.12f,cx+s,cy+s*0.12f);
                     fill(); cv.drawCircle(cx,cy+s*0.12f,s*0.13f,p); break;
                 case "googlehome": {
-                    // v7.41 redo of the Google Home house mark:
-                    // one continuous rounded outline (roof meets
-                    // walls, corners rounded like the real mark),
-                    // four colours meeting at the peak and at the
-                    // middle of the floor -- blue roof-left, red
-                    // roof-right, yellow wall-left + floor-left,
-                    // green wall-right + floor-right. The old
-                    // drawing had detached walls and an all-green
-                    // floor, so it read as a generic house.
-                    float lw = Math.max(dp(3), s * 0.36f);
+                    // v7.58 seamless rounded-pentagon Google Home-style house mark:
+                    // no overhanging eaves, uniform thick stroke, crisp clipped
+                    // 4-color quadrants (red roof-left, blue roof-right + wall-right,
+                    // green floor, yellow wall-left) matching the real silhouette.
+                    float lw = Math.max(dp(2), s * 0.40f);
+                    float w = getWidth(), h = getHeight();
+                    float half = s * 0.72f;
+                    float peakY = cy - s * 0.78f;
+                    float shoulderY = cy - s * 0.10f;
+                    float floorY = cy + s * 0.72f;
+                    float cr = s * 0.20f;
+                    float pr = s * 0.16f;
+                    float sr = s * 0.16f;
+                    Path house = new Path();
+                    // Start on bottom center, trace clockwise: bottom-left -> left wall -> peak -> right wall -> bottom-right
+                    house.moveTo(cx, floorY);
+                    house.lineTo(cx - half + cr, floorY);
+                    house.quadTo(cx - half, floorY, cx - half, floorY - cr);
+                    house.lineTo(cx - half, shoulderY + sr);
+                    house.quadTo(cx - half, shoulderY, cx - half + sr * 0.85f, shoulderY - sr * 0.75f);
+                    house.lineTo(cx - pr * 0.85f, peakY + pr * 0.75f);
+                    house.quadTo(cx, peakY, cx + pr * 0.85f, peakY + pr * 0.75f);
+                    house.lineTo(cx + half - sr * 0.85f, shoulderY - sr * 0.75f);
+                    house.quadTo(cx + half, shoulderY, cx + half, shoulderY + sr);
+                    house.lineTo(cx + half, floorY - cr);
+                    house.quadTo(cx + half, floorY, cx + half - cr, floorY);
+                    house.close();
                     p.setStyle(Paint.Style.STROKE);
                     p.setStrokeWidth(lw);
-                    p.setStrokeCap(Paint.Cap.ROUND);
+                    p.setStrokeCap(Paint.Cap.BUTT);
                     p.setStrokeJoin(Paint.Join.ROUND);
-                    float peakY = cy - s * 0.92f;
-                    float eaveX = s * 0.90f, eaveY = cy - s * 0.10f;
-                    float wallX = s * 0.64f, floorY = cy + s * 0.90f;
-                    p.setColor(0xFF4285F4); // blue roof-left
-                    line(cv, cx - eaveX, eaveY, cx, peakY);
-                    p.setColor(0xFFEA4335); // red roof-right
-                    line(cv, cx, peakY, cx + eaveX, eaveY);
-                    p.setColor(0xFFFBBC04); // yellow wall+floor left
-                    Path left = new Path();
-                    left.moveTo(cx - wallX, cy - s * 0.36f);
-                    left.lineTo(cx - wallX, floorY - s * 0.18f);
-                    left.quadTo(cx - wallX, floorY, cx - wallX + s * 0.18f, floorY);
-                    left.lineTo(cx, floorY);
-                    cv.drawPath(left, p);
-                    p.setColor(0xFF34A853); // green wall+floor right
-                    Path right = new Path();
-                    right.moveTo(cx + wallX, cy - s * 0.36f);
-                    right.lineTo(cx + wallX, floorY - s * 0.18f);
-                    right.quadTo(cx + wallX, floorY, cx + wallX - s * 0.18f, floorY);
-                    right.lineTo(cx, floorY);
-                    cv.drawPath(right, p);
+                    float floorSplitY = floorY - lw * 0.50f;
+                    // 1. Left wall (yellow)
+                    cv.save();
+                    cv.clipRect(0, shoulderY, cx, floorY + lw);
+                    p.setColor(0xFFFBBC04);
+                    cv.drawPath(house, p);
+                    cv.restore();
+                    // 2. Top-left roof slope (red)
+                    cv.save();
+                    cv.clipRect(0, 0, cx, shoulderY);
+                    p.setColor(0xFFEA4335);
+                    cv.drawPath(house, p);
+                    cv.restore();
+                    // 3. Bottom floor bar (green)
+                    cv.save();
+                    cv.clipRect(0, floorSplitY, w, h);
+                    p.setColor(0xFF34A853);
+                    cv.drawPath(house, p);
+                    cv.restore();
+                    // 4. Right roof slope + right wall (blue)
+                    cv.save();
+                    cv.clipRect(cx, 0, w, floorSplitY + lw * 0.02f);
+                    p.setColor(0xFF4285F4);
+                    cv.drawPath(house, p);
+                    cv.restore();
                     break; }
                 case "drop": stroke(sw);
                     Path dr=new Path(); dr.moveTo(cx,cy-s);
@@ -13075,7 +13454,10 @@ tintSeek(temp, BLUE, BLUE);
         l.addView(conn, lp(-1, -2, 18));
         // What's on / screen grab at the bottom, below controls,
         // streaming and connection (auto-grabs once on open).
-        addScreenGrabCard(l, smart, true);
+        boolean autoGrab = smart != null && (
+                "roku".equals(platform) || isRemoteTransport(smart)
+                        || isAdbTrusted(smart.optString("ip")));
+        addScreenGrabCard(l, smart, autoGrab);
         setContentView(scroll(l));
         // live connection probe
         if (smart != null) bg(() -> {
@@ -13120,28 +13502,16 @@ tintSeek(temp, BLUE, BLUE);
                                         + (vol.isEmpty() ? "" : "  •  " + vol)
                                 : "○ standby (power button wakes it)";
                     }
-                    String out;
-                try { out = adbShell(ip, "echo couchcommander"); }
-                catch (Exception adbErr) {
-                    boolean remoteSvc2 = portOpen(ip, 6466, 400)
-                            || portOpen(ip, 6467, 400);
-                    boolean cast2 = portOpen(ip, 8008, 400)
-                            || portOpen(ip, 8009, 400);
-                    throw new Exception("ADB Allow prompt didn't complete ("
-                        + adbErr.getMessage() + "). "
-                        + (remoteSvc2 || cast2
-                            ? "TV is on this Wi-Fi, so ADB debugging is "
-                              + "probably off or the prompt was missed. "
-                            : "")
-                        + "On the TV: Settings \u2192 System \u2192 About "
-                        + "\u2192 tap Build 7 times \u2192 Developer options "
-                        + "\u2192 USB/Network debugging ON, keep the TV on "
-                        + "this screen, then tap Trigger ADB Allow prompt "
-                        + "and tap Allow / Always allow on the TV. Or use "
-                        + "Pair with TV code (no debugging).");
-                }
-                    return out.contains("couchcommander") ? "● connected"
-                            : "○ ADB not answering — check ADB debugging";
+                    // v7.59: never trigger an ADB Allow prompt just from
+                    // opening the pad. Untrusted TVs wait for Power or a
+                    // remote button press; trusted TVs check quietly.
+                    if (!isAdbTrusted(ip)) {
+                        return "○ ADB not paired yet — tap Power or a remote button to connect";
+                    }
+                    String out = adbShellQuiet(ip, "echo couchcommander");
+                    return (out != null && out.contains("couchcommander"))
+                            ? "● connected"
+                            : "○ standby or unreachable — tap Power to wake";
                 }
             }
         } catch (Exception e) {
@@ -15244,7 +15614,7 @@ tintSeek(temp, BLUE, BLUE);
     // ---------- Samsung / LG WebSocket clients (hand-rolled) ----------
     java.net.Socket wsConnect(String ip, int port, String path, boolean tls) throws Exception {
         java.net.Socket sock;
-        if (tls) {
+        if (tls && Compat.isLocalLanHost(ip)) {
             javax.net.ssl.SSLContext ctx = javax.net.ssl.SSLContext.getInstance("TLS");
             ctx.init(null, new javax.net.ssl.TrustManager[]{new javax.net.ssl.X509TrustManager() {
                 public void checkClientTrusted(java.security.cert.X509Certificate[] c, String a) {}
@@ -15252,6 +15622,8 @@ tintSeek(temp, BLUE, BLUE);
                 public java.security.cert.X509Certificate[] getAcceptedIssuers() { return new java.security.cert.X509Certificate[0]; }
             }}, new java.security.SecureRandom());
             sock = Compat.tls12Factory(ctx.getSocketFactory()).createSocket();
+        } else if (tls) {
+            sock = Compat.tls12DefaultFactory().createSocket();
         } else sock = new java.net.Socket();
         sock.connect(new InetSocketAddress(ip, port), 6000);
         sock.setSoTimeout(15000);
@@ -15593,6 +15965,7 @@ tintSeek(temp, BLUE, BLUE);
                 int cmd = (Integer) msg[0], arg0 = (Integer) msg[1];
                 byte[] payload = (byte[]) msg[3];
                 if (cmd == StreamingProtocol.ADB_CNXN) {
+                    setAdbTrusted(ip, true);
                     adbAuthStep("CNXN received from TV — authenticated"
                             + (sentPublicKey ? " after Allow prompt"
                                : sentSignature ? " by signature, no prompt" : " with no auth"));
@@ -15728,6 +16101,14 @@ tintSeek(temp, BLUE, BLUE);
      *  means the TV wants the Allow prompt -- abort instead of
      *  sending the public key, so probes never prompt. Null = no
      *  trusted session. Short timeouts; keeps the socket on success. */
+    boolean isAdbTrusted(String ip) {
+        return prefs != null && ip != null && !ip.isEmpty()
+                && prefs.getBoolean("adb_trusted_" + ip, false);
+    }
+    void setAdbTrusted(String ip, boolean trusted) {
+        if (prefs == null || ip == null || ip.isEmpty()) return;
+        prefs.edit().putBoolean("adb_trusted_" + ip, trusted).apply();
+    }
     synchronized String adbShellQuiet(String ip, String command) {
         try {
             boolean reused = adbSock != null && ip.equals(adbSockIp)
@@ -15751,7 +16132,10 @@ tintSeek(temp, BLUE, BLUE);
                 Object[] msg = adbRead(adbIn);
                 int cmd = (Integer) msg[0], arg0 = (Integer) msg[1];
                 byte[] payload = (byte[]) msg[3];
-                if (cmd == StreamingProtocol.ADB_CNXN) break;
+                if (cmd == StreamingProtocol.ADB_CNXN) {
+                    setAdbTrusted(ip, true);
+                    break;
+                }
                 if (cmd == StreamingProtocol.ADB_AUTH && arg0 == 1 && !signed) {
                     java.security.interfaces.RSAPrivateKey priv =
                             (java.security.interfaces.RSAPrivateKey) kp.getPrivate();
@@ -15763,6 +16147,7 @@ tintSeek(temp, BLUE, BLUE);
                     signed = true;
                     continue;
                 }
+                if (cmd == StreamingProtocol.ADB_AUTH) setAdbTrusted(ip, false);
                 adbCloseCached(); // would prompt / unexpected: bail quietly
                 return null;
             }
